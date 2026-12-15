@@ -1,0 +1,211 @@
+// Procurement app database schema.
+// Every business table carries tenantId so each customer's data stays separate.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// A customer account (one subscription). Holds one or more companies.
+model Tenant {
+  id        String   @id @default(cuid())
+  name      String
+  createdAt DateTime @default(now())
+
+  companies    Company[]
+  users        User[]
+  roles        Role[]
+  memberships  Membership[]
+  departments  Department[]
+  costCentres  CostCentre[]
+  taxCodes     TaxCode[]
+  auditLogs    AuditLog[]
+}
+
+// A legal entity inside a tenant, e.g. "Acme Ltd (UK)" and "Acme GmbH".
+model Company {
+  id           String   @id @default(cuid())
+  tenantId     String
+  name         String
+  countryCode  String   @db.Char(2) // ISO 3166-1, e.g. GB, US, DE, TR
+  currencyCode String   @db.Char(3) // company (functional) currency, ISO 4217
+  vatNumber    String?
+  poPrefix     String   @default("PO")
+  createdAt    DateTime @default(now())
+
+  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  currency    Currency     @relation(fields: [currencyCode], references: [code])
+  memberships Membership[]
+  departments Department[]
+  costCentres CostCentre[]
+  taxCodes    TaxCode[]
+
+  @@index([tenantId])
+}
+
+model User {
+  id           String    @id @default(cuid())
+  tenantId     String
+  email        String    @unique
+  name         String
+  passwordHash String?
+  locale       String    @default("en-GB")
+  isActive     Boolean   @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+
+  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  memberships Membership[]
+  sessions    Session[]
+
+  @@index([tenantId])
+}
+
+// Built-in roles (requester, approver, buyer, finance, admin, viewer) plus custom copies.
+model Role {
+  id          String   @id @default(cuid())
+  tenantId    String
+  key         String // e.g. "admin"; unique per tenant
+  name        String
+  permissions String[] // e.g. ["supplier.read", "po.approve"]
+  isBuiltIn   Boolean  @default(false)
+
+  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  memberships Membership[]
+
+  @@unique([tenantId, key])
+}
+
+// A user's role in one company (optionally limited to one department).
+model Membership {
+  id           String  @id @default(cuid())
+  tenantId     String
+  userId       String
+  companyId    String
+  roleId       String
+  departmentId String?
+
+  tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company    Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  role       Role        @relation(fields: [roleId], references: [id])
+  department Department? @relation(fields: [departmentId], references: [id])
+
+  @@unique([userId, companyId, roleId])
+  @@index([tenantId])
+}
+
+model Session {
+  id        String   @id // random token hash
+  userId    String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Department {
+  id        String  @id @default(cuid())
+  tenantId  String
+  companyId String
+  name      String
+  headUserId String?
+
+  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company     Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  memberships Membership[]
+
+  @@unique([companyId, name])
+  @@index([tenantId])
+}
+
+model CostCentre {
+  id        String  @id @default(cuid())
+  tenantId  String
+  companyId String
+  code      String
+  name      String
+  isActive  Boolean @default(true)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, code])
+  @@index([tenantId])
+}
+
+// Global list of ISO currencies.
+model Currency {
+  code      String  @id @db.Char(3)
+  name      String
+  symbol    String
+  decimals  Int     @default(2)
+
+  companies Company[]
+  ratesFrom ExchangeRate[] @relation("rateBase")
+  ratesTo   ExchangeRate[] @relation("rateQuote")
+}
+
+// Daily rates (source: European Central Bank). 1 base = rate quote.
+model ExchangeRate {
+  id        String   @id @default(cuid())
+  base      String   @db.Char(3)
+  quote     String   @db.Char(3)
+  rate      Decimal  @db.Decimal(18, 8)
+  rateDate  DateTime @db.Date
+  source    String   @default("ECB")
+
+  baseCurrency  Currency @relation("rateBase", fields: [base], references: [code])
+  quoteCurrency Currency @relation("rateQuote", fields: [quote], references: [code])
+
+  @@unique([base, quote, rateDate])
+}
+
+model TaxCode {
+  id          String  @id @default(cuid())
+  tenantId    String
+  companyId   String
+  code        String // e.g. "UK-STD-20"
+  name        String
+  ratePercent Decimal @db.Decimal(6, 3)
+  kind        TaxKind @default(STANDARD)
+  isActive    Boolean @default(true)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, code])
+  @@index([tenantId])
+}
+
+enum TaxKind {
+  STANDARD
+  REDUCED
+  ZERO
+  EXEMPT
+  REVERSE_CHARGE
+}
+
+// Append-only log of every change, approval and login.
+model AuditLog {
+  id         String   @id @default(cuid())
+  tenantId   String
+  userId     String?
+  action     String // e.g. "user.login", "supplier.update"
+  entityType String?
+  entityId   String?
+  details    Json?
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, createdAt])
+  @@index([entityType, entityId])
+}

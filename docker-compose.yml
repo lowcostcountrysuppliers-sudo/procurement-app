@@ -1,0 +1,53 @@
+# Runs the procurement app beside other sites on the same server.
+# Only the app listens, and only on 127.0.0.1:3100; the server's web server
+# forwards app.lccsuppliers.com to it. Database and Redis are not exposed.
+name: procurement
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: procure
+      POSTGRES_USER: procure
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U procure -d procure"]
+      interval: 5s
+      retries: 10
+    mem_limit: 1g
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "128mb"]
+    volumes:
+      - redis-data:/data
+    mem_limit: 192m
+
+  migrate:
+    build: { context: ., target: migrator }
+    environment:
+      DATABASE_URL: postgresql://procure:${POSTGRES_PASSWORD}@db:5432/procure
+    depends_on:
+      db: { condition: service_healthy }
+    restart: "no"
+
+  app:
+    build: { context: ., target: runner }
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://procure:${POSTGRES_PASSWORD}@db:5432/procure
+      REDIS_URL: redis://redis:6379
+    ports:
+      - "127.0.0.1:3100:3000"
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_started }
+    mem_limit: 1g
+
+volumes:
+  db-data:
+  redis-data:
