@@ -24,6 +24,8 @@ model Tenant {
   costCentres  CostCentre[]
   taxCodes     TaxCode[]
   auditLogs    AuditLog[]
+  paymentTerms PaymentTerm[]
+  suppliers    Supplier[]
 }
 
 // A legal entity inside a tenant, e.g. "Acme Ltd (UK)" and "Acme GmbH".
@@ -148,6 +150,7 @@ model Currency {
   decimals  Int     @default(2)
 
   companies Company[]
+  suppliers Supplier[]
   ratesFrom ExchangeRate[] @relation("rateBase")
   ratesTo   ExchangeRate[] @relation("rateQuote")
 }
@@ -208,4 +211,82 @@ model AuditLog {
 
   @@index([tenantId, createdAt])
   @@index([entityType, entityId])
+}
+
+// Payment terms list, editable per customer (Net 30, Net 90 ...).
+model PaymentTerm {
+  id        String  @id @default(cuid())
+  tenantId  String
+  code      String // e.g. "NET30"
+  name      String // e.g. "Net 30 days"
+  days      Int     @default(0)
+  isActive  Boolean @default(true)
+
+  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  suppliers Supplier[]
+
+  @@unique([tenantId, code])
+}
+
+enum SupplierStatus {
+  DRAFT
+  ACTIVE
+  BLOCKED
+  ARCHIVED
+}
+
+// Supplier Master: one supplier list shared by all companies of a customer.
+model Supplier {
+  id             String         @id @default(cuid())
+  tenantId       String
+  number         String // e.g. "SUP-00001", unique per customer
+  name           String // legal name
+  tradingName    String?
+  status         SupplierStatus @default(ACTIVE)
+  category       String?
+  vatNumber      String?
+  companyRegNo   String?
+  website        String?
+  email          String?
+  phone          String?
+  addressLine1   String?
+  addressLine2   String?
+  city           String?
+  postalCode     String?
+  countryCode    String?        @db.Char(2)
+  currencyCode   String?        @db.Char(3)
+  paymentTermId  String?
+  incoterm       String? // Incoterms 2020 code, e.g. "FCA"
+  incotermPlace  String?
+  bankName       String?
+  iban           String?
+  swiftBic       String?
+  bankAccountNo  String?
+  notes          String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  tenant      Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  currency    Currency?         @relation(fields: [currencyCode], references: [code])
+  paymentTerm PaymentTerm?      @relation(fields: [paymentTermId], references: [id])
+  contacts    SupplierContact[]
+
+  @@unique([tenantId, number])
+  @@index([tenantId, name])
+  @@index([tenantId, vatNumber])
+}
+
+model SupplierContact {
+  id         String   @id @default(cuid())
+  supplierId String
+  name       String
+  role       String?
+  email      String?
+  phone      String?
+  isPrimary  Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  supplier Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+
+  @@index([supplierId])
 }

@@ -4,7 +4,7 @@ import { logout } from "../(auth)/actions";
 
 const NAV = [
   { href: "/dashboard", label: "Dashboard" },
-  { href: "#", label: "Suppliers", soon: true },
+  { href: "/suppliers", label: "Supplier Master" },
   { href: "#", label: "Purchase orders", soon: true },
   { href: "#", label: "Approvals", soon: true },
   { href: "#", label: "Contracts", soon: true },
