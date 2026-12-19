@@ -1,8 +1,7 @@
 import Link from "next/link";
 import { requireUser, hasPermission } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { ALL_COUNTRIES, SUPPLIER_STATUSES, STATUS_STYLE } from "@/lib/suppliers";
-import type { Prisma } from "@/generated/prisma/client";
+import { ALL_COUNTRIES, SUPPLIER_STATUSES, STATUS_STYLE, REGIONS, regionOf, supplierWhere } from "@/lib/suppliers";
 
 const PAGE_SIZE = 50;
 
@@ -11,18 +10,22 @@ export default async function SuppliersPage({ searchParams }: { searchParams: Pr
   const user = await requireUser();
   if (!hasPermission(user, "supplier.read")) return <p className="text-slate-600">You do not have access to the Supplier Master.</p>;
   const canManage = hasPermission(user, "supplier.manage");
-  const { q = "", status = "", country = "", page = "1" } = await searchParams;
+  const { q = "", status = "", country = "", region = "", category = "", page = "1" } = await searchParams;
   const pageNo = Math.max(1, Number(page) || 1);
+  const where = supplierWhere(user.tenantId, { q, status, country, region, category });
 
-  const where: Prisma.SupplierWhereInput = { tenantId: user.tenantId };
-  if (q) {
-    where.OR = ["name", "tradingName", "number", "vatNumber", "email", "category"].map((f) => ({
-      [f]: { contains: q, mode: "insensitive" },
-    }));
-  }
-  if ((SUPPLIER_STATUSES as readonly string[]).includes(status)) where.status = status as (typeof SUPPLIER_STATUSES)[number];
-  else where.status = { not: "ARCHIVED" };
-  if (country) where.countryCode = country;
+  // Dashboard figures cover all non-archived suppliers, whatever the filters.
+  const base = { tenantId: user.tenantId, status: { not: "ARCHIVED" as const } };
+  const [byCountry, byCategory, categories] = await Promise.all([
+    db.supplier.groupBy({ by: ["countryCode"], where: base, _count: true }),
+    db.supplier.groupBy({ by: ["categoryId"], where: base, _count: true }),
+    db.category.findMany({ where: { tenantId: user.tenantId }, orderBy: { code: "asc" } }),
+  ]);
+  const regionCounts = new Map<string, number>();
+  for (const r of byCountry) regionCounts.set(regionOf(r.countryCode), (regionCounts.get(regionOf(r.countryCode)) ?? 0) + r._count);
+  const activeTotal = byCountry.reduce((n, r) => n + r._count, 0);
+  const catById = new Map(categories.map((c) => [c.id, c]));
+  const topCategories = byCategory.sort((x, y) => y._count - x._count).slice(0, 5);
 
   const [suppliers, total] = await Promise.all([
     db.supplier.findMany({
@@ -30,12 +33,12 @@ export default async function SuppliersPage({ searchParams }: { searchParams: Pr
       orderBy: { name: "asc" },
       skip: (pageNo - 1) * PAGE_SIZE,
       take: PAGE_SIZE,
-      include: { paymentTerm: true, contacts: { where: { isPrimary: true }, take: 1 } },
+      include: { paymentTerm: true, category: true, contacts: { where: { isPrimary: true }, take: 1 } },
     }),
     db.supplier.count({ where }),
   ]);
   const countryName = new Map(ALL_COUNTRIES.map((c) => [c.code, c.name]));
-  const qs = new URLSearchParams({ q, status, country }).toString();
+  const qs = new URLSearchParams({ q, status, country, region, category }).toString();
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   return (
@@ -52,8 +55,50 @@ export default async function SuppliersPage({ searchParams }: { searchParams: Pr
         </div>
       </div>
 
+      <div className="grid gap-4 lg:grid-cols-[1fr_2fr_2fr]">
+        <div className="rounded-xl border border-slate-200 bg-white p-5">
+          <p className="text-sm text-slate-500">Suppliers (not archived)</p>
+          <p className="mt-1 text-3xl font-semibold text-slate-900">{activeTotal}</p>
+          {(region || category) && <Link href="/suppliers" className="mt-2 inline-block text-sm text-blue-700 hover:underline">Clear filters</Link>}
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-5">
+          <p className="text-sm text-slate-500">By region</p>
+          <ul className="mt-2 space-y-1.5 text-sm">
+            {REGIONS.map((r) => {
+              const n = regionCounts.get(r) ?? 0;
+              return (
+                <li key={r}>
+                  <Link href={`/suppliers?region=${encodeURIComponent(r)}`} className={`flex items-center gap-2 rounded px-1 hover:bg-slate-50 ${region === r ? "font-semibold" : ""}`}>
+                    <span className="w-32 shrink-0 text-slate-700">{r}</span>
+                    <span className="h-2 flex-1 rounded bg-slate-100"><span className="block h-2 rounded bg-blue-600" style={{ width: `${activeTotal ? (n / activeTotal) * 100 : 0}%` }} /></span>
+                    <span className="w-8 text-right tabular-nums text-slate-900">{n}</span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-5">
+          <p className="text-sm text-slate-500">Top categories</p>
+          <ul className="mt-2 space-y-1.5 text-sm">
+            {topCategories.map((c) => {
+              const cat = c.categoryId ? catById.get(c.categoryId) : null;
+              return (
+                <li key={c.categoryId ?? "none"}>
+                  <Link href={`/suppliers?category=${c.categoryId ?? "none"}`} className="flex justify-between rounded px-1 hover:bg-slate-50">
+                    <span className="truncate text-slate-700">{cat ? `${cat.code} ${cat.name}` : "No category"}</span>
+                    <span className="tabular-nums text-slate-900">{c._count}</span>
+                  </Link>
+                </li>
+              );
+            })}
+            {!topCategories.length && <li className="text-slate-500">No suppliers yet.</li>}
+          </ul>
+        </div>
+      </div>
+
       <form className="flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-white p-3">
-        <input name="q" defaultValue={q} placeholder="Search name, number, VAT, email…" className="min-w-60 flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm" />
+        <input name="q" defaultValue={q} placeholder="Search name, number, ERP no., VAT, email…" className="min-w-60 flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm" />
         <select name="status" defaultValue={status} className="rounded-md border border-slate-300 px-3 py-2 text-sm">
           <option value="">All except archived</option>
           {SUPPLIER_STATUSES.map((s) => <option key={s} value={s}>{s[0] + s.slice(1).toLowerCase()}</option>)}
@@ -61,6 +106,15 @@ export default async function SuppliersPage({ searchParams }: { searchParams: Pr
         <select name="country" defaultValue={country} className="rounded-md border border-slate-300 px-3 py-2 text-sm">
           <option value="">All countries</option>
           {ALL_COUNTRIES.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
+        </select>
+        <select name="region" defaultValue={region} className="rounded-md border border-slate-300 px-3 py-2 text-sm">
+          <option value="">All regions</option>
+          {REGIONS.map((r) => <option key={r} value={r}>{r}</option>)}
+        </select>
+        <select name="category" defaultValue={category} className="rounded-md border border-slate-300 px-3 py-2 text-sm">
+          <option value="">All categories</option>
+          <option value="none">No category</option>
+          {categories.map((c) => <option key={c.id} value={c.id}>{c.code} {c.name}</option>)}
         </select>
         <button className="rounded-md bg-slate-800 px-4 py-2 text-sm font-medium text-white">Search</button>
       </form>
@@ -77,13 +131,15 @@ export default async function SuppliersPage({ searchParams }: { searchParams: Pr
           <tbody className="divide-y divide-slate-100">
             {suppliers.map((s) => (
               <tr key={s.id} className="hover:bg-slate-50">
-                <td className="px-4 py-3 font-mono text-xs text-slate-600">{s.number}</td>
+                <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-slate-600">{s.number}</td>
                 <td className="px-4 py-3">
                   <Link href={`/suppliers/${s.id}`} className="font-medium text-blue-700 hover:underline">{s.name}</Link>
-                  {s.tradingName && <span className="block text-xs text-slate-500">{s.tradingName}</span>}
+                  {(s.tradingName || s.erpNumber) && (
+                    <span className="block text-xs text-slate-500">{[s.tradingName, s.erpNumber && `ERP ${s.erpNumber}`].filter(Boolean).join(" · ")}</span>
+                  )}
                 </td>
                 <td className="px-4 py-3 text-slate-700">{s.countryCode ? countryName.get(s.countryCode) : ""}</td>
-                <td className="px-4 py-3 text-slate-700">{s.category}</td>
+                <td className="px-4 py-3 text-slate-700">{s.category && `${s.category.code} ${s.category.name}`}</td>
                 <td className="px-4 py-3 text-slate-700">{s.currencyCode}</td>
                 <td className="px-4 py-3 text-slate-700">{s.paymentTerm?.name}</td>
                 <td className="px-4 py-3 text-slate-700">{s.contacts[0]?.name}</td>
@@ -93,7 +149,7 @@ export default async function SuppliersPage({ searchParams }: { searchParams: Pr
             {!suppliers.length && (
               <tr>
                 <td colSpan={8} className="px-4 py-10 text-center text-slate-500">
-                  {q || status || country ? "No suppliers match your search." : "No suppliers yet. Add one or import your list from a CSV file."}
+                  {q || status || country || region || category ? "No suppliers match your search." : "No suppliers yet. Add one or import your list from a CSV file."}
                 </td>
               </tr>
             )}

@@ -26,6 +26,7 @@ model Tenant {
   auditLogs    AuditLog[]
   paymentTerms PaymentTerm[]
   suppliers    Supplier[]
+  categories   Category[]
 }
 
 // A legal entity inside a tenant, e.g. "Acme Ltd (UK)" and "Acme GmbH".
@@ -228,6 +229,20 @@ model PaymentTerm {
   @@unique([tenantId, code])
 }
 
+// Purchasing categories with codes, e.g. "100 Castings". Used by suppliers and later by PO lines for spend analysis.
+model Category {
+  id       String  @id @default(cuid())
+  tenantId String
+  code     String
+  name     String
+  isActive Boolean @default(true)
+
+  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  suppliers Supplier[]
+
+  @@unique([tenantId, code])
+}
+
 enum SupplierStatus {
   DRAFT
   ACTIVE
@@ -243,7 +258,8 @@ model Supplier {
   name           String // legal name
   tradingName    String?
   status         SupplierStatus @default(ACTIVE)
-  category       String?
+  erpNumber      String? // supplier number in the customer's ERP
+  categoryId     String?
   vatNumber      String?
   companyRegNo   String?
   website        String?
@@ -269,11 +285,13 @@ model Supplier {
   tenant      Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   currency    Currency?         @relation(fields: [currencyCode], references: [code])
   paymentTerm PaymentTerm?      @relation(fields: [paymentTermId], references: [id])
+  category    Category?         @relation(fields: [categoryId], references: [id])
   contacts    SupplierContact[]
 
   @@unique([tenantId, number])
   @@index([tenantId, name])
   @@index([tenantId, vatNumber])
+  @@index([tenantId, erpNumber])
 }
 
 model SupplierContact {

@@ -1,6 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { db } from "@/lib/db";
+import type { Prisma } from "@/generated/prisma/client";
 
 export const INCOTERMS = ["EXW", "FCA", "CPT", "CIP", "DAP", "DPU", "DDP", "FAS", "FOB", "CFR", "CIF"] as const;
 export const SUPPLIER_STATUSES = ["ACTIVE", "DRAFT", "BLOCKED", "ARCHIVED"] as const;
@@ -35,6 +36,39 @@ export async function getPaymentTerms(tenantId: string) {
   return db.paymentTerm.findMany({ where: { tenantId, isActive: true }, orderBy: { days: "asc" } });
 }
 
+// Payment terms and categories for a form: the active ones plus any inactive one already chosen.
+export async function getPaymentTermOptions(tenantId: string, keepId?: string | null) {
+  await getPaymentTerms(tenantId);
+  return db.paymentTerm.findMany({
+    where: { tenantId, OR: [{ isActive: true }, ...(keepId ? [{ id: keepId }] : [])] },
+    orderBy: { days: "asc" },
+  });
+}
+
+export async function getCategoryOptions(tenantId: string, keepId?: string | null) {
+  return db.category.findMany({
+    where: { tenantId, OR: [{ isActive: true }, ...(keepId ? [{ id: keepId }] : [])] },
+    orderBy: { code: "asc" },
+  });
+}
+
+export const REGIONS = ["Western Europe", "Eastern Europe", "Türkiye", "Asia", "North America", "Other"] as const;
+export type Region = (typeof REGIONS)[number];
+const REGION_COUNTRIES: Record<Exclude<Region, "Other">, string> = {
+  "Western Europe": "AD AT BE CH CY DE DK ES FI FR GB GR IE IS IT LI LU MC MT NL NO PT SE SM VA",
+  "Eastern Europe": "AL BA BG BY CZ EE HR HU LT LV MD ME MK PL RO RS RU SI SK UA XK",
+  "Türkiye": "TR",
+  Asia: "AE AF AM AZ BD BH BN BT CN GE HK ID IL IN IQ IR JO JP KG KH KP KR KW KZ LA LB LK MM MN MO MV MY NP OM PH PK PS QA SA SG SY TH TJ TL TM TW UZ VN YE",
+  "North America": "CA MX US",
+};
+const COUNTRY_REGION = new Map<string, Region>(
+  Object.entries(REGION_COUNTRIES).flatMap(([region, codes]) => codes.split(" ").map((c) => [c, region as Region])),
+);
+export const regionOf = (countryCode: string | null | undefined): Region =>
+  (countryCode && COUNTRY_REGION.get(countryCode)) || "Other";
+export const countriesInRegion = (region: Region) =>
+  region === "Other" ? ISO.filter((c) => !COUNTRY_REGION.has(c)) : REGION_COUNTRIES[region].split(" ");
+
 export async function nextSupplierNumbers(tenantId: string, count: number) {
   const last = await db.supplier.findFirst({ where: { tenantId }, orderBy: { number: "desc" }, select: { number: true } });
   const start = last ? Number(last.number.replace(/\D/g, "")) + 1 : 1;
@@ -54,7 +88,8 @@ export const supplierSchema = z.object({
   name: z.string().trim().min(2, "Supplier name is required").max(200),
   tradingName: opt(),
   status: z.enum(SUPPLIER_STATUSES).default("ACTIVE"),
-  category: opt(100),
+  erpNumber: opt(50),
+  categoryId: opt(40),
   vatNumber: opt(50),
   companyRegNo: opt(50),
   website: opt(),
@@ -112,3 +147,32 @@ export const supplierSchema = z.object({
 });
 
 export type SupplierInput = z.infer<typeof supplierSchema>;
+
+export type SupplierFilters = { q?: string; status?: string; country?: string; region?: string; category?: string };
+
+// One filter used by the supplier list, the dashboard links and the CSV export.
+export function supplierWhere(tenantId: string, f: SupplierFilters): Prisma.SupplierWhereInput {
+  const where: Prisma.SupplierWhereInput = { tenantId };
+  const and: Prisma.SupplierWhereInput[] = [];
+  if (f.q) {
+    const contains = { contains: f.q, mode: "insensitive" as const };
+    and.push({
+      OR: [
+        { name: contains }, { tradingName: contains }, { number: contains }, { erpNumber: contains },
+        { vatNumber: contains }, { email: contains }, { category: { name: contains } }, { category: { code: contains } },
+      ],
+    });
+  }
+  where.status = (SUPPLIER_STATUSES as readonly string[]).includes(f.status ?? "")
+    ? (f.status as (typeof SUPPLIER_STATUSES)[number])
+    : { not: "ARCHIVED" };
+  if (f.country) and.push({ countryCode: f.country });
+  if ((REGIONS as readonly string[]).includes(f.region ?? "")) {
+    const codes = countriesInRegion(f.region as Region);
+    and.push(f.region === "Other" ? { OR: [{ countryCode: null }, { countryCode: { in: codes } }] } : { countryCode: { in: codes } });
+  }
+  if (f.category === "none") and.push({ categoryId: null });
+  else if (f.category) and.push({ categoryId: f.category });
+  if (and.length) where.AND = and;
+  return where;
+}

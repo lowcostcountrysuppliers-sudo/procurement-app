@@ -12,6 +12,7 @@ export type SupplierFormProps = {
   countries: Option[];
   currencies: Option[];
   paymentTerms: Option[];
+  categories: Option[];
   incoterms: string[];
   statuses: string[];
   readOnly?: boolean;
@@ -54,7 +55,8 @@ export function SupplierForm(props: SupplierFormProps) {
         {text("name", "Legal name *", { required: true })}
         {text("tradingName", "Trading name")}
         {select("status", "Status", props.statuses.map((s) => ({ value: s, label: s[0] + s.slice(1).toLowerCase() })), "")}
-        {text("category", "Category", { placeholder: "e.g. Castings, Logistics, IT" })}
+        {text("erpNumber", "ERP supplier number", { placeholder: "Number in your ERP / accounting system" })}
+        {select("categoryId", "Category", props.categories, props.categories.length ? "—" : "No categories yet (Settings → Categories)")}
         {text("vatNumber", "VAT / tax number")}
         {text("companyRegNo", "Company registration no.")}
       </Section>

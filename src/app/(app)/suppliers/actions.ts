@@ -40,6 +40,10 @@ export async function saveSupplier(_prev: SupplierFormState, formData: FormData)
     const ok = await db.paymentTerm.count({ where: { id: data.paymentTermId, tenantId: user.tenantId } });
     if (!ok) return { error: "Choose a payment term from the list.", values: raw };
   }
+  if (data.categoryId) {
+    const ok = await db.category.count({ where: { id: data.categoryId, tenantId: user.tenantId } });
+    if (!ok) return { error: "Choose a category from the list.", values: raw };
+  }
   if (data.currencyCode && !(await db.currency.count({ where: { code: data.currencyCode } }))) {
     return { error: "Choose a currency from the list.", values: raw };
   }
@@ -72,7 +76,8 @@ export async function saveSupplier(_prev: SupplierFormState, formData: FormData)
 // Column headings accepted in the import file (case and spaces ignored).
 const COLUMN_MAP: Record<string, string> = {
   name: "name", suppliername: "name", legalname: "name",
-  tradingname: "tradingName", status: "status", category: "category",
+  tradingname: "tradingName", status: "status", category: "category", categorycode: "category",
+  erpnumber: "erpNumber", erpsuppliernumber: "erpNumber", erpno: "erpNumber", vendornumber: "erpNumber",
   vatnumber: "vatNumber", vat: "vatNumber", taxnumber: "vatNumber",
   companyregno: "companyRegNo", registrationnumber: "companyRegNo",
   website: "website", email: "email", phone: "phone",
@@ -105,6 +110,7 @@ export async function importSuppliers(_prev: ImportState, formData: FormData): P
   if (result.data.length > 5000) return { error: "Please import at most 5,000 suppliers at a time." };
 
   const terms = await getPaymentTerms(user.tenantId);
+  const categories = await db.category.findMany({ where: { tenantId: user.tenantId } });
   const currencies = new Set((await db.currency.findMany({ select: { code: true } })).map((c) => c.code));
   const existingNames = new Set(
     (await db.supplier.findMany({ where: { tenantId: user.tenantId }, select: { name: true } })).map((s) => s.name.toLowerCase()),
@@ -127,6 +133,12 @@ export async function importSuppliers(_prev: ImportState, formData: FormData): P
       const term = terms.find((t) => t.code.toLowerCase() === termText.replace(/\s/g, "") || t.name.toLowerCase() === termText);
       if (!term) return void errors.push({ row: rowNo, message: `Unknown payment term "${r.paymentTerm}" (use e.g. NET30)` });
       data.paymentTermId = term.id;
+    }
+    const catText = (r.category ?? "").trim().toLowerCase();
+    if (catText) {
+      const cat = categories.find((c) => c.code.toLowerCase() === catText || c.name.toLowerCase() === catText);
+      if (!cat) return void errors.push({ row: rowNo, message: `Unknown category "${r.category}" (add it under Settings → Categories first)` });
+      data.categoryId = cat.id;
     }
     existingNames.add(data.name.toLowerCase());
     const contactName = (r.contactName ?? "").trim();

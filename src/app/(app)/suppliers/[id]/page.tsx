@@ -30,7 +30,7 @@ export default async function SupplierPage({ params, searchParams }: { params: P
       {saved && <p className="rounded-md bg-green-50 px-3 py-2 text-sm text-green-700">Supplier saved.</p>}
       <SupplierForm
         key={updatedAt.toISOString()}
-        {...await formOptions(user.tenantId)}
+        {...await formOptions(user.tenantId, { paymentTermId: s.paymentTermId, categoryId: s.categoryId })}
         supplier={values}
         contacts={contacts.map((c) => ({ name: c.name, role: c.role ?? "", email: c.email ?? "", phone: c.phone ?? "", isPrimary: c.isPrimary }))}
         readOnly={!hasPermission(user, "supplier.manage")}
