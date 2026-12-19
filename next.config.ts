@@ -2,8 +2,8 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   output: "standalone",
-  // Supplier CSV imports can be up to 5 MB.
-  experimental: { serverActions: { bodySizeLimit: "6mb" } },
+  // CSV imports (5 MB) and PO attachments (10 MB each; nginx allows 20 MB).
+  experimental: { serverActions: { bodySizeLimit: "20mb" } },
   turbopack: {
     rules: {
       "*.css": {

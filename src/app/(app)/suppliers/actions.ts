@@ -44,6 +44,9 @@ export async function saveSupplier(_prev: SupplierFormState, formData: FormData)
     const ok = await db.category.count({ where: { id: data.categoryId, tenantId: user.tenantId } });
     if (!ok) return { error: "Choose a category from the list.", values: raw };
   }
+  if (data.termsTemplateId && !(await db.termsTemplate.count({ where: { id: data.termsTemplateId, tenantId: user.tenantId } }))) {
+    return { error: "Choose T&C from the list.", values: raw };
+  }
   if (data.currencyCode && !(await db.currency.count({ where: { code: data.currencyCode } }))) {
     return { error: "Choose a currency from the list.", values: raw };
   }

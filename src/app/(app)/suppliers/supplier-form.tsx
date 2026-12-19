@@ -13,6 +13,7 @@ export type SupplierFormProps = {
   currencies: Option[];
   paymentTerms: Option[];
   categories: Option[];
+  termsTemplates: Option[];
   incoterms: string[];
   statuses: string[];
   readOnly?: boolean;
@@ -77,6 +78,7 @@ export function SupplierForm(props: SupplierFormProps) {
         {select("paymentTermId", "Payment terms", props.paymentTerms)}
         {select("incoterm", "Incoterms 2020", props.incoterms.map((i) => ({ value: i, label: i })))}
         {text("incotermPlace", "Incoterms place", { placeholder: "e.g. Hamburg port" })}
+        {select("termsTemplateId", "Terms & Conditions", props.termsTemplates, "Company default")}
       </Section>
 
       <Section title="Bank details">

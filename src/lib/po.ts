@@ -1,0 +1,158 @@
+import "server-only";
+import { z } from "zod";
+import { db } from "@/lib/db";
+import { hasPermission, type CurrentUser } from "@/lib/auth";
+import type { Prisma } from "@/generated/prisma/client";
+
+export const PO_STATUSES = ["DRAFT", "PENDING_APPROVAL", "APPROVED", "REJECTED", "SENT", "ACKNOWLEDGED", "CLOSED", "CANCELLED"] as const;
+export type PoStatusKey = (typeof PO_STATUSES)[number];
+
+export const PO_STATUS_LABEL: Record<PoStatusKey, string> = {
+  DRAFT: "Draft",
+  PENDING_APPROVAL: "Pending approval",
+  APPROVED: "Approved",
+  REJECTED: "Rejected",
+  SENT: "Sent to supplier",
+  ACKNOWLEDGED: "Acknowledged",
+  CLOSED: "Closed",
+  CANCELLED: "Cancelled",
+};
+
+export const PO_STATUS_STYLE: Record<PoStatusKey, string> = {
+  DRAFT: "bg-slate-100 text-slate-700",
+  PENDING_APPROVAL: "bg-amber-50 text-amber-700",
+  APPROVED: "bg-green-50 text-green-700",
+  REJECTED: "bg-red-50 text-red-700",
+  SENT: "bg-blue-50 text-blue-700",
+  ACKNOWLEDGED: "bg-indigo-50 text-indigo-700",
+  CLOSED: "bg-slate-100 text-slate-500",
+  CANCELLED: "bg-slate-100 text-slate-400 line-through",
+};
+
+export const canViewPOs = (u: CurrentUser) =>
+  hasPermission(u, "po.manage") || hasPermission(u, "approval.decide") || hasPermission(u, "request.read.all");
+
+const optText = (max = 200) =>
+  z.string().trim().max(max).transform((v) => (v === "" ? null : v)).nullable().optional();
+const optDate = z
+  .string()
+  .trim()
+  .refine((v) => v === "" || !Number.isNaN(Date.parse(v)), "Date is not valid")
+  .transform((v) => (v === "" ? null : new Date(v)))
+  .nullable()
+  .optional();
+const num = (label: string, min = 0) =>
+  z.coerce.number({ message: `${label} must be a number` }).min(min, `${label} cannot be below ${min}`);
+
+export const lineSchema = z.object({
+  lineNo: z.union([z.literal(""), z.coerce.number().int().positive()]).optional(),
+  itemNo: optText(60),
+  itemRevision: optText(20),
+  description: z.string().trim().min(1, "Every line needs a description").max(500),
+  supplierPartNo: optText(60),
+  categoryId: optText(40),
+  drawingRefs: optText(200),
+  material: optText(100),
+  quantity: num("Quantity").refine((v) => v > 0, "Quantity must be more than 0"),
+  uom: z.string().trim().min(1).max(10).default("pcs"),
+  unitPrice: num("Unit price"),
+  taxCodeId: optText(40),
+  unitWeightKg: z
+    .union([z.literal(""), z.coerce.number().min(0, "Weight cannot be negative")])
+    .transform((v) => (v === "" ? null : v))
+    .nullable()
+    .optional(),
+  dueDate: optDate,
+  projectNo: optText(60),
+});
+export type LineInput = z.infer<typeof lineSchema>;
+
+export const headerSchema = z.object({
+  companyId: z.string().min(1, "Choose a company"),
+  supplierId: z.string().min(1, "Choose a supplier"),
+  currencyCode: z.string().length(3, "Choose a currency"),
+  orderDate: z.string().refine((v) => !Number.isNaN(Date.parse(v)), "Order date is required").transform((v) => new Date(v)),
+  quoteNo: optText(60),
+  quoteDate: optDate,
+  ackDueDate: optDate,
+  shipTo: optText(500),
+  incoterm: optText(3),
+  incotermPlace: optText(100),
+  freightBy: z.enum(["SUPPLIER", "BUYER", ""]).transform((v) => (v === "" ? null : v)).optional(),
+  paymentTermId: optText(40),
+  termsTemplateId: optText(40),
+  buyerPhone: optText(50),
+  projectNo: optText(60),
+  notes: optText(2000),
+  internalNotes: optText(2000),
+});
+
+const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+export function lineTotals(lines: (LineInput & { taxRate: number })[]) {
+  let net = 0, tax = 0;
+  const withTotals = lines.map((l) => {
+    const lineTotal = round2(l.quantity * l.unitPrice);
+    net += lineTotal;
+    tax += round2((lineTotal * l.taxRate) / 100);
+    return { ...l, lineTotal };
+  });
+  return { lines: withTotals, net: round2(net), tax: round2(tax), gross: round2(net + tax) };
+}
+
+// Converts an amount into the company currency using the latest stored rate. Null when no rate is known.
+export async function toCompanyCurrency(amount: number, from: string, to: string) {
+  if (from === to) return amount;
+  const direct = await db.exchangeRate.findFirst({ where: { base: from, quote: to }, orderBy: { rateDate: "desc" } });
+  if (direct) return amount * Number(direct.rate);
+  const inverse = await db.exchangeRate.findFirst({ where: { base: to, quote: from }, orderBy: { rateDate: "desc" } });
+  if (inverse) return amount / Number(inverse.rate);
+  return null;
+}
+
+export async function nextPoNumber(tx: Prisma.TransactionClient, companyId: string) {
+  const c = await tx.company.update({ where: { id: companyId }, data: { nextPoNumber: { increment: 1 } } });
+  return `${c.poPrefix}-${String(c.nextPoNumber - 1).padStart(6, "0")}`;
+}
+
+// What a sent version looked like; stored to mark changed lines on the next version.
+export type SnapshotLine = {
+  lineNo: number; itemNo: string | null; itemRevision: string | null; description: string; supplierPartNo: string | null;
+  drawingRefs: string | null; material: string | null; quantity: string; uom: string; unitPrice: string;
+  unitWeightKg: string | null; dueDate: string | null; projectNo: string | null; lineTotal: string;
+};
+
+export function snapshotLine(l: {
+  lineNo: number; itemNo: string | null; itemRevision: string | null; description: string; supplierPartNo: string | null;
+  drawingRefs: string | null; material: string | null; quantity: unknown; uom: string; unitPrice: unknown;
+  unitWeightKg: unknown; dueDate: Date | null; projectNo: string | null; lineTotal: unknown;
+}): SnapshotLine {
+  return {
+    lineNo: l.lineNo, itemNo: l.itemNo, itemRevision: l.itemRevision, description: l.description, supplierPartNo: l.supplierPartNo,
+    drawingRefs: l.drawingRefs, material: l.material, quantity: String(l.quantity), uom: l.uom, unitPrice: String(l.unitPrice),
+    unitWeightKg: l.unitWeightKg == null ? null : String(l.unitWeightKg), dueDate: l.dueDate ? l.dueDate.toISOString().slice(0, 10) : null,
+    projectNo: l.projectNo, lineTotal: String(l.lineTotal),
+  };
+}
+
+// A = added, C = changed, D = deleted, compared with the previous sent version.
+export function lineChanges(current: SnapshotLine[], previous: SnapshotLine[] | null) {
+  const marks = new Map<number, "A" | "C">();
+  if (!previous) return { marks, deleted: [] as SnapshotLine[] };
+  const prev = new Map(previous.map((l) => [l.lineNo, l]));
+  for (const l of current) {
+    const p = prev.get(l.lineNo);
+    if (!p) marks.set(l.lineNo, "A");
+    else if ((Object.keys(l) as (keyof SnapshotLine)[]).some((k) => k !== "lineTotal" && normalise(l[k]) !== normalise(p[k]))) {
+      marks.set(l.lineNo, "C");
+    }
+  }
+  const currentNos = new Set(current.map((l) => l.lineNo));
+  return { marks, deleted: previous.filter((l) => !currentNos.has(l.lineNo)) };
+}
+const normalise = (v: unknown) => (v == null ? "" : /^-?\d+(\.\d+)?$/.test(String(v)) ? String(Number(v)) : String(v));
+
+export function formatMoney(amount: unknown, currency: string) {
+  return new Intl.NumberFormat("en-GB", { style: "currency", currency, minimumFractionDigits: 2 }).format(Number(amount));
+}
+export const formatDate = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : "");

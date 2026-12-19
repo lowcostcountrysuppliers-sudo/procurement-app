@@ -1,33 +1,67 @@
-import { requireUser } from "@/lib/auth";
+import Link from "next/link";
+import { requireUser, hasPermission } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { formatDate, formatMoney } from "@/lib/po";
 
 export default async function DashboardPage() {
   const user = await requireUser();
-  const companies = user.memberships.map((m) => m.company);
-  const taxCodes = await db.taxCode.count({ where: { tenantId: user.tenantId } });
-  const recent = await db.auditLog.findMany({
-    where: { tenantId: user.tenantId },
-    orderBy: { createdAt: "desc" },
-    take: 5,
-  });
+  const companyIds = [...new Set(user.memberships.map((m) => m.companyId))];
+  const approverCompanies = companyIds.filter((id) => hasPermission(user, "approval.decide", id));
+  const po = { tenantId: user.tenantId, companyId: { in: companyIds } };
+  const [pending, counts, suppliers, overdueAck, recent] = await Promise.all([
+    approverCompanies.length
+      ? db.purchaseOrder.findMany({
+          where: { tenantId: user.tenantId, companyId: { in: approverCompanies }, status: "PENDING_APPROVAL" },
+          include: { supplier: true, buyer: true }, orderBy: { submittedAt: "asc" }, take: 20,
+        })
+      : [],
+    db.purchaseOrder.groupBy({ by: ["status"], where: po, _count: true }),
+    db.supplier.count({ where: { tenantId: user.tenantId, status: { not: "ARCHIVED" } } }),
+    db.purchaseOrder.count({ where: { ...po, status: "SENT", ackDueDate: { lt: new Date() } } }),
+    db.auditLog.findMany({ where: { tenantId: user.tenantId }, orderBy: { createdAt: "desc" }, take: 8 }),
+  ]);
+  const n = (s: string) => counts.find((c) => c.status === s)?._count ?? 0;
 
   return (
-    <div className="max-w-4xl space-y-6">
+    <div className="max-w-5xl space-y-6">
       <div>
         <h1 className="text-2xl font-semibold text-slate-900">Welcome, {user.name.split(" ")[0]}</h1>
-        <p className="text-slate-600">Your workspace is ready. Modules will appear in the menu as they are built.</p>
+        <p className="text-slate-600">{user.tenant.name}</p>
       </div>
-      <div className="grid gap-4 sm:grid-cols-3">
-        <Stat label="Companies" value={String(new Set(companies.map((c) => c.id)).size)} />
-        <Stat label="Your roles" value={[...new Set(user.memberships.map((m) => m.role.name))].join(", ")} />
-        <Stat label="Tax codes" value={String(taxCodes)} />
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Stat label="Waiting for approval" value={n("PENDING_APPROVAL")} href="/purchase-orders?status=PENDING_APPROVAL" warn />
+        <Stat label="Approved, not sent" value={n("APPROVED")} href="/purchase-orders?status=APPROVED" />
+        <Stat label="Sent, awaiting acknowledgement" value={n("SENT")} href="/purchase-orders?status=SENT" note={overdueAck ? `${overdueAck} overdue` : undefined} />
+        <Stat label="Suppliers" value={suppliers} href="/suppliers" />
       </div>
+
+      {approverCompanies.length > 0 && (
+        <section className="rounded-xl border border-slate-200 bg-white p-5">
+          <h2 className="font-semibold text-slate-900">Approvals waiting for you</h2>
+          {pending.length ? (
+            <table className="mt-3 w-full text-left text-sm">
+              <thead className="text-xs uppercase text-slate-500"><tr><th className="py-2">PO</th><th>Supplier</th><th>Buyer</th><th className="text-right">Net</th><th className="pl-4">Submitted</th></tr></thead>
+              <tbody className="divide-y divide-slate-100">
+                {pending.map((p) => (
+                  <tr key={p.id}>
+                    <td className="py-2"><Link href={`/purchase-orders/${p.id}`} className="font-medium text-blue-700 hover:underline">{p.number}</Link></td>
+                    <td>{p.supplier.name}</td><td>{p.buyer.name}</td>
+                    <td className="text-right">{formatMoney(p.netTotal, p.currencyCode)}</td>
+                    <td className="pl-4 text-slate-500">{formatDate(p.submittedAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : <p className="mt-2 text-sm text-slate-500">Nothing to approve right now.</p>}
+        </section>
+      )}
+
       <section className="rounded-xl border border-slate-200 bg-white p-5">
         <h2 className="font-semibold text-slate-900">Recent activity</h2>
         <ul className="mt-3 divide-y divide-slate-100 text-sm">
           {recent.map((r) => (
             <li key={r.id} className="flex justify-between py-2">
-              <span className="text-slate-700">{r.action}</span>
+              <span className="text-slate-700">{r.action}{(r.details as { number?: string } | null)?.number ? ` · ${(r.details as { number: string }).number}` : ""}</span>
               <span className="text-slate-500">{r.createdAt.toISOString().slice(0, 16).replace("T", " ")} UTC</span>
             </li>
           ))}
@@ -37,11 +71,12 @@ export default async function DashboardPage() {
   );
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+function Stat({ label, value, href, warn, note }: { label: string; value: number; href: string; warn?: boolean; note?: string }) {
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-5">
+    <Link href={href} className="rounded-xl border border-slate-200 bg-white p-5 hover:border-blue-300">
       <p className="text-sm text-slate-500">{label}</p>
-      <p className="mt-1 text-xl font-semibold text-slate-900">{value}</p>
-    </div>
+      <p className={`mt-1 text-2xl font-semibold ${warn && value ? "text-amber-600" : "text-slate-900"}`}>{value}</p>
+      {note && <p className="text-xs text-red-600">{note}</p>}
+    </Link>
   );
 }

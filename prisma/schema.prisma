@@ -16,17 +16,19 @@ model Tenant {
   name      String
   createdAt DateTime @default(now())
 
-  companies    Company[]
-  users        User[]
-  roles        Role[]
-  memberships  Membership[]
-  departments  Department[]
-  costCentres  CostCentre[]
-  taxCodes     TaxCode[]
-  auditLogs    AuditLog[]
-  paymentTerms PaymentTerm[]
-  suppliers    Supplier[]
-  categories   Category[]
+  companies      Company[]
+  users          User[]
+  roles          Role[]
+  memberships    Membership[]
+  departments    Department[]
+  costCentres    CostCentre[]
+  taxCodes       TaxCode[]
+  auditLogs      AuditLog[]
+  paymentTerms   PaymentTerm[]
+  suppliers      Supplier[]
+  categories     Category[]
+  purchaseOrders PurchaseOrder[]
+  termsTemplates TermsTemplate[]
 }
 
 // A legal entity inside a tenant, e.g. "Acme Ltd (UK)" and "Acme GmbH".
@@ -40,12 +42,31 @@ model Company {
   poPrefix     String   @default("PO")
   createdAt    DateTime @default(now())
 
-  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  currency    Currency     @relation(fields: [currencyCode], references: [code])
-  memberships Membership[]
-  departments Department[]
-  costCentres CostCentre[]
-  taxCodes    TaxCode[]
+  // Shown on purchase orders
+  legalName       String?
+  companyRegNo    String?
+  addressLine1    String?
+  addressLine2    String?
+  city            String?
+  postalCode      String?
+  phone           String?
+  email           String?
+  website         String?
+  defaultShipTo   String? // delivery address printed on POs unless changed
+  logo            Bytes?
+  logoMime        String?
+  // POs at or below this net amount (company currency) need no approval
+  poApprovalLimit Decimal @default(250) @db.Decimal(18, 2)
+  nextPoNumber    Int     @default(1)
+
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  currency       Currency        @relation(fields: [currencyCode], references: [code])
+  memberships    Membership[]
+  departments    Department[]
+  costCentres    CostCentre[]
+  taxCodes       TaxCode[]
+  purchaseOrders PurchaseOrder[]
+  termsTemplates TermsTemplate[]
 
   @@index([tenantId])
 }
@@ -61,9 +82,11 @@ model User {
   lastLoginAt  DateTime?
   createdAt    DateTime  @default(now())
 
-  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant      Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   memberships Membership[]
   sessions    Session[]
+  posAsBuyer  PurchaseOrder[] @relation("poBuyer")
+  posApproved PurchaseOrder[] @relation("poApprover")
 
   @@index([tenantId])
 }
@@ -114,10 +137,10 @@ model Session {
 }
 
 model Department {
-  id        String  @id @default(cuid())
-  tenantId  String
-  companyId String
-  name      String
+  id         String  @id @default(cuid())
+  tenantId   String
+  companyId  String
+  name       String
   headUserId String?
 
   tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -136,8 +159,9 @@ model CostCentre {
   name      String
   isActive  Boolean @default(true)
 
-  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  tenant  Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  poLines PurchaseOrderLine[]
 
   @@unique([companyId, code])
   @@index([tenantId])
@@ -145,25 +169,26 @@ model CostCentre {
 
 // Global list of ISO currencies.
 model Currency {
-  code      String  @id @db.Char(3)
-  name      String
-  symbol    String
-  decimals  Int     @default(2)
+  code     String @id @db.Char(3)
+  name     String
+  symbol   String
+  decimals Int    @default(2)
 
-  companies Company[]
-  suppliers Supplier[]
-  ratesFrom ExchangeRate[] @relation("rateBase")
-  ratesTo   ExchangeRate[] @relation("rateQuote")
+  companies      Company[]
+  suppliers      Supplier[]
+  purchaseOrders PurchaseOrder[]
+  ratesFrom      ExchangeRate[]  @relation("rateBase")
+  ratesTo        ExchangeRate[]  @relation("rateQuote")
 }
 
 // Daily rates (source: European Central Bank). 1 base = rate quote.
 model ExchangeRate {
-  id        String   @id @default(cuid())
-  base      String   @db.Char(3)
-  quote     String   @db.Char(3)
-  rate      Decimal  @db.Decimal(18, 8)
-  rateDate  DateTime @db.Date
-  source    String   @default("ECB")
+  id       String   @id @default(cuid())
+  base     String   @db.Char(3)
+  quote    String   @db.Char(3)
+  rate     Decimal  @db.Decimal(18, 8)
+  rateDate DateTime @db.Date
+  source   String   @default("ECB")
 
   baseCurrency  Currency @relation("rateBase", fields: [base], references: [code])
   quoteCurrency Currency @relation("rateQuote", fields: [quote], references: [code])
@@ -181,8 +206,9 @@ model TaxCode {
   kind        TaxKind @default(STANDARD)
   isActive    Boolean @default(true)
 
-  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  tenant  Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  poLines PurchaseOrderLine[]
 
   @@unique([companyId, code])
   @@index([tenantId])
@@ -216,15 +242,16 @@ model AuditLog {
 
 // Payment terms list, editable per customer (Net 30, Net 90 ...).
 model PaymentTerm {
-  id        String  @id @default(cuid())
-  tenantId  String
-  code      String // e.g. "NET30"
-  name      String // e.g. "Net 30 days"
-  days      Int     @default(0)
-  isActive  Boolean @default(true)
+  id       String  @id @default(cuid())
+  tenantId String
+  code     String // e.g. "NET30"
+  name     String // e.g. "Net 30 days"
+  days     Int     @default(0)
+  isActive Boolean @default(true)
 
-  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  suppliers Supplier[]
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  suppliers      Supplier[]
+  purchaseOrders PurchaseOrder[]
 
   @@unique([tenantId, code])
 }
@@ -237,8 +264,9 @@ model Category {
   name     String
   isActive Boolean @default(true)
 
-  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant    Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   suppliers Supplier[]
+  poLines   PurchaseOrderLine[]
 
   @@unique([tenantId, code])
 }
@@ -252,41 +280,44 @@ enum SupplierStatus {
 
 // Supplier Master: one supplier list shared by all companies of a customer.
 model Supplier {
-  id             String         @id @default(cuid())
-  tenantId       String
-  number         String // e.g. "SUP-00001", unique per customer
-  name           String // legal name
-  tradingName    String?
-  status         SupplierStatus @default(ACTIVE)
-  erpNumber      String? // supplier number in the customer's ERP
-  categoryId     String?
-  vatNumber      String?
-  companyRegNo   String?
-  website        String?
-  email          String?
-  phone          String?
-  addressLine1   String?
-  addressLine2   String?
-  city           String?
-  postalCode     String?
-  countryCode    String?        @db.Char(2)
-  currencyCode   String?        @db.Char(3)
-  paymentTermId  String?
-  incoterm       String? // Incoterms 2020 code, e.g. "FCA"
-  incotermPlace  String?
-  bankName       String?
-  iban           String?
-  swiftBic       String?
-  bankAccountNo  String?
-  notes          String?
-  createdAt      DateTime       @default(now())
-  updatedAt      DateTime       @updatedAt
+  id              String         @id @default(cuid())
+  tenantId        String
+  number          String // e.g. "SUP-00001", unique per customer
+  name            String // legal name
+  tradingName     String?
+  status          SupplierStatus @default(ACTIVE)
+  erpNumber       String? // supplier number in the customer's ERP
+  categoryId      String?
+  termsTemplateId String? // T&C used on POs to this supplier, instead of the company default
+  vatNumber       String?
+  companyRegNo    String?
+  website         String?
+  email           String?
+  phone           String?
+  addressLine1    String?
+  addressLine2    String?
+  city            String?
+  postalCode      String?
+  countryCode     String?        @db.Char(2)
+  currencyCode    String?        @db.Char(3)
+  paymentTermId   String?
+  incoterm        String? // Incoterms 2020 code, e.g. "FCA"
+  incotermPlace   String?
+  bankName        String?
+  iban            String?
+  swiftBic        String?
+  bankAccountNo   String?
+  notes           String?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
 
-  tenant      Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  currency    Currency?         @relation(fields: [currencyCode], references: [code])
-  paymentTerm PaymentTerm?      @relation(fields: [paymentTermId], references: [id])
-  category    Category?         @relation(fields: [categoryId], references: [id])
-  contacts    SupplierContact[]
+  tenant         Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  currency       Currency?         @relation(fields: [currencyCode], references: [code])
+  paymentTerm    PaymentTerm?      @relation(fields: [paymentTermId], references: [id])
+  category       Category?         @relation(fields: [categoryId], references: [id])
+  termsTemplate  TermsTemplate?    @relation(fields: [termsTemplateId], references: [id])
+  purchaseOrders PurchaseOrder[]
+  contacts       SupplierContact[]
 
   @@unique([tenantId, number])
   @@index([tenantId, name])
@@ -307,4 +338,157 @@ model SupplierContact {
   supplier Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
 
   @@index([supplierId])
+}
+
+// Terms & Conditions text printed on purchase orders.
+model TermsTemplate {
+  id        String   @id @default(cuid())
+  tenantId  String
+  companyId String
+  name      String
+  body      String
+  isDefault Boolean  @default(false)
+  isActive  Boolean  @default(true)
+  updatedAt DateTime @updatedAt
+
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company        Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  suppliers      Supplier[]
+  purchaseOrders PurchaseOrder[]
+
+  @@index([tenantId])
+}
+
+enum PoStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+  SENT
+  ACKNOWLEDGED
+  CLOSED
+  CANCELLED
+}
+
+enum FreightBy {
+  SUPPLIER
+  BUYER
+}
+
+model PurchaseOrder {
+  id              String     @id @default(cuid())
+  tenantId        String
+  companyId       String
+  number          String
+  version         Int        @default(1)
+  status          PoStatus   @default(DRAFT)
+  supplierId      String
+  currencyCode    String     @db.Char(3)
+  orderDate       DateTime   @db.Date
+  quoteNo         String?
+  quoteDate       DateTime?  @db.Date
+  ackDueDate      DateTime?  @db.Date
+  shipTo          String?
+  incoterm        String?
+  incotermPlace   String?
+  freightBy       FreightBy?
+  paymentTermId   String?
+  termsTemplateId String?
+  termsText       String? // copy of the T&C as sent, so later template edits do not change sent POs
+  buyerId         String
+  buyerPhone      String?
+  projectNo       String?
+  notes           String? // printed on the PO
+  internalNotes   String? // not printed
+  netTotal        Decimal    @default(0) @db.Decimal(18, 2)
+  taxTotal        Decimal    @default(0) @db.Decimal(18, 2)
+  grossTotal      Decimal    @default(0) @db.Decimal(18, 2)
+  createdById     String
+  submittedAt     DateTime?
+  approvedAt      DateTime?
+  approvedById    String?
+  autoApproved    Boolean    @default(false)
+  rejectedReason  String?
+  sentAt          DateTime?
+  ackToken        String?    @unique
+  ackAt           DateTime?
+  ackByName       String?
+  ackNote         String?
+  closedAt        DateTime?
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  tenant        Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company       Company                 @relation(fields: [companyId], references: [id])
+  supplier      Supplier                @relation(fields: [supplierId], references: [id])
+  currency      Currency                @relation(fields: [currencyCode], references: [code])
+  paymentTerm   PaymentTerm?            @relation(fields: [paymentTermId], references: [id])
+  termsTemplate TermsTemplate?          @relation(fields: [termsTemplateId], references: [id])
+  buyer         User                    @relation("poBuyer", fields: [buyerId], references: [id])
+  approvedBy    User?                   @relation("poApprover", fields: [approvedById], references: [id])
+  lines         PurchaseOrderLine[]
+  revisions     PurchaseOrderRevision[]
+  attachments   PoAttachment[]
+
+  @@unique([companyId, number])
+  @@index([tenantId, status])
+  @@index([tenantId, supplierId])
+}
+
+model PurchaseOrderLine {
+  id             String    @id @default(cuid())
+  poId           String
+  lineNo         Int // 10, 20, 30 ...
+  itemNo         String?
+  itemRevision   String?
+  description    String
+  supplierPartNo String?
+  categoryId     String?
+  drawingRefs    String?
+  material       String?
+  quantity       Decimal   @db.Decimal(18, 4)
+  uom            String    @default("pcs")
+  unitPrice      Decimal   @db.Decimal(18, 4)
+  taxCodeId      String?
+  taxRate        Decimal   @default(0) @db.Decimal(6, 3)
+  unitWeightKg   Decimal?  @db.Decimal(18, 3)
+  dueDate        DateTime? @db.Date
+  projectNo      String? // project or sales order number
+  lineTotal      Decimal   @db.Decimal(18, 2)
+
+  po           PurchaseOrder @relation(fields: [poId], references: [id], onDelete: Cascade)
+  category     Category?     @relation(fields: [categoryId], references: [id])
+  taxCode      TaxCode?      @relation(fields: [taxCodeId], references: [id])
+  costCentre   CostCentre?   @relation(fields: [costCentreId], references: [id])
+  costCentreId String?
+
+  @@index([poId])
+}
+
+// A copy of each version as it was sent, used to mark changed lines (A/C/D) on the next version.
+model PurchaseOrderRevision {
+  id       String   @id @default(cuid())
+  poId     String
+  version  Int
+  sentAt   DateTime @default(now())
+  snapshot Json
+
+  po PurchaseOrder @relation(fields: [poId], references: [id], onDelete: Cascade)
+
+  @@unique([poId, version])
+}
+
+model PoAttachment {
+  id           String   @id @default(cuid())
+  poId         String
+  fileName     String
+  mime         String
+  size         Int
+  data         Bytes
+  uploadedById String
+  createdAt    DateTime @default(now())
+
+  po PurchaseOrder @relation(fields: [poId], references: [id], onDelete: Cascade)
+
+  @@index([poId])
 }

@@ -90,6 +90,7 @@ export const supplierSchema = z.object({
   status: z.enum(SUPPLIER_STATUSES).default("ACTIVE"),
   erpNumber: opt(50),
   categoryId: opt(40),
+  termsTemplateId: opt(40),
   vatNumber: opt(50),
   companyRegNo: opt(50),
   website: opt(),

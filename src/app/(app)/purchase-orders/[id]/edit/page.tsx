@@ -1,0 +1,36 @@
+import Link from "next/link";
+import { notFound, redirect } from "next/navigation";
+import { requireUser, hasPermission } from "@/lib/auth";
+import { db } from "@/lib/db";
+import { formatDate } from "@/lib/po";
+import { PoForm } from "../../po-form";
+import { poFormData } from "../../form-data";
+
+export default async function EditPoPage({ params }: { params: Promise<{ id: string }> }) {
+  const user = await requireUser();
+  const { id } = await params;
+  const po = await db.purchaseOrder.findFirst({ where: { id, tenantId: user.tenantId }, include: { lines: { orderBy: { lineNo: "asc" } } } });
+  if (!po) notFound();
+  if (!hasPermission(user, "po.manage", po.companyId)) return <p className="text-slate-600">You do not have permission to edit this PO.</p>;
+  if (po.status !== "DRAFT" && po.status !== "REJECTED") redirect(`/purchase-orders/${id}`);
+  const data = await poFormData(user, { paymentTermId: po.paymentTermId });
+  const str = (v: unknown) => (v == null ? "" : v instanceof Date ? formatDate(v) : String(v));
+  const header = Object.fromEntries(
+    ["id", "companyId", "supplierId", "currencyCode", "orderDate", "quoteNo", "quoteDate", "ackDueDate", "shipTo", "incoterm", "incotermPlace",
+      "freightBy", "paymentTermId", "termsTemplateId", "buyerPhone", "projectNo", "notes", "internalNotes"].map((k) => [k, str(po[k as keyof typeof po])]),
+  );
+  if (!data.suppliers.some((s) => s.id === po.supplierId)) header.supplierId = "";
+  const lines = po.lines.map((l) => ({
+    lineNo: String(l.lineNo), itemNo: str(l.itemNo), itemRevision: str(l.itemRevision), description: l.description, supplierPartNo: str(l.supplierPartNo),
+    categoryId: str(l.categoryId), drawingRefs: str(l.drawingRefs), material: str(l.material), quantity: String(Number(l.quantity)), uom: l.uom,
+    unitPrice: String(Number(l.unitPrice)), taxCodeId: str(l.taxCodeId), unitWeightKg: l.unitWeightKg == null ? "" : String(Number(l.unitWeightKg)),
+    dueDate: str(l.dueDate), projectNo: str(l.projectNo),
+  }));
+  return (
+    <div className="max-w-5xl space-y-4">
+      <Link href={`/purchase-orders/${id}`} className="text-sm text-blue-700 hover:underline">← {po.number}</Link>
+      <h1 className="text-2xl font-semibold text-slate-900">Edit {po.number}{po.version > 1 && ` (version ${po.version})`}</h1>
+      <PoForm {...data} header={header} lines={lines} />
+    </div>
+  );
+}
