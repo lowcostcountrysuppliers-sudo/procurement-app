@@ -54,8 +54,8 @@ export default async function CompanySettingsPage({ searchParams }: { searchPara
               <label className="flex items-center gap-1 text-sm text-slate-600"><input type="checkbox" name="removeLogo" /> Remove logo</label>
             </div>
           )}
-          <input type="file" name="logo" accept="image/png,image/jpeg,image/webp" className="block text-sm" />
-          <p className="text-xs text-slate-500">PNG, JPG or WebP, under 500 KB. A wide logo on a white background prints best.</p>
+          <input type="file" name="logo" accept="image/*" className="block text-sm file:mr-3 file:rounded-md file:border file:border-slate-300 file:bg-white file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-slate-700 hover:file:bg-slate-50" />
+          <p className="text-xs text-slate-500">PNG, JPG, WebP, GIF or SVG, under 1 MB. Choose the file, then click <b>Save company details</b> at the bottom. A wide logo on a white background prints best.</p>
         </section>
         <section className="grid gap-4 rounded-xl border border-slate-200 bg-white p-5 sm:grid-cols-2">
           <h2 className="font-semibold text-slate-900 sm:col-span-2">Purchase orders</h2>

@@ -92,7 +92,7 @@ const companySchema = z.object({
   poApprovalLimit: z.coerce.number({ message: "Approval limit must be a number" }).min(0, "Approval limit cannot be negative"),
 });
 
-const LOGO_TYPES = ["image/png", "image/jpeg", "image/webp"];
+const LOGO_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif", "image/svg+xml"];
 
 export async function saveCompany(formData: FormData) {
   const user = await requireAdmin();
@@ -107,8 +107,8 @@ export async function saveCompany(formData: FormData) {
   );
   const logo = formData.get("logo");
   if (logo instanceof File && logo.size > 0) {
-    if (!LOGO_TYPES.includes(logo.type)) return redirect(`${path}&error=${encodeURIComponent("Logo must be a PNG, JPG or WebP image.")}`);
-    if (logo.size > 500 * 1024) return redirect(`${path}&error=${encodeURIComponent("Logo must be smaller than 500 KB.")}`);
+    if (!LOGO_TYPES.includes(logo.type)) return redirect(`${path}&error=${encodeURIComponent("Logo must be a PNG, JPG, WebP, GIF or SVG image. Other formats (PDF, AI, EPS): save the logo as PNG first.")}`);
+    if (logo.size > 1024 * 1024) return redirect(`${path}&error=${encodeURIComponent("Logo must be smaller than 1 MB.")}`);
     data.logo = new Uint8Array(await logo.arrayBuffer());
     data.logoMime = logo.type;
   }

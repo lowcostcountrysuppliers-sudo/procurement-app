@@ -119,7 +119,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
         {manage && !["CLOSED", "CANCELLED"].includes(po.status) && (
           <form action={poAction} className="mt-2 flex flex-wrap items-center gap-2">
             <input type="hidden" name="id" value={id} /><input type="hidden" name="op" value="upload" />
-            <input type="file" name="files" multiple className="text-sm" />
+            <input type="file" name="files" multiple className="text-sm file:mr-3 file:rounded-md file:border file:border-slate-300 file:bg-white file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-slate-700 hover:file:bg-slate-50" />
             <button className={btn}>Upload</button>
             <span className="text-xs text-slate-500">Up to 10 MB per file.</span>
           </form>

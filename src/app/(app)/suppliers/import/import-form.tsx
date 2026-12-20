@@ -8,7 +8,7 @@ export function ImportForm() {
   const [state, action, pending] = useActionState<ImportState, FormData>(importSuppliers, {});
   return (
     <form action={action} className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
-      <input type="file" name="file" accept=".csv,text/csv" required className="block text-sm" />
+      <input type="file" name="file" accept=".csv,text/csv" required className="block text-sm file:mr-3 file:rounded-md file:border file:border-slate-300 file:bg-white file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-slate-700 hover:file:bg-slate-50" />
       <button disabled={pending} className="rounded-md bg-blue-700 px-5 py-2 font-medium text-white hover:bg-blue-800 disabled:opacity-60">
         {pending ? "Checking file…" : "Upload and import"}
       </button>
