@@ -1,0 +1,48 @@
+import "server-only";
+import nodemailer from "nodemailer";
+
+// Email goes out through any SMTP service (Brevo on our server). Without SMTP settings
+// the app keeps working and just skips emails, so local development needs nothing.
+export const APP_URL = (process.env.APP_URL || "https://app.bideg.com").replace(/\/$/, "");
+
+let transport: nodemailer.Transporter | null | undefined;
+function getTransport() {
+  if (transport !== undefined) return transport;
+  const { SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS } = process.env;
+  transport = SMTP_HOST && SMTP_USER && SMTP_PASS
+    ? nodemailer.createTransport({ host: SMTP_HOST, port: Number(SMTP_PORT || 587), secure: Number(SMTP_PORT) === 465, auth: { user: SMTP_USER, pass: SMTP_PASS } })
+    : null;
+  return transport;
+}
+
+export function emailEnabled() {
+  return !!getTransport();
+}
+
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+export type Mail = { to: string | string[]; subject: string; lines: string[]; button?: { label: string; url: string }; replyTo?: string; fromName?: string };
+
+// Plain, readable emails: a few paragraphs and one button. Never throws: an email
+// problem must not stop the user's action. Returns false when nothing was sent.
+export async function sendMail(m: Mail): Promise<boolean> {
+  const to = [...new Set([m.to].flat().filter(Boolean))];
+  const t = getTransport();
+  if (!t || !to.length) return false;
+  const html = `<div style="font-family:Arial,sans-serif;font-size:14px;color:#0f172a;max-width:560px">
+${m.lines.map((l) => `<p style="margin:0 0 12px">${esc(l).replace(/\n/g, "<br>")}</p>`).join("\n")}
+${m.button ? `<p style="margin:20px 0"><a href="${esc(m.button.url)}" style="background:#1d4ed8;color:#fff;padding:10px 16px;border-radius:6px;text-decoration:none;display:inline-block">${esc(m.button.label)}</a></p>
+<p style="margin:0 0 12px;font-size:12px;color:#64748b">Or open this link: ${esc(m.button.url)}</p>` : ""}
+</div>`;
+  const text = [...m.lines, m.button ? `${m.button.label}: ${m.button.url}` : ""].join("\n\n");
+  try {
+    await t.sendMail({
+      from: { name: m.fromName || process.env.MAIL_FROM_NAME || "Procurement", address: process.env.MAIL_FROM || "noreply@bideg.com" },
+      to, subject: m.subject, html, text, replyTo: m.replyTo,
+    });
+    return true;
+  } catch (e) {
+    console.error("Email failed:", m.subject, e instanceof Error ? e.message : e);
+    return false;
+  }
+}

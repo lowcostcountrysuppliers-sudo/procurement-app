@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireUser, hasPermission } from "@/lib/auth";
+import { emailEnabled } from "@/lib/email";
+import { sendTestEmail } from "./actions";
 
 const ITEMS = [
   { href: "/settings/users", title: "Users", text: "Add colleagues and give them roles: buyer, manager, director, legal, finance, admin." },
@@ -12,7 +14,8 @@ const ITEMS = [
   { href: "/settings/payment-terms", title: "Payment terms", text: "Payment terms you can choose on suppliers and purchase orders." },
 ];
 
-export default async function SettingsPage() {
+export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ mail?: string }> }) {
+  const sp = await searchParams;
   const user = await requireUser();
   if (!hasPermission(user, "admin.settings")) redirect("/dashboard");
   return (
@@ -25,6 +28,19 @@ export default async function SettingsPage() {
             <p className="mt-1 text-sm text-slate-600">{i.text}</p>
           </Link>
         ))}
+      </div>
+      <div className="rounded-xl border border-slate-200 bg-white p-5 text-sm">
+        <p className="font-semibold text-slate-900">Email</p>
+        {emailEnabled() ? (
+          <form action={sendTestEmail} className="mt-2 flex flex-wrap items-center gap-3">
+            <span className="text-slate-600">Email sending is on. Invites, approval requests and POs to suppliers go out by email.</span>
+            <button className="rounded-md border border-slate-300 px-3 py-1.5 hover:bg-slate-50">Send me a test email</button>
+          </form>
+        ) : (
+          <p className="mt-1 text-slate-600">Email sending is not set up on the server yet, so nothing is emailed. You can still copy links and passwords from the screen.</p>
+        )}
+        {sp.mail === "ok" && <p className="mt-2 text-green-700">Test email sent to {user.email}. Check your inbox (and spam folder).</p>}
+        {sp.mail === "fail" && <p className="mt-2 text-red-700">The test email could not be sent. Check the email settings on the server.</p>}
       </div>
     </div>
   );

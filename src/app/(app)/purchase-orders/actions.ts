@@ -6,7 +6,8 @@ import { revalidatePath } from "next/cache";
 import { requireUser, hasPermission, type CurrentUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
-import { buildChain, cancelOpenTasks, decide, startApproval } from "@/lib/approvals";
+import { activeStep, buildChain, cancelOpenTasks, decide, latestRound, startApproval } from "@/lib/approvals";
+import { emailApprovers, emailDecision, emailSupplier } from "@/lib/po-mail";
 import { headerSchema, lineSchema, lineTotals, nextPoNumber, snapshotLine, toCompanyCurrency } from "@/lib/po";
 
 export type PoFormState = { error?: string };
@@ -151,6 +152,7 @@ export async function poAction(formData: FormData) {
         await tx.purchaseOrder.update({ where: { id }, data: { status: "PENDING_APPROVAL", submittedAt: new Date(), autoApproved: false, approvedById: null, approvedAt: null } });
       });
       await log("submitted", { approvers: chain.map((c) => c.label) });
+      await emailApprovers(id);
       return done(amount === null
         ? `Sent for approval (no exchange rate for ${po.currencyCode} → ${company.currencyCode}, so all amount tiers apply).`
         : `Sent for approval: ${[...new Set(chain.map((c) => c.label))].join(" → ")}.`);
@@ -165,11 +167,18 @@ export async function poAction(formData: FormData) {
       if (r.outcome === "REJECTED") {
         await db.purchaseOrder.update({ where: { id }, data: { status: "REJECTED", rejectedReason: comment } });
         await log("rejected", { reason: comment, step: r.label });
+        await emailDecision(id, false, user.name, comment);
         return done("Rejected. The buyer can edit and submit it again.");
       }
       await log("approved", { step: r.label });
-      if (r.outcome === "WAITING") return done("Your approval is recorded. The PO moves on to the next approver.");
+      if (r.outcome === "WAITING") {
+        // Only email when the PO moves to a new step; in an "all must approve" step the others already have it.
+        const next = activeStep(await latestRound("PURCHASE_ORDER", id));
+        if (next[0] && next[0].stepNo !== r.stepNo) await emailApprovers(id);
+        return done("Your approval is recorded. The PO moves on to the next approver.");
+      }
       await db.purchaseOrder.update({ where: { id }, data: { status: "APPROVED", approvedAt: new Date(), approvedById: user.id } });
+      await emailDecision(id, true, user.name, null);
       return done("Approved. All approvals are complete.");
     }
     case "send": {
@@ -189,8 +198,11 @@ export async function poAction(formData: FormData) {
           update: { snapshot: full.lines.map(snapshotLine), sentAt: new Date() },
         }),
       ]);
-      await log("sent");
-      return done("Marked as sent. Email the PDF and the acknowledgement link to the supplier.");
+      const emailedTo = await emailSupplier(id, { name: user.name, email: user.email });
+      await log("sent", emailedTo ? { emailedTo } : {});
+      return done(emailedTo
+        ? `Sent. We emailed the order link to ${emailedTo}, with a copy to you.`
+        : "Marked as sent. We could not email it (no supplier email address, or email is not set up), so send the supplier the link below.");
     }
     case "record_ack": {
       if (!can("po.manage")) return fail("You cannot update POs.");

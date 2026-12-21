@@ -118,10 +118,10 @@ export async function decide(user: CurrentUser, docType: ApprovalDocType, docId:
   await db.approvalTask.update({ where: { id: task.id }, data: { status: approve ? "APPROVED" : "REJECTED", decidedById: user.id, decidedAt: new Date(), comment } });
   if (!approve) {
     await db.approvalTask.updateMany({ where: { docType, docId, round: task.round, status: "PENDING" }, data: { status: "SKIPPED" } });
-    return { outcome: "REJECTED" as const, label: task.label };
+    return { outcome: "REJECTED" as const, label: task.label, stepNo: task.stepNo };
   }
   const left = await db.approvalTask.count({ where: { docType, docId, round: task.round, status: "PENDING" } });
-  return { outcome: left ? ("WAITING" as const) : ("APPROVED" as const), label: task.label };
+  return { outcome: left ? ("WAITING" as const) : ("APPROVED" as const), label: task.label, stepNo: task.stepNo };
 }
 
 // Open approvals the user can decide now, across documents.
@@ -131,4 +131,24 @@ export async function myPendingTasks(user: CurrentUser) {
   const byDoc = new Map<string, typeof open>();
   for (const t of open) byDoc.set(`${t.docType}:${t.docId}:${t.round}`, [...(byDoc.get(`${t.docType}:${t.docId}:${t.round}`) ?? []), t]);
   return [...byDoc.values()].flatMap((ts) => activeStep(ts).filter((t) => canDecide(user, t)));
+}
+
+// People who can decide the step that is waiting now, for notification emails.
+// The document's creator is left out when someone else can decide.
+export async function activeDeciders(docType: ApprovalDocType, docId: string, creatorId: string) {
+  const active = activeStep(await latestRound(docType, docId));
+  if (!active.length) return { stepNo: null, label: "", users: [] as { id: string; name: string; email: string }[] };
+  const found = new Map<string, { id: string; name: string; email: string }>();
+  for (const t of active) {
+    const users = t.userId
+      ? await db.user.findMany({ where: { id: t.userId, isActive: true }, select: { id: true, name: true, email: true } })
+      : (await db.membership.findMany({
+        where: { companyId: t.companyId, user: { isActive: true }, ...(t.roleId ? { roleId: t.roleId } : { role: { permissions: { has: "approval.decide" } } }) },
+        select: { user: { select: { id: true, name: true, email: true } } },
+      })).map((m) => m.user);
+    for (const u of users) found.set(u.id, u);
+  }
+  let users = [...found.values()];
+  if (users.some((u) => u.id !== creatorId)) users = users.filter((u) => u.id !== creatorId);
+  return { stepNo: active[0].stepNo, label: [...new Set(active.map((t) => t.label))].join(", "), users };
 }
