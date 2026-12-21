@@ -25,13 +25,16 @@ export default async function ApprovalSettingsPage({ searchParams }: { searchPar
   const [rules, roles, members, categories, departments] = await Promise.all([
     db.approvalRule.findMany({ where: { companyId: company.id, docType: type.key }, include: { steps: { orderBy: { stepNo: "asc" } } }, orderBy: [{ minAmount: "asc" }, { name: "asc" }] }),
     db.role.findMany({ where: { tenantId: user.tenantId }, orderBy: { name: "asc" } }),
-    db.membership.findMany({ where: { companyId: company.id, user: { isActive: true } }, include: { user: true }, distinct: ["userId"] }),
+    db.membership.findMany({ where: { companyId: company.id, user: { isActive: true } }, include: { user: true } }),
     db.category.findMany({ where: { tenantId: user.tenantId, isActive: true }, orderBy: { code: "asc" } }),
     db.department.findMany({ where: { companyId: company.id }, orderBy: { name: "asc" } }),
   ]);
   const opts = {
-    roles: roles.map((r) => ({ value: r.id, label: r.name })),
-    users: members.map((m) => ({ value: m.userId, label: m.user.name })),
+    roles: roles.filter((r) => !["requester", "viewer"].includes(r.key)).map((r) => {
+      const n = new Set(members.filter((m) => m.roleId === r.id).map((m) => m.userId)).size;
+      return { value: r.id, label: `${r.name} (${n ? `${n} user${n === 1 ? "" : "s"}` : "nobody yet"})` };
+    }),
+    users: [...new Map(members.map((m) => [m.userId, { value: m.userId, label: m.user.name }])).values()],
     categories: categories.map((c) => ({ value: c.id, label: `${c.code} ${c.name}` })),
     departments: departments.map((d) => ({ value: d.id, label: d.name })),
   };
@@ -54,7 +57,7 @@ export default async function ApprovalSettingsPage({ searchParams }: { searchPar
 
       <section className="rounded-xl border border-slate-200 bg-white p-4 text-sm">
         <p><b>No approval needed</b> at or below <b>{company.currencyCode} {Number(company.poApprovalLimit).toLocaleString("en-GB")}</b> net. <Link href={`/settings/company?company=${company.id}`} className="text-blue-700 hover:underline">Change limit</Link></p>
-        <p className="mt-1 text-slate-500">Above the limit with no matching rule, any user who can approve (Company admin, Manager, Director, Approver) decides.</p>
+        <p className="mt-1 text-slate-500">Above the limit with no matching rule, any user who can approve (Company admin, Manager, Director, Approver) decides. If a step's role has nobody yet, the Company admin decides that step. Add people under <Link href="/settings/users" className="text-blue-700 hover:underline">Settings → Users</Link>.</p>
         <form className="mt-3 flex flex-wrap items-center gap-2">
           <input type="hidden" name="type" value={type.key} /><input type="hidden" name="company" value={company.id} />
           <span>Test an amount:</span>

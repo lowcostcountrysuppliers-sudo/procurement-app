@@ -47,9 +47,12 @@ export async function buildChain(opts: {
         if (seen.has(`r:${s.roleId}:${s.mode}`)) continue;
         seen.add(`r:${s.roleId}:${s.mode}`);
         const roleName = roles.find((r) => r.id === s.roleId)?.name ?? "Approver";
-        if (s.mode === "ALL") {
-          const members = await db.membership.findMany({ where: { companyId: opts.companyId, roleId: s.roleId, user: { isActive: true } }, include: { user: true } });
-          if (!members.length) chain.push({ stepNo, label: `${roleName} (nobody has this role yet)`, roleId: s.roleId, userId: null });
+        const members = await db.membership.findMany({ where: { companyId: opts.companyId, roleId: s.roleId, user: { isActive: true } }, include: { user: true } });
+        if (!members.length) {
+          // Nobody has this role: the company admin decides instead, so the document never gets stuck.
+          const admin = await db.role.findFirst({ where: { tenantId: rules[0].tenantId, key: "admin" } });
+          chain.push({ stepNo, label: `Company admin (nobody has the ${roleName} role)`, roleId: admin?.id ?? null, userId: null });
+        } else if (s.mode === "ALL") {
           for (const m of members) chain.push({ stepNo, label: `${m.user.name} (${roleName})`, roleId: null, userId: m.userId });
         } else {
           chain.push({ stepNo, label: `Any ${roleName}`, roleId: s.roleId, userId: null });

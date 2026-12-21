@@ -14,7 +14,7 @@ export function RuleForm({ action, value, companyId, docType, currency, roles, u
   action: (fd: FormData) => void; value: RuleValue; companyId: string; docType: string; currency: string;
   roles: Opt[]; users: Opt[]; categories: Opt[]; departments: Opt[]; onDelete?: (fd: FormData) => void;
 }) {
-  const [steps, setSteps] = useState<Step[]>(value.steps.length ? value.steps : [{ approverType: "ROLE", roleId: roles[0]?.value ?? "", userId: "", mode: "ANY" }]);
+  const [steps, setSteps] = useState<Step[]>(value.steps.length ? value.steps : [{ approverType: "ROLE", roleId: "", userId: "", mode: "ANY" }]);
   const setStep = (i: number, patch: Partial<Step>) => setSteps((s) => s.map((x, j) => (j === i ? { ...x, ...patch } : x)));
   return (
     <form action={action} className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 text-sm">
