@@ -250,7 +250,7 @@ export async function resetUserPassword(_prev: UserFormState, formData: FormData
   const emailed = await sendMail({
     to: user.email,
     subject: "Your password was reset",
-    lines: [`Hello ${user.name},`, `${admin.name} reset your password. Sign in with your email ${user.email} and this temporary password:`, password, "Then choose your own password under My account."],
+    lines: [`Hello ${user.name},`, `Your password was reset. Sign in with your email ${user.email} and this temporary password:`, password, "Then choose your own password under My account."],
     button: { label: "Sign in", url: `${APP_URL}/login` },
     replyTo: admin.email,
   });
