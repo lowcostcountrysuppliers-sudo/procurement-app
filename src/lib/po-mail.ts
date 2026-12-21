@@ -2,13 +2,13 @@ import "server-only";
 import { db } from "@/lib/db";
 import { activeDeciders } from "@/lib/approvals";
 import { APP_URL, emailEnabled, nameCase, sendMail } from "@/lib/email";
-import { formatMoney } from "@/lib/po";
+import { formatDate, formatMoney } from "@/lib/po";
 
 async function poInfo(id: string) {
   return db.purchaseOrder.findUniqueOrThrow({
     where: { id },
     select: {
-      id: true, number: true, version: true, netTotal: true, currencyCode: true, createdById: true, ackToken: true,
+      id: true, number: true, version: true, ackDueDate: true, netTotal: true, currencyCode: true, createdById: true, ackToken: true,
       company: { select: { name: true } }, supplier: { select: { name: true, email: true, contacts: { select: { name: true, email: true }, orderBy: { isPrimary: "desc" }, take: 1 } } },
       buyer: { select: { name: true, email: true } },
     },
@@ -60,7 +60,7 @@ export async function emailSupplier(poId: string, sender: { name: string; email:
     subject: `Purchase order ${po.number} (version ${po.version}) from ${po.company.name}`,
     lines: [
       `Dear ${po.supplier.contacts[0]?.name ? nameCase(po.supplier.contacts[0].name) : "Sir or Madam"},`,
-      `Please find our purchase order ${po.number}${po.version > 1 ? ` (version ${po.version})` : ""} at the link below. You can view, print or save it as PDF, download its attachments, and confirm the order there.`,
+      `Please find our purchase order ${po.number}${po.version > 1 ? ` (version ${po.version})` : ""} using the button below. No login is needed. You can view it, print or save it as PDF, download the attachments, and confirm the order on the same page.${po.ackDueDate ? ` Please confirm by ${formatDate(po.ackDueDate)}.` : ""}`,
       "Thank you.",
       `Kind regards,\n${nameCase(sender.name)}\n${po.company.name}`,
     ],
