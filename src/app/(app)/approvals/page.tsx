@@ -35,7 +35,7 @@ export default async function ApprovalsPage() {
           <tbody className="divide-y divide-slate-100">
             {pos.map((p) => (
               <tr key={p.id}>
-                <td className="px-4 py-3"><Link href={`/purchase-orders/${p.id}`} className="font-medium text-blue-700 hover:underline">PO {p.number}</Link></td>
+                <td className="px-4 py-3"><Link href={`/purchase-orders/${p.id}`} className="font-medium text-blue-700 hover:underline">{p.number}</Link></td>
                 <td className="px-4 py-3">
                   {(() => {
                     const { mine, flow, lastStep, active } = flowOf(p.id);
@@ -74,7 +74,7 @@ export default async function ApprovalsPage() {
           <ul className="mt-2 divide-y divide-slate-100">
             {recent.map((r) => (
               <li key={r.id} className="flex justify-between py-1.5">
-                <Link href={`/purchase-orders/${r.docId}`} className="text-blue-700 hover:underline">PO {recentPos.find((p) => p.id === r.docId)?.number}</Link>
+                <Link href={`/purchase-orders/${r.docId}`} className="text-blue-700 hover:underline">{recentPos.find((p) => p.id === r.docId)?.number}</Link>
                 <span className={r.status === "APPROVED" ? "text-green-700" : "text-red-700"}>{r.status.toLowerCase()} {formatDate(r.decidedAt)}</span>
               </li>
             ))}
