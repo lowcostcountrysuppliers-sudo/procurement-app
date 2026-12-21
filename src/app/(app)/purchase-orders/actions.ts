@@ -201,7 +201,7 @@ export async function poAction(formData: FormData) {
       const emailedTo = await emailSupplier(id, { name: user.name, email: user.email });
       await log("sent", emailedTo ? { emailedTo } : {});
       return done(emailedTo
-        ? `Sent. We emailed the order link to ${emailedTo}, with a copy to you.`
+        ? `Sent. We emailed the order link to ${emailedTo}${emailedTo.toLowerCase() === user.email.toLowerCase() ? "" : ", with a copy to you"}.`
         : "Marked as sent. We could not email it (no supplier email address, or email is not set up), so send the supplier the link below.");
     }
     case "record_ack": {

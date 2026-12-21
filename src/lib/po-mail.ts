@@ -69,7 +69,7 @@ export async function emailSupplier(poId: string, sender: { name: string; email:
     closing: false,
     fromName: `${nameCase(sender.name)} (${po.company.name})`,
   });
-  if (ok && sender.email !== to) {
+  if (ok && sender.email.toLowerCase() !== to.toLowerCase()) {
     await sendMail({
       to: sender.email,
       subject: `Copy: ${po.number} sent to ${po.supplier.name}`,
