@@ -57,7 +57,7 @@ export async function buildChain(opts: {
       }
     }
   }
-  return chain.length ? chain : [{ stepNo: 1, label: "Any approver", roleId: null, userId: null }];
+  return chain.length ? chain : [{ stepNo: 1, label: "Any approver (no workflow rule matches)", roleId: null, userId: null }];
 }
 
 export async function startApproval(tx: Prisma.TransactionClient, doc: { tenantId: string; companyId: string; docType: ApprovalDocType; docId: string }, chain: ChainStep[]) {

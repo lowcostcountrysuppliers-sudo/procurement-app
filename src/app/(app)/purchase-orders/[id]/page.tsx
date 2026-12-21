@@ -115,6 +115,12 @@ export default async function PoPage({ params, searchParams }: { params: Promise
               </li>
             ))}
           </ol>
+          {tasks.some((t) => t.label.startsWith("Any approver")) && (
+            <p className="mt-2 text-xs text-slate-500">
+              &quot;Any approver&quot; means no approval rule matched this PO, so any user who may approve (Company admin, Manager, Director, Approver) can decide.
+              {hasPermission(user, "admin.settings") && <> Set up rules in <Link href="/settings/approvals" className="text-blue-700 hover:underline">Settings → Approval workflows</Link>.</>}
+            </p>
+          )}
         </section>
       )}
 
