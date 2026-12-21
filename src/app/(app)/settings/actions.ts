@@ -196,22 +196,39 @@ async function departmentId(companyId: string, tenantId: string, name: string) {
   return d.id;
 }
 
-export async function addUser(formData: FormData) {
+export type UserFormState = { error?: string; message?: string; password?: string };
+
+export async function addUser(_prev: UserFormState, formData: FormData): Promise<UserFormState> {
   const admin = await requireAdmin();
-  const path = "/settings/users";
   const parsed = newUserSchema.safeParse(Object.fromEntries(["companyId", "name", "email", "roleId", "department", "password"].map((k) => [k, String(formData.get(k) ?? "")])));
-  if (!parsed.success) return back(path, { error: parsed.error.issues[0].message });
+  if (!parsed.success) return { error: parsed.error.issues[0].message };
   const d = parsed.data;
-  if (!admin.memberships.some((m) => m.companyId === d.companyId)) return back(path, { error: "Company not found." });
-  if (!(await db.role.count({ where: { id: d.roleId, tenantId: admin.tenantId } }))) return back(path, { error: "Choose a role." });
-  if (await db.user.count({ where: { email: d.email } })) return back(path, { error: `${d.email} already has an account.` });
+  if (!admin.memberships.some((m) => m.companyId === d.companyId)) return { error: "Company not found." };
+  if (!(await db.role.count({ where: { id: d.roleId, tenantId: admin.tenantId } }))) return { error: "Choose a role." };
+  if (await db.user.count({ where: { email: d.email } })) return { error: `${d.email} already has an account.` };
   const user = await db.user.create({ data: { tenantId: admin.tenantId, name: d.name, email: d.email, passwordHash: await hashPassword(d.password) } });
   await db.membership.create({
     data: { tenantId: admin.tenantId, userId: user.id, companyId: d.companyId, roleId: d.roleId, departmentId: await departmentId(d.companyId, admin.tenantId, d.department) },
   });
   await audit({ tenantId: admin.tenantId, userId: admin.id, action: "user.created", entityType: "User", entityId: user.id, details: { email: d.email } });
-  revalidatePath(path);
-  back(path, { saved: `${d.name}. Give them the email and temporary password; they can change it under My account` });
+  revalidatePath("/settings/users");
+  return { message: `${d.name} added. Send them https://app.bideg.com/login, their email ${d.email} and this temporary password:`, password: d.password };
+}
+
+export async function resetUserPassword(_prev: UserFormState, formData: FormData): Promise<UserFormState> {
+  const admin = await requireAdmin();
+  const userId = String(formData.get("userId") ?? "");
+  const user = await db.user.findFirst({ where: { id: userId, tenantId: admin.tenantId } });
+  if (!user) return { error: "User not found." };
+  if (user.id === admin.id) return { error: "Change your own password under My account." };
+  const { randomBytes } = await import("node:crypto");
+  const password = randomBytes(9).toString("base64url");
+  await db.$transaction([
+    db.user.update({ where: { id: user.id }, data: { passwordHash: await hashPassword(password) } }),
+    db.session.deleteMany({ where: { userId: user.id } }),
+  ]);
+  await audit({ tenantId: admin.tenantId, userId: admin.id, action: "user.password_reset", entityType: "User", entityId: user.id, details: { email: user.email } });
+  return { message: `New temporary password for ${user.email}:`, password };
 }
 
 export async function updateMembership(formData: FormData) {

@@ -3,7 +3,8 @@ import { redirect } from "next/navigation";
 import { requireUser, hasPermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { ensureBuiltInRoles } from "@/lib/approvals";
-import { addUser, updateMembership } from "../actions";
+import { addUser, resetUserPassword, updateMembership } from "../actions";
+import { ActionForm } from "./action-form";
 import { SettingsHeader, cell, saveBtn } from "../ui";
 
 const ROLE_HELP: Record<string, string> = {
@@ -31,7 +32,7 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
       <SettingsHeader title="Users" intro="Add your colleagues and give each one a role. Approval workflows use these roles (e.g. Manager, Director, Legal)." error={error} saved={saved} />
       <datalist id="departments">{[...new Set(departments.map((d) => d.name))].map((n) => <option key={n} value={n} />)}</datalist>
 
-      <form action={addUser} className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 text-sm sm:grid-cols-3">
+      <ActionForm action={addUser} className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 text-sm sm:grid-cols-3">
         <h2 className="font-semibold text-slate-900 sm:col-span-3">Add a user</h2>
         {companies.length > 1
           ? <label>Company<select name="companyId" className={`${cell} mt-1 block w-full`}>{companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
@@ -41,9 +42,9 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
         <label>Role<select name="roleId" required defaultValue={roles.find((r) => r.key === "buyer")?.id} className={`${cell} mt-1 block w-full`}>{roleOptions}</select></label>
         <label>Department<input name="department" list="departments" placeholder="e.g. Purchasing" className={`${cell} mt-1 block w-full`} /></label>
         <label>Temporary password<input name="password" defaultValue={suggested} required minLength={10} className={`${cell} mt-1 block w-full font-mono`} /></label>
-        <p className="text-xs text-slate-500 sm:col-span-2">Emails are not sent yet: give the person the web address, their email and this temporary password. They can change it under <b>My account</b>.</p>
+        <p className="text-xs text-slate-500 sm:col-span-2">Emails are not sent yet. After you click Add user, the temporary password is shown once so you can copy it and send it to the person. Forgot it? Use <b>Reset password</b> below.</p>
         <button className={saveBtn}>Add user</button>
-      </form>
+      </ActionForm>
 
       <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
         {members.map((m) => (
@@ -60,6 +61,15 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
             <button className="rounded-md border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50">Save</button>
           </form>
         ))}
+      </div>
+      <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm">
+        <h2 className="font-semibold text-slate-900">Reset a password</h2>
+        <ActionForm action={resetUserPassword} className="mt-2 flex flex-wrap items-center gap-2">
+          <select name="userId" aria-label="User" className={`${cell} min-w-64`}>
+            {[...new Map(members.filter((m) => m.userId !== admin.id).map((m) => [m.userId, m.user])).values()].map((u) => <option key={u.id} value={u.id}>{u.name} ({u.email})</option>)}
+          </select>
+          <button className="rounded-md border border-slate-300 px-3 py-1.5 hover:bg-slate-50">Reset password</button>
+        </ActionForm>
       </div>
     </div>
   );
