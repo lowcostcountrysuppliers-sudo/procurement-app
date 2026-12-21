@@ -2,14 +2,19 @@ import Link from "next/link";
 import { requireUser, hasPermission } from "@/lib/auth";
 import { logout } from "../(auth)/actions";
 
-const NAV = [
-  { href: "/dashboard", label: "Dashboard" },
-  { href: "/suppliers", label: "Supplier Master" },
-  { href: "/purchase-orders", label: "Purchase orders" },
-  { href: "/approvals", label: "Approvals" },
-  { href: "#", label: "Contracts", soon: true },
-  { href: "#", label: "Spend analysis", soon: true },
-  { href: "#", label: "Tickets", soon: true },
+import { canViewPOs } from "@/lib/po";
+import type { CurrentUser } from "@/lib/auth";
+
+// Each menu item is shown only to users whose role allows it. Modules not built yet are shown (greyed) to admins only.
+const NAV: { href: string; label: string; soon?: boolean; show: (u: CurrentUser) => boolean }[] = [
+  { href: "/dashboard", label: "Dashboard", show: () => true },
+  { href: "/suppliers", label: "Supplier Master", show: (u) => hasPermission(u, "supplier.manage") },
+  { href: "/purchase-orders", label: "Purchase orders", show: canViewPOs },
+  { href: "/approvals", label: "Approvals", show: (u) => hasPermission(u, "approval.decide") || hasPermission(u, "finance.export") },
+  { href: "#", label: "Contracts", soon: true, show: (u) => hasPermission(u, "admin.settings") },
+  { href: "#", label: "Spend analysis", soon: true, show: (u) => hasPermission(u, "admin.settings") },
+  { href: "#", label: "Tickets", soon: true, show: (u) => hasPermission(u, "admin.settings") },
+  { href: "/settings", label: "Settings", show: (u) => hasPermission(u, "admin.settings") },
 ];
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
@@ -22,16 +27,15 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           <p className="truncate text-xs text-slate-500">{user.tenant.name}</p>
         </div>
         <nav className="flex gap-1 overflow-x-auto px-3 pb-3 md:flex-col">
-          {[...NAV, ...(hasPermission(user, "admin.settings") ? [{ href: "/settings", label: "Settings" }] : [])].map((item) => (
-            <Link
-              key={item.label}
-              href={item.href}
-              className={`whitespace-nowrap rounded-md px-3 py-2 text-sm ${"soon" in item && item.soon ? "pointer-events-none text-slate-400" : "text-slate-700 hover:bg-slate-100"}`}
-            >
-              {item.label}
-              {"soon" in item && item.soon && <span className="ml-2 text-xs">soon</span>}
-            </Link>
-          ))}
+          {NAV.filter((item) => item.show(user)).map((item) =>
+            item.soon ? (
+              <span key={item.label} className="cursor-default whitespace-nowrap rounded-md px-3 py-2 text-sm text-slate-400">
+                {item.label}<span className="ml-2 text-xs">soon</span>
+              </span>
+            ) : (
+              <Link key={item.label} href={item.href} className="whitespace-nowrap rounded-md px-3 py-2 text-sm text-slate-700 hover:bg-slate-100">{item.label}</Link>
+            ),
+          )}
         </nav>
       </aside>
       <div className="flex-1">

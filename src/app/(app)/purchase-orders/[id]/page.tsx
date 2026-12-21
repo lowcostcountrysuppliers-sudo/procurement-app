@@ -100,6 +100,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
       {tasks.length > 0 && (
         <section className="rounded-xl border border-slate-200 bg-white p-4 text-sm">
           <h2 className="font-semibold text-slate-900">Approval steps</h2>
+          {decide && <p className="text-xs font-medium text-amber-700">{active[0]?.stepNo === Math.max(...tasks.map((t) => t.stepNo)) ? "You are the last approver: your approval completes it." : `Your approval moves it to step ${(active[0]?.stepNo ?? 0) + 1}.`}</p>}
           <ol className="mt-2 space-y-1.5">
             {tasks.map((t) => (
               <li key={t.id} className="flex flex-wrap items-center gap-2">
