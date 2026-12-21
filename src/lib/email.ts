@@ -21,7 +21,13 @@ export function emailEnabled() {
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-export type Mail = { to: string | string[]; subject: string; lines: string[]; button?: { label: string; url: string }; replyTo?: string; fromName?: string };
+// "cem kocaturk" -> "Cem Kocaturk". Words that already have capitals ("McDonald") stay as typed.
+export function nameCase(s: string) {
+  return s.trim().split(/\s+/).map((w) => (w === w.toLowerCase() ? w.charAt(0).toUpperCase() + w.slice(1) : w)).join(" ");
+}
+
+// closing: who signs the email (default "Procurement team"); false when the lines already sign it.
+export type Mail = { to: string | string[]; subject: string; lines: string[]; button?: { label: string; url: string }; replyTo?: string; fromName?: string; closing?: string | false };
 
 // Plain, readable emails: a few paragraphs and one button. Never throws: an email
 // problem must not stop the user's action. Returns false when nothing was sent.
@@ -29,12 +35,14 @@ export async function sendMail(m: Mail): Promise<boolean> {
   const to = [...new Set([m.to].flat().filter(Boolean))];
   const t = getTransport();
   if (!t || !to.length) return false;
+  const closing = m.closing === false ? [] : ["Thank you.", `Regards,\n${m.closing || "Procurement team"}`];
   const html = `<div style="font-family:Arial,sans-serif;font-size:14px;color:#0f172a;max-width:560px">
 ${m.lines.map((l) => `<p style="margin:0 0 12px">${esc(l).replace(/\n/g, "<br>")}</p>`).join("\n")}
 ${m.button ? `<p style="margin:20px 0"><a href="${esc(m.button.url)}" style="background:#1d4ed8;color:#fff;padding:10px 16px;border-radius:6px;text-decoration:none;display:inline-block">${esc(m.button.label)}</a></p>
 <p style="margin:0 0 12px;font-size:12px;color:#64748b">Or open this link: ${esc(m.button.url)}</p>` : ""}
+${closing.map((l) => `<p style="margin:0 0 12px">${esc(l).replace(/\n/g, "<br>")}</p>`).join("\n")}
 </div>`;
-  const text = [...m.lines, m.button ? `${m.button.label}: ${m.button.url}` : ""].join("\n\n");
+  const text = [...m.lines, ...(m.button ? [`${m.button.label}: ${m.button.url}`] : []), ...closing].join("\n\n");
   try {
     await t.sendMail({
       from: { name: m.fromName || process.env.MAIL_FROM_NAME || "Procurement", address: process.env.MAIL_FROM || "noreply@bideg.com" },

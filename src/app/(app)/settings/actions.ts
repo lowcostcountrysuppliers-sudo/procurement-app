@@ -6,7 +6,7 @@ import { z } from "zod";
 import { requireUser, hasPermission, hashPassword } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
-import { APP_URL, sendMail } from "@/lib/email";
+import { APP_URL, nameCase, sendMail } from "@/lib/email";
 
 async function requireAdmin() {
   const user = await requireUser();
@@ -216,10 +216,10 @@ export async function addUser(_prev: UserFormState, formData: FormData): Promise
   const company = await db.company.findUnique({ where: { id: d.companyId }, select: { name: true } });
   const emailed = await sendMail({
     to: d.email,
-    subject: `${admin.name} invited you to ${company?.name ?? "your company"}'s purchasing system`,
+    subject: `${nameCase(admin.name)} invited you to ${company?.name ?? "your company"}'s purchasing system`,
     lines: [
-      `Hello ${d.name},`,
-      `${admin.name} created an account for you. Sign in with your email ${d.email} and this temporary password:`,
+      `Hello ${nameCase(d.name)},`,
+      `${nameCase(admin.name)} created an account for you. Sign in with your email ${d.email} and this temporary password:`,
       d.password,
       "After signing in, please choose your own password under My account (click your name at the top right).",
     ],
@@ -228,8 +228,8 @@ export async function addUser(_prev: UserFormState, formData: FormData): Promise
   });
   return {
     message: emailed
-      ? `${d.name} added. We emailed them the sign-in link and this temporary password:`
-      : `${d.name} added. Email is not set up, so send them ${APP_URL}/login, their email ${d.email} and this temporary password:`,
+      ? `${nameCase(d.name)} added. We emailed them the sign-in link and this temporary password:`
+      : `${nameCase(d.name)} added. Email is not set up, so send them ${APP_URL}/login, their email ${d.email} and this temporary password:`,
     password: d.password,
   };
 }
@@ -250,7 +250,7 @@ export async function resetUserPassword(_prev: UserFormState, formData: FormData
   const emailed = await sendMail({
     to: user.email,
     subject: "Your password was reset",
-    lines: [`Hello ${user.name},`, `Your password was reset. Sign in with your email ${user.email} and this temporary password:`, password, "Then choose your own password under My account."],
+    lines: [`Hello ${nameCase(user.name)},`, `Your password was reset. Sign in with your email ${user.email} and this temporary password:`, password, "Then choose your own password under My account."],
     button: { label: "Sign in", url: `${APP_URL}/login` },
     replyTo: admin.email,
   });
@@ -353,7 +353,7 @@ export async function sendTestEmail() {
   const admin = await requireAdmin();
   const ok = await sendMail({
     to: admin.email, subject: "Test email from your purchasing system",
-    lines: [`Hello ${admin.name},`, "Email sending works. Invites, approval requests and purchase orders will be emailed from now on."],
+    lines: [`Hello ${nameCase(admin.name)},`, "Email sending works. Invites, approval requests and purchase orders will be emailed from now on."],
     button: { label: "Open the app", url: `${APP_URL}/dashboard` },
   });
   redirect(`/settings?mail=${ok ? "ok" : "fail"}`);

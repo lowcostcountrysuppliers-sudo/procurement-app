@@ -1,7 +1,7 @@
 import "server-only";
 import { db } from "@/lib/db";
 import { activeDeciders } from "@/lib/approvals";
-import { APP_URL, emailEnabled, sendMail } from "@/lib/email";
+import { APP_URL, emailEnabled, nameCase, sendMail } from "@/lib/email";
 import { formatMoney } from "@/lib/po";
 
 async function poInfo(id: string) {
@@ -24,11 +24,12 @@ export async function emailApprovers(poId: string) {
     to: u.email,
     subject: `Approval needed: ${po.number} · ${formatMoney(po.netTotal, po.currencyCode)} · ${po.supplier.name}`,
     lines: [
-      `Hello ${u.name},`,
-      `${creator?.name ?? "A buyer"} asks for your approval of purchase order ${po.number} to ${po.supplier.name}, ${formatMoney(po.netTotal, po.currencyCode)} net.`,
+      `Hello ${nameCase(u.name)},`,
+      `${creator?.name ? nameCase(creator.name) : "A buyer"} asks for your approval of purchase order ${po.number} to ${po.supplier.name}, ${formatMoney(po.netTotal, po.currencyCode)} net.`,
       "Open it to approve or reject.",
     ],
     button: { label: "Open the purchase order", url: `${APP_URL}/purchase-orders/${po.id}` },
+    closing: `${po.company.name} purchasing`,
   })));
 }
 
@@ -41,9 +42,10 @@ export async function emailDecision(poId: string, approved: boolean, decidedBy: 
     to: creator.email,
     subject: `${po.number} ${approved ? "approved" : "rejected"}`,
     lines: approved
-      ? [`Hello ${creator.name},`, `Purchase order ${po.number} to ${po.supplier.name} (${formatMoney(po.netTotal, po.currencyCode)} net) is fully approved. You can now send it to the supplier.`]
-      : [`Hello ${creator.name},`, `${decidedBy} rejected purchase order ${po.number} to ${po.supplier.name}.`, `Reason: ${reason ?? "-"}`, "You can edit it and submit it again."],
+      ? [`Hello ${nameCase(creator.name)},`, `Purchase order ${po.number} to ${po.supplier.name} (${formatMoney(po.netTotal, po.currencyCode)} net) is fully approved. You can now send it to the supplier.`]
+      : [`Hello ${nameCase(creator.name)},`, `${nameCase(decidedBy)} rejected purchase order ${po.number} to ${po.supplier.name}.`, `Reason: ${reason ?? "-"}`, "You can edit it and submit it again."],
     button: { label: "Open the purchase order", url: `${APP_URL}/purchase-orders/${po.id}` },
+    closing: `${po.company.name} purchasing`,
   });
 }
 
@@ -57,13 +59,15 @@ export async function emailSupplier(poId: string, sender: { name: string; email:
     to,
     subject: `Purchase order ${po.number} (version ${po.version}) from ${po.company.name}`,
     lines: [
-      `Dear ${po.supplier.contacts[0]?.name || "Sir or Madam"},`,
+      `Dear ${po.supplier.contacts[0]?.name ? nameCase(po.supplier.contacts[0].name) : "Sir or Madam"},`,
       `Please find our purchase order ${po.number}${po.version > 1 ? ` (version ${po.version})` : ""} at the link below. You can view, print or save it as PDF, download its attachments, and confirm the order there.`,
-      `Kind regards,\n${sender.name}\n${po.company.name}`,
+      "Thank you.",
+      `Kind regards,\n${nameCase(sender.name)}\n${po.company.name}`,
     ],
     button: { label: "View and confirm the order", url: `${APP_URL}/ack/${po.ackToken}` },
     replyTo: sender.email,
-    fromName: `${sender.name} (${po.company.name})`,
+    closing: false,
+    fromName: `${nameCase(sender.name)} (${po.company.name})`,
   });
   if (ok && sender.email !== to) {
     await sendMail({
@@ -82,7 +86,8 @@ export async function emailAcknowledged(poId: string, by: string, note: string |
   await sendMail({
     to: po.buyer.email,
     subject: `${po.supplier.name} confirmed ${po.number}`,
-    lines: [`Hello ${po.buyer.name},`, `${by} from ${po.supplier.name} confirmed purchase order ${po.number}.`, ...(note ? [`Their note: ${note}`] : [])],
+    lines: [`Hello ${nameCase(po.buyer.name)},`, `${nameCase(by)} from ${po.supplier.name} confirmed purchase order ${po.number}.`, ...(note ? [`Their note: ${note}`] : [])],
     button: { label: "Open the purchase order", url: `${APP_URL}/purchase-orders/${po.id}` },
+    closing: `${po.company.name} purchasing`,
   });
 }
