@@ -9,7 +9,9 @@ export type PoFormData = {
   suppliers: { id: string; label: string; currencyCode: string; paymentTermId: string; incoterm: string; incotermPlace: string; termsTemplateId: string }[];
   currencies: Opt[];
   paymentTerms: Opt[];
-  termsTemplates: { id: string; name: string; companyId: string; isDefault: boolean }[];
+  termsTemplates: { id: string; name: string; companyId: string; isDefault: boolean; body: string }[];
+  canEditSettings: boolean;
+  departments: { id: string; name: string; companyId: string }[];
   categories: Opt[];
   incoterms: string[];
   header: Record<string, string>;
@@ -31,6 +33,11 @@ export function PoForm(p: PoFormData) {
   const [state, action, pending] = useActionState<PoFormState, FormData>(savePo, {});
   const [h, setH] = useState<Record<string, string>>(p.header);
   const [lines, setLines] = useState<Line[]>(p.lines.length ? p.lines : [emptyLine()]);
+  const [allDelivery, setAllDelivery] = useState(() => {
+    const ds = new Set(p.lines.map((l) => l.dueDate));
+    return ds.size === 1 ? [...ds][0] : "";
+  });
+  const [termsMode, setTermsMode] = useState(p.header.termsTemplateId ? p.header.termsTemplateId : p.header.termsText ? "custom" : "none");
   const set = (k: string, v: string) => setH((x) => ({ ...x, [k]: v }));
   const company = p.companies.find((c) => c.id === h.companyId) ?? p.companies[0];
   const taxRate = (id: string) => company?.taxCodes.find((t) => t.id === id)?.rate ?? 0;
@@ -58,13 +65,14 @@ export function PoForm(p: PoFormData) {
         termsTemplateId: s.termsTemplateId || x.termsTemplateId,
       }),
     }));
+    if (s?.termsTemplateId) setTermsMode(s.termsTemplateId);
   }
   function pickCompany(id: string) {
     const c = p.companies.find((x) => x.id === id);
     setH((x) => ({
       ...x, companyId: id, currencyCode: c?.currencyCode ?? x.currencyCode, shipTo: c?.defaultShipTo ?? "",
-      termsTemplateId: p.termsTemplates.find((t) => t.companyId === id && t.isDefault)?.id ?? "",
     }));
+    setTermsMode(p.termsTemplates.find((t) => t.companyId === id && t.isDefault)?.id ?? "none");
     setLines((ls) => ls.map((l) => ({ ...l, taxCodeId: "" })));
   }
   const setLine = (i: number, k: keyof Line, v: string) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, [k]: v } : l)));
@@ -97,9 +105,13 @@ export function PoForm(p: PoFormData) {
         {sel("currencyCode", "Currency", p.currencies, null)}
         {inp("quoteNo", "Supplier quote no.")}
         {inp("quoteDate", "Quote date", { type: "date" })}
-        {inp("ackDueDate", "Acknowledge by", { type: "date" })}
+        {inp("ackDueDate", "Order confirmation due", { type: "date", title: "Date by which the supplier should confirm this order" })}
+        <label className="block text-sm"><span className="font-medium text-slate-700">Delivery date (all lines)</span>
+          <input type="date" value={allDelivery} onChange={(e) => { setAllDelivery(e.target.value); setLines((ls) => ls.map((l) => ({ ...l, dueDate: e.target.value }))); }} className={ic} />
+          <span className="text-xs text-slate-500">Fills every line. You can still change single lines.</span></label>
         {inp("projectNo", "Project / sales order no.")}
         {inp("buyerPhone", "Buyer phone (printed)")}
+        {sel("departmentId", "Department", p.departments.filter((d) => d.companyId === company?.id).map((d) => ({ value: d.id, label: d.name })), "—")}
       </section>
 
       <section className="grid gap-4 rounded-xl border border-slate-200 bg-white p-5 sm:grid-cols-3">
@@ -110,7 +122,36 @@ export function PoForm(p: PoFormData) {
         {inp("incotermPlace", "Incoterms place")}
         {sel("freightBy", "Freight handled by", [{ value: "SUPPLIER", label: "Supplier" }, { value: "BUYER", label: "Buyer" }])}
         {sel("paymentTermId", "Payment terms", p.paymentTerms)}
-        {sel("termsTemplateId", "Terms & Conditions", templates.map((t) => ({ value: t.id, label: t.name + (t.isDefault ? " (default)" : "") })), templates.length ? "Company default" : "None set up yet")}
+      </section>
+
+      <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-5 text-sm">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <label className="block"><span className="font-semibold text-slate-900">Terms & Conditions</span>
+            <select value={termsMode} onChange={(e) => setTermsMode(e.target.value)} className={`${ic} min-w-72`}>
+              <option value="none">No T&C</option>
+              {templates.map((t) => <option key={t.id} value={t.id}>{t.name}{t.isDefault ? " (default)" : ""}</option>)}
+              <option value="custom">Write T&C for this PO…</option>
+            </select></label>
+          {p.canEditSettings
+            ? <a href="/settings/terms" target="_blank" className="text-blue-700 hover:underline">Add / edit T&C templates ↗</a>
+            : !templates.length && <span className="text-xs text-slate-500">No templates yet. Ask your admin to add T&C.</span>}
+        </div>
+        <input type="hidden" name="termsTemplateId" value={termsMode !== "none" && termsMode !== "custom" ? termsMode : ""} />
+        {termsMode === "custom" ? (
+          <>
+            <textarea name="termsText" value={h.termsText ?? ""} onChange={(e) => set("termsText", e.target.value)} rows={8}
+              placeholder="Type or paste the terms for this PO" className={`${ic} font-mono text-xs`} />
+            {p.canEditSettings && (
+              <label className="flex items-center gap-2 text-slate-700"><input type="checkbox" name="saveTermsAsTemplate" /> Also save as a template named
+                <input name="newTemplateName" defaultValue="Purchase terms" className="rounded-md border border-slate-300 px-2 py-1 text-sm" /></label>
+            )}
+          </>
+        ) : termsMode !== "none" ? (
+          <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-md border border-slate-200 bg-slate-50 p-3 font-sans text-xs text-slate-700">{templates.find((t) => t.id === termsMode)?.body}</pre>
+        ) : (
+          <p className="text-slate-500">This PO will be sent without Terms & Conditions.</p>
+        )}
+        {termsMode !== "none" && <p className="text-xs text-slate-500">These terms are printed on the last page of the PO.</p>}
       </section>
 
       <section className="rounded-xl border border-slate-200 bg-white p-5">
@@ -148,7 +189,7 @@ export function PoForm(p: PoFormData) {
                     <select value={l.taxCodeId} onChange={(e) => setLine(i, "taxCodeId", e.target.value)} className={ic}>
                       <option value="">None</option>{company?.taxCodes.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
                     </select></label>
-                  {li("dueDate", "Due date", "", { type: "date" })}
+                  {li("dueDate", "Delivery date", "", { type: "date" })}
                   {li("projectNo", "Project / SO no.")}
                   {li("drawingRefs", "Drawing refs", "sm:col-span-2")}
                   {li("material", "Material", "sm:col-span-2")}
@@ -159,7 +200,7 @@ export function PoForm(p: PoFormData) {
             );
           })}
         </div>
-        <button type="button" onClick={() => setLines((ls) => [...ls, { ...emptyLine(), dueDate: ls.at(-1)?.dueDate ?? "" }])} className="mt-3 text-sm font-medium text-blue-700 hover:underline">+ Add line</button>
+        <button type="button" onClick={() => setLines((ls) => [...ls, { ...emptyLine(), dueDate: allDelivery || (ls.at(-1)?.dueDate ?? "") }])} className="mt-3 text-sm font-medium text-blue-700 hover:underline">+ Add line</button>
         <dl className="ml-auto mt-4 w-72 space-y-1 text-sm">
           <div className="flex justify-between"><dt className="text-slate-600">Net</dt><dd>{money(totals.net, h.currencyCode)}</dd></div>
           <div className="flex justify-between"><dt className="text-slate-600">Tax</dt><dd>{money(totals.tax, h.currencyCode)}</dd></div>

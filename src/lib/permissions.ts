@@ -49,6 +49,9 @@ export const BUILT_IN_ROLES: { key: string; name: string; permissions: Permissio
     ],
   },
   { key: "admin", name: "Company admin", permissions: [...PERMISSIONS] },
+  { key: "manager", name: "Manager", permissions: ["request.create", "request.read.all", "approval.decide", "supplier.read", "contract.read", "report.read", "ticket.create"] },
+  { key: "director", name: "Director", permissions: ["request.create", "request.read.all", "approval.decide", "supplier.read", "contract.read", "report.read", "ticket.create"] },
+  { key: "legal", name: "Legal", permissions: ["request.read.all", "approval.decide", "supplier.read", "contract.read", "ticket.create"] },
   {
     key: "viewer",
     name: "Viewer / auditor",

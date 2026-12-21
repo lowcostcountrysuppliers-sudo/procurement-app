@@ -1,0 +1,131 @@
+import "server-only";
+import { db } from "@/lib/db";
+import { BUILT_IN_ROLES } from "@/lib/permissions";
+import { hasPermission, type CurrentUser } from "@/lib/auth";
+import type { ApprovalDocType, Prisma } from "@/generated/prisma/client";
+
+// Roles added after a workspace was created (Manager, Director, Legal) are added the first time they are needed.
+export async function ensureBuiltInRoles(tenantId: string) {
+  await db.role.createMany({
+    data: BUILT_IN_ROLES.map((r) => ({ tenantId, key: r.key, name: r.name, permissions: r.permissions, isBuiltIn: true })),
+    skipDuplicates: true,
+  });
+}
+
+export type ChainStep = { stepNo: number; label: string; roleId: string | null; userId: string | null };
+
+// Works out who must approve: every active rule that matches adds its steps, lowest amount tier first.
+// With no matching rule, any user who may approve decides.
+export async function buildChain(opts: {
+  companyId: string; docType: ApprovalDocType; amount: number | null; categoryIds: string[]; departmentId: string | null;
+}): Promise<ChainStep[]> {
+  const rules = await db.approvalRule.findMany({
+    where: { companyId: opts.companyId, docType: opts.docType, isActive: true },
+    include: { steps: { orderBy: { stepNo: "asc" } } },
+    orderBy: [{ minAmount: "asc" }, { sortOrder: "asc" }],
+  });
+  // Unknown amount (no exchange rate): apply every amount tier, to be safe.
+  const matching = rules.filter((r) =>
+    (opts.amount === null || (opts.amount > Number(r.minAmount) && (r.maxAmount === null || opts.amount <= Number(r.maxAmount)))) &&
+    (!r.categoryId || opts.categoryIds.includes(r.categoryId)) &&
+    (!r.departmentId || r.departmentId === opts.departmentId),
+  );
+  const [roles, users] = await Promise.all([
+    db.role.findMany({ where: { id: { in: matching.flatMap((r) => r.steps.map((s) => s.roleId)).filter((x): x is string => !!x) } } }),
+    db.user.findMany({ where: { id: { in: matching.flatMap((r) => r.steps.map((s) => s.userId)).filter((x): x is string => !!x) } } }),
+  ]);
+  const chain: ChainStep[] = [];
+  const seen = new Set<string>();
+  for (const rule of matching) {
+    for (const s of rule.steps) {
+      const stepNo = chain.length ? chain[chain.length - 1].stepNo + 1 : 1;
+      if (s.approverType === "USER" && s.userId) {
+        if (seen.has(`u:${s.userId}`)) continue;
+        seen.add(`u:${s.userId}`);
+        chain.push({ stepNo, label: users.find((u) => u.id === s.userId)?.name ?? "Approver", roleId: null, userId: s.userId });
+      } else if (s.roleId) {
+        if (seen.has(`r:${s.roleId}:${s.mode}`)) continue;
+        seen.add(`r:${s.roleId}:${s.mode}`);
+        const roleName = roles.find((r) => r.id === s.roleId)?.name ?? "Approver";
+        if (s.mode === "ALL") {
+          const members = await db.membership.findMany({ where: { companyId: opts.companyId, roleId: s.roleId, user: { isActive: true } }, include: { user: true } });
+          if (!members.length) chain.push({ stepNo, label: `${roleName} (nobody has this role yet)`, roleId: s.roleId, userId: null });
+          for (const m of members) chain.push({ stepNo, label: `${m.user.name} (${roleName})`, roleId: null, userId: m.userId });
+        } else {
+          chain.push({ stepNo, label: `Any ${roleName}`, roleId: s.roleId, userId: null });
+        }
+      }
+    }
+  }
+  return chain.length ? chain : [{ stepNo: 1, label: "Any approver", roleId: null, userId: null }];
+}
+
+export async function startApproval(tx: Prisma.TransactionClient, doc: { tenantId: string; companyId: string; docType: ApprovalDocType; docId: string }, chain: ChainStep[]) {
+  const last = await tx.approvalTask.findFirst({ where: { docType: doc.docType, docId: doc.docId }, orderBy: { round: "desc" } });
+  const round = (last?.round ?? 0) + 1;
+  await tx.approvalTask.createMany({ data: chain.map((c) => ({ ...doc, ...c, round })) });
+  return round;
+}
+
+export async function cancelOpenTasks(docType: ApprovalDocType, docId: string) {
+  await db.approvalTask.updateMany({ where: { docType, docId, status: "PENDING" }, data: { status: "SKIPPED" } });
+}
+
+type Task = { id: string; companyId: string; roleId: string | null; userId: string | null; stepNo: number; status: string };
+
+export function canDecide(user: CurrentUser, t: Task) {
+  if (t.userId) return t.userId === user.id;
+  if (t.roleId) return user.memberships.some((m) => m.companyId === t.companyId && m.roleId === t.roleId);
+  return hasPermission(user, "approval.decide", t.companyId);
+}
+
+// Tasks of the step that is waiting now (the lowest step with something still open).
+export function activeStep<T extends Task>(tasks: T[]) {
+  const open = tasks.filter((t) => t.status === "PENDING");
+  if (!open.length) return [];
+  const step = Math.min(...open.map((t) => t.stepNo));
+  return open.filter((t) => t.stepNo === step);
+}
+
+export async function latestRound(docType: ApprovalDocType, docId: string) {
+  const last = await db.approvalTask.findFirst({ where: { docType, docId }, orderBy: { round: "desc" } });
+  if (!last) return [];
+  return db.approvalTask.findMany({ where: { docType, docId, round: last.round }, orderBy: [{ stepNo: "asc" }, { createdAt: "asc" }] });
+}
+
+// How many active users, other than `exceptUserId`, could decide this task.
+export async function otherDeciders(t: Task, exceptUserId: string) {
+  if (t.userId) return t.userId === exceptUserId ? 0 : 1;
+  return db.membership.count({
+    where: {
+      companyId: t.companyId, userId: { not: exceptUserId }, user: { isActive: true },
+      ...(t.roleId ? { roleId: t.roleId } : { role: { permissions: { has: "approval.decide" } } }),
+    },
+  });
+}
+
+// Records a decision. Returns the document's outcome: still waiting, fully approved or rejected.
+export async function decide(user: CurrentUser, docType: ApprovalDocType, docId: string, createdById: string, approve: boolean, comment: string | null) {
+  const tasks = await latestRound(docType, docId);
+  const task = activeStep(tasks).find((t) => canDecide(user, t));
+  if (!task) return { error: "There is nothing for you to approve on this document right now." } as const;
+  if (createdById === user.id && (await otherDeciders(task, user.id)) > 0) {
+    return { error: "You created this document, so someone else in this approval step must decide." } as const;
+  }
+  await db.approvalTask.update({ where: { id: task.id }, data: { status: approve ? "APPROVED" : "REJECTED", decidedById: user.id, decidedAt: new Date(), comment } });
+  if (!approve) {
+    await db.approvalTask.updateMany({ where: { docType, docId, round: task.round, status: "PENDING" }, data: { status: "SKIPPED" } });
+    return { outcome: "REJECTED" as const, label: task.label };
+  }
+  const left = await db.approvalTask.count({ where: { docType, docId, round: task.round, status: "PENDING" } });
+  return { outcome: left ? ("WAITING" as const) : ("APPROVED" as const), label: task.label };
+}
+
+// Open approvals the user can decide now, across documents.
+export async function myPendingTasks(user: CurrentUser) {
+  const companyIds = [...new Set(user.memberships.map((m) => m.companyId))];
+  const open = await db.approvalTask.findMany({ where: { tenantId: user.tenantId, companyId: { in: companyIds }, status: "PENDING" } });
+  const byDoc = new Map<string, typeof open>();
+  for (const t of open) byDoc.set(`${t.docType}:${t.docId}:${t.round}`, [...(byDoc.get(`${t.docType}:${t.docId}:${t.round}`) ?? []), t]);
+  return [...byDoc.values()].flatMap((ts) => activeStep(ts).filter((t) => canDecide(user, t)));
+}

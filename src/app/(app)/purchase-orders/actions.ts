@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
 import { requireUser, hasPermission, type CurrentUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
+import { buildChain, cancelOpenTasks, decide, startApproval } from "@/lib/approvals";
 import { headerSchema, lineSchema, lineTotals, nextPoNumber, snapshotLine, toCompanyCurrency } from "@/lib/po";
 
 export type PoFormState = { error?: string };
@@ -54,14 +55,22 @@ export async function savePo(_prev: PoFormState, formData: FormData): Promise<Po
   if (supplier.status === "BLOCKED" || supplier.status === "ARCHIVED") return { error: `${supplier.name} is ${supplier.status.toLowerCase()} and cannot receive POs.` };
   if (!currency) return { error: "Choose a currency from the list." };
   if (h.paymentTermId && !term) return { error: "Choose payment terms from the list." };
+  if (h.departmentId && !(await db.department.count({ where: { id: h.departmentId, companyId: h.companyId } }))) return { error: "Choose a department from the list." };
   if (h.termsTemplateId && !tc) return { error: "Choose T&C from the list." };
+  if (h.termsTemplateId) h.termsText = null; // template text is copied when the PO is sent
+  if (!h.termsTemplateId && h.termsText && formData.get("saveTermsAsTemplate") === "on" && hasPermission(user, "admin.settings", h.companyId)) {
+    const name = String(formData.get("newTemplateName") ?? "").trim().slice(0, 100) || "Purchase terms";
+    const created = await db.termsTemplate.create({ data: { tenantId: t, companyId: h.companyId, name, body: h.termsText } });
+    h.termsTemplateId = created.id;
+    h.termsText = null;
+  }
   const taxById = new Map(taxCodes.map((x) => [x.id, x]));
   const catIds = new Set(cats.map((c) => c.id));
   for (const l of parsedLines) {
     if (l.taxCodeId && !taxById.has(l.taxCodeId)) return { error: "A line has an unknown tax code." };
     if (l.categoryId && !catIds.has(l.categoryId)) return { error: "A line has an unknown category." };
   }
-  const totals = lineTotals(parsedLines.map((l) => ({ ...l, taxRate: l.taxCodeId ? Number(taxById.get(l.taxCodeId)!.ratePercent) : 0 })));
+  const totals = lineTotals(parsedLines.map((l) => ({ ...l, taxRate: l.taxCodeId && taxById.get(l.taxCodeId)!.kind !== "REVERSE_CHARGE" ? Number(taxById.get(l.taxCodeId)!.ratePercent) : 0 })));
   const data = { ...h, netTotal: totals.net, taxTotal: totals.tax, grossTotal: totals.gross };
   const id = raw.id;
 
@@ -126,55 +135,53 @@ export async function poAction(formData: FormData) {
       if (!can("po.manage")) return fail("You cannot submit POs.");
       if (po.status !== "DRAFT") return fail("Only drafts can be submitted.");
       const company = await db.company.findUniqueOrThrow({ where: { id: po.companyId } });
-      const inCompanyCurrency = await toCompanyCurrency(Number(po.netTotal), po.currencyCode, company.currencyCode);
-      const needsApproval = inCompanyCurrency === null || inCompanyCurrency > Number(company.poApprovalLimit);
-      await db.purchaseOrder.update({
-        where: { id },
-        data: needsApproval
-          ? { status: "PENDING_APPROVAL", submittedAt: new Date() }
-          : { status: "APPROVED", submittedAt: new Date(), approvedAt: new Date(), autoApproved: true, approvedById: null },
+      const amount = await toCompanyCurrency(Number(po.netTotal), po.currencyCode, company.currencyCode);
+      if (amount !== null && amount <= Number(company.poApprovalLimit)) {
+        await db.purchaseOrder.update({ where: { id }, data: { status: "APPROVED", submittedAt: new Date(), approvedAt: new Date(), autoApproved: true, approvedById: null } });
+        await log("auto_approved", { limit: Number(company.poApprovalLimit) });
+        return done("Approved automatically (below the no-approval limit). You can now send it to the supplier.");
+      }
+      const lines = await db.purchaseOrderLine.findMany({ where: { poId: id }, select: { categoryId: true } });
+      const chain = await buildChain({
+        companyId: po.companyId, docType: "PURCHASE_ORDER", amount, departmentId: po.departmentId,
+        categoryIds: lines.map((l) => l.categoryId).filter((c): c is string => !!c),
       });
-      await log(needsApproval ? "submitted" : "auto_approved", { limit: Number(company.poApprovalLimit) });
-      return done(needsApproval
-        ? inCompanyCurrency === null
-          ? `Sent for approval (no exchange rate for ${po.currencyCode} → ${company.currencyCode}, so the limit could not be checked).`
-          : `Sent for approval: the net amount is above the ${company.currencyCode} ${company.poApprovalLimit} limit.`
-        : "Approved automatically (below the no-approval limit). You can now send it to the supplier.");
+      await db.$transaction(async (tx) => {
+        await startApproval(tx, { tenantId: po.tenantId, companyId: po.companyId, docType: "PURCHASE_ORDER", docId: id }, chain);
+        await tx.purchaseOrder.update({ where: { id }, data: { status: "PENDING_APPROVAL", submittedAt: new Date(), autoApproved: false, approvedById: null, approvedAt: null } });
+      });
+      await log("submitted", { approvers: chain.map((c) => c.label) });
+      return done(amount === null
+        ? `Sent for approval (no exchange rate for ${po.currencyCode} → ${company.currencyCode}, so all amount tiers apply).`
+        : `Sent for approval: ${[...new Set(chain.map((c) => c.label))].join(" → ")}.`);
     }
     case "approve":
     case "reject": {
-      if (!can("approval.decide")) return fail("You cannot approve POs.");
       if (po.status !== "PENDING_APPROVAL") return fail("This PO is not waiting for approval.");
-      if (po.createdById === user.id) {
-        // Self-approval only when nobody else in the company can approve.
-        const others = await db.membership.count({
-          where: { companyId: po.companyId, userId: { not: user.id }, role: { permissions: { has: "approval.decide" } }, user: { isActive: true } },
-        });
-        if (others) return fail("You created this PO, so another approver must decide.");
+      const comment = String(formData.get("reason") ?? "").trim().slice(0, 500) || null;
+      if (op === "reject" && !comment) return fail("Please give a reason for rejecting.");
+      const r = await decide(user, "PURCHASE_ORDER", id, po.createdById, op === "approve", comment);
+      if ("error" in r) return fail(r.error ?? "Not allowed.");
+      if (r.outcome === "REJECTED") {
+        await db.purchaseOrder.update({ where: { id }, data: { status: "REJECTED", rejectedReason: comment } });
+        await log("rejected", { reason: comment, step: r.label });
+        return done("Rejected. The buyer can edit and submit it again.");
       }
-      if (op === "approve") {
-        await db.purchaseOrder.update({ where: { id }, data: { status: "APPROVED", approvedAt: new Date(), approvedById: user.id, autoApproved: false } });
-        await log("approved");
-        return done("Approved.");
-      }
-      const reason = String(formData.get("reason") ?? "").trim().slice(0, 500);
-      if (!reason) return fail("Please give a reason for rejecting.");
-      await db.purchaseOrder.update({ where: { id }, data: { status: "REJECTED", rejectedReason: reason } });
-      await log("rejected", { reason });
-      return done("Rejected. The buyer can edit and submit it again.");
+      await log("approved", { step: r.label });
+      if (r.outcome === "WAITING") return done("Your approval is recorded. The PO moves on to the next approver.");
+      await db.purchaseOrder.update({ where: { id }, data: { status: "APPROVED", approvedAt: new Date(), approvedById: user.id } });
+      return done("Approved. All approvals are complete.");
     }
     case "send": {
       if (!can("po.manage")) return fail("You cannot send POs.");
       if (po.status !== "APPROVED") return fail("Only approved POs can be sent.");
       const full = await db.purchaseOrder.findUniqueOrThrow({ where: { id }, include: { lines: { orderBy: { lineNo: "asc" } }, supplier: true } });
-      const tcId = full.termsTemplateId ?? full.supplier.termsTemplateId;
-      const tc = tcId
-        ? await db.termsTemplate.findFirst({ where: { id: tcId, tenantId: user.tenantId } })
-        : await db.termsTemplate.findFirst({ where: { companyId: po.companyId, isDefault: true, isActive: true } });
+      // Template terms are copied onto the PO as sent; one-off terms are already on it; otherwise no T&C.
+      const tc = full.termsTemplateId ? await db.termsTemplate.findFirst({ where: { id: full.termsTemplateId, tenantId: user.tenantId } }) : null;
       await db.$transaction([
         db.purchaseOrder.update({
           where: { id },
-          data: { status: "SENT", sentAt: new Date(), ackToken: randomBytes(24).toString("base64url"), termsText: tc?.body ?? null, termsTemplateId: tc?.id ?? null },
+          data: { status: "SENT", sentAt: new Date(), ackToken: randomBytes(24).toString("base64url"), termsText: tc ? tc.body : full.termsText },
         }),
         db.purchaseOrderRevision.upsert({
           where: { poId_version: { poId: id, version: po.version } },
@@ -194,8 +201,8 @@ export async function poAction(formData: FormData) {
     }
     case "revise": {
       if (!can("po.manage")) return fail("You cannot revise POs.");
-      if (!["SENT", "ACKNOWLEDGED", "APPROVED"].includes(po.status)) return fail("This PO cannot be revised now.");
-      const wasSent = po.status !== "APPROVED";
+      if (!["SENT", "ACKNOWLEDGED", "APPROVED", "PENDING_APPROVAL"].includes(po.status)) return fail("This PO cannot be revised now.");
+      const wasSent = po.status === "SENT" || po.status === "ACKNOWLEDGED";
       await db.purchaseOrder.update({
         where: { id },
         data: {
@@ -203,6 +210,7 @@ export async function poAction(formData: FormData) {
           submittedAt: null, ackToken: null, ackAt: null, ackByName: null, ackNote: null,
         },
       });
+      await cancelOpenTasks("PURCHASE_ORDER", id);
       await log("revised");
       return done(wasSent ? `Version ${po.version + 1} created as a draft. Changed lines will be marked when you send it.` : "Back to draft.");
     }
@@ -212,6 +220,7 @@ export async function poAction(formData: FormData) {
       if (op === "close" && !["SENT", "ACKNOWLEDGED"].includes(po.status)) return fail("Only sent POs can be closed.");
       if (op === "cancel" && ["CLOSED", "CANCELLED"].includes(po.status)) return fail("This PO is already finished.");
       await db.purchaseOrder.update({ where: { id }, data: op === "close" ? { status: "CLOSED", closedAt: new Date() } : { status: "CANCELLED", ackToken: null } });
+      await cancelOpenTasks("PURCHASE_ORDER", id);
       await log(op === "close" ? "closed" : "cancelled");
       return done(op === "close" ? "Closed." : "Cancelled.");
     }

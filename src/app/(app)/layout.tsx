@@ -6,7 +6,7 @@ const NAV = [
   { href: "/dashboard", label: "Dashboard" },
   { href: "/suppliers", label: "Supplier Master" },
   { href: "/purchase-orders", label: "Purchase orders" },
-  { href: "#", label: "Approvals", soon: true },
+  { href: "/approvals", label: "Approvals" },
   { href: "#", label: "Contracts", soon: true },
   { href: "#", label: "Spend analysis", soon: true },
   { href: "#", label: "Tickets", soon: true },
@@ -36,7 +36,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       </aside>
       <div className="flex-1">
         <header className="flex items-center justify-end gap-4 border-b border-slate-200 bg-white px-6 py-3">
-          <span className="text-sm text-slate-700">{user.name}</span>
+          <Link href="/account" className="text-sm text-slate-700 hover:underline">{user.name}</Link>
           <form action={logout}>
             <button className="text-sm font-medium text-blue-700 hover:underline">Sign out</button>
           </form>

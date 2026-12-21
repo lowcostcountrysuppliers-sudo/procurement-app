@@ -81,8 +81,10 @@ export const headerSchema = z.object({
   freightBy: z.enum(["SUPPLIER", "BUYER", ""]).transform((v) => (v === "" ? null : v)).optional(),
   paymentTermId: optText(40),
   termsTemplateId: optText(40),
+  termsText: optText(50000),
   buyerPhone: optText(50),
   projectNo: optText(60),
+  departmentId: optText(40),
   notes: optText(2000),
   internalNotes: optText(2000),
 });

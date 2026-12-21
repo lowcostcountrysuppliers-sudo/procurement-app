@@ -1,0 +1,66 @@
+import { randomBytes } from "node:crypto";
+import { redirect } from "next/navigation";
+import { requireUser, hasPermission } from "@/lib/auth";
+import { db } from "@/lib/db";
+import { ensureBuiltInRoles } from "@/lib/approvals";
+import { addUser, updateMembership } from "../actions";
+import { SettingsHeader, cell, saveBtn } from "../ui";
+
+const ROLE_HELP: Record<string, string> = {
+  admin: "everything, including Settings", buyer: "suppliers and purchase orders", manager: "approves", director: "approves",
+  legal: "approves contracts", finance: "reports and exports", approver: "approves", requester: "raises requests", viewer: "read only",
+};
+
+export default async function UsersPage({ searchParams }: { searchParams: Promise<{ error?: string; saved?: string }> }) {
+  const admin = await requireUser();
+  if (!hasPermission(admin, "admin.settings")) redirect("/dashboard");
+  await ensureBuiltInRoles(admin.tenantId);
+  const { error, saved } = await searchParams;
+  const companyIds = [...new Set(admin.memberships.map((m) => m.companyId))];
+  const [roles, members, companies, departments] = await Promise.all([
+    db.role.findMany({ where: { tenantId: admin.tenantId }, orderBy: { name: "asc" } }),
+    db.membership.findMany({ where: { companyId: { in: companyIds } }, include: { user: true, role: true, department: true, company: true }, orderBy: { user: { name: "asc" } } }),
+    db.company.findMany({ where: { id: { in: companyIds } }, orderBy: { name: "asc" } }),
+    db.department.findMany({ where: { companyId: { in: companyIds } }, orderBy: { name: "asc" } }),
+  ]);
+  const suggested = randomBytes(9).toString("base64url");
+  const roleOptions = roles.map((r) => <option key={r.id} value={r.id}>{r.name}{ROLE_HELP[r.key] ? ` – ${ROLE_HELP[r.key]}` : ""}</option>);
+
+  return (
+    <div className="max-w-5xl space-y-5">
+      <SettingsHeader title="Users" intro="Add your colleagues and give each one a role. Approval workflows use these roles (e.g. Manager, Director, Legal)." error={error} saved={saved} />
+      <datalist id="departments">{[...new Set(departments.map((d) => d.name))].map((n) => <option key={n} value={n} />)}</datalist>
+
+      <form action={addUser} className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 text-sm sm:grid-cols-3">
+        <h2 className="font-semibold text-slate-900 sm:col-span-3">Add a user</h2>
+        {companies.length > 1
+          ? <label>Company<select name="companyId" className={`${cell} mt-1 block w-full`}>{companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+          : <input type="hidden" name="companyId" value={companies[0]?.id} />}
+        <label>Name<input name="name" required className={`${cell} mt-1 block w-full`} /></label>
+        <label>Email<input name="email" type="email" required className={`${cell} mt-1 block w-full`} /></label>
+        <label>Role<select name="roleId" required defaultValue={roles.find((r) => r.key === "buyer")?.id} className={`${cell} mt-1 block w-full`}>{roleOptions}</select></label>
+        <label>Department<input name="department" list="departments" placeholder="e.g. Purchasing" className={`${cell} mt-1 block w-full`} /></label>
+        <label>Temporary password<input name="password" defaultValue={suggested} required minLength={10} className={`${cell} mt-1 block w-full font-mono`} /></label>
+        <p className="text-xs text-slate-500 sm:col-span-2">Emails are not sent yet: give the person the web address, their email and this temporary password. They can change it under <b>My account</b>.</p>
+        <button className={saveBtn}>Add user</button>
+      </form>
+
+      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+        {members.map((m) => (
+          <form key={m.id} action={updateMembership} className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-4 py-2 text-sm last:border-0">
+            <input type="hidden" name="membershipId" value={m.id} />
+            <div className="w-56">
+              <p className="font-medium text-slate-900">{m.user.name}{m.userId === admin.id && " (you)"}</p>
+              <p className="text-xs text-slate-500">{m.user.email}{companies.length > 1 && ` · ${m.company.name}`}</p>
+            </div>
+            <select name="roleId" defaultValue={m.roleId} aria-label="Role" className={`${cell} w-40`}>{roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select>
+            <input name="department" defaultValue={m.department?.name ?? ""} list="departments" placeholder="Department" aria-label="Department" className={`${cell} w-40`} />
+            <label className="flex items-center gap-1 text-xs text-slate-600"><input type="checkbox" name="isActive" defaultChecked={m.user.isActive} /> Active</label>
+            <span className="w-36 text-xs text-slate-500">{m.user.lastLoginAt ? `Last login ${m.user.lastLoginAt.toISOString().slice(0, 10)}` : "Never logged in"}</span>
+            <button className="rounded-md border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50">Save</button>
+          </form>
+        ))}
+      </div>
+    </div>
+  );
+}

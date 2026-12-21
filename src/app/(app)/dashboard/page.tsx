@@ -1,20 +1,18 @@
 import Link from "next/link";
-import { requireUser, hasPermission } from "@/lib/auth";
+import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { formatDate, formatMoney } from "@/lib/po";
+import { myPendingTasks } from "@/lib/approvals";
 
 export default async function DashboardPage() {
   const user = await requireUser();
   const companyIds = [...new Set(user.memberships.map((m) => m.companyId))];
-  const approverCompanies = companyIds.filter((id) => hasPermission(user, "approval.decide", id));
   const po = { tenantId: user.tenantId, companyId: { in: companyIds } };
   const [pending, counts, suppliers, overdueAck, recent] = await Promise.all([
-    approverCompanies.length
-      ? db.purchaseOrder.findMany({
-          where: { tenantId: user.tenantId, companyId: { in: approverCompanies }, status: "PENDING_APPROVAL" },
-          include: { supplier: true, buyer: true }, orderBy: { submittedAt: "asc" }, take: 20,
-        })
-      : [],
+    myPendingTasks(user).then((tasks) => db.purchaseOrder.findMany({
+      where: { id: { in: tasks.filter((t) => t.docType === "PURCHASE_ORDER").map((t) => t.docId) }, status: "PENDING_APPROVAL" },
+      include: { supplier: true, buyer: true }, orderBy: { submittedAt: "asc" }, take: 20,
+    })),
     db.purchaseOrder.groupBy({ by: ["status"], where: po, _count: true }),
     db.supplier.count({ where: { tenantId: user.tenantId, status: { not: "ARCHIVED" } } }),
     db.purchaseOrder.count({ where: { ...po, status: "SENT", ackDueDate: { lt: new Date() } } }),
@@ -35,7 +33,7 @@ export default async function DashboardPage() {
         <Stat label="Suppliers" value={suppliers} href="/suppliers" />
       </div>
 
-      {approverCompanies.length > 0 && (
+      {(pending.length > 0 || user.memberships.some((m) => m.role.permissions.includes("approval.decide"))) && (
         <section className="rounded-xl border border-slate-200 bg-white p-5">
           <h2 className="font-semibold text-slate-900">Approvals waiting for you</h2>
           {pending.length ? (

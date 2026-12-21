@@ -3,7 +3,7 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { requireUser, hasPermission } from "@/lib/auth";
+import { requireUser, hasPermission, hashPassword } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 
@@ -147,4 +147,161 @@ export async function saveTerms(formData: FormData) {
   await audit({ tenantId: user.tenantId, userId: user.id, action: id ? "terms.updated" : "terms.created", entityType: "TermsTemplate", entityId: saved.id, details: { name: saved.name } });
   revalidatePath(path);
   redirect(`${path}?saved=${encodeURIComponent(saved.name)}&edit=${saved.id}`);
+}
+
+const taxSchema = z.object({
+  companyId: z.string().min(1),
+  code: z.string().trim().toUpperCase().min(1, "Code is required").max(20),
+  name: z.string().trim().min(2, "Name is required").max(100),
+  ratePercent: z.coerce.number({ message: "Rate must be a number" }).min(0, "Rate cannot be negative").max(100, "Rate must be 100 or less"),
+  kind: z.enum(["STANDARD", "REDUCED", "ZERO", "EXEMPT", "REVERSE_CHARGE"]),
+});
+
+export async function saveTaxCode(formData: FormData) {
+  const user = await requireAdmin();
+  const path = "/settings/tax-codes";
+  const parsed = taxSchema.safeParse(Object.fromEntries(["companyId", "code", "name", "ratePercent", "kind"].map((k) => [k, formData.get(k)])));
+  if (!parsed.success) return back(path, { error: parsed.error.issues[0].message });
+  if (!user.memberships.some((m) => m.companyId === parsed.data.companyId)) return back(path, { error: "Company not found." });
+  const id = String(formData.get("id") ?? "");
+  const isActive = id ? formData.get("isActive") === "on" : true;
+  try {
+    if (id) {
+      const { count } = await db.taxCode.updateMany({ where: { id, tenantId: user.tenantId }, data: { ...parsed.data, isActive } });
+      if (!count) return back(path, { error: "Tax code not found." });
+    } else {
+      await db.taxCode.create({ data: { ...parsed.data, tenantId: user.tenantId } });
+    }
+  } catch (e) {
+    if (isUniqueError(e)) return back(path, { error: `Code "${parsed.data.code}" is already used in this company.` });
+    throw e;
+  }
+  await audit({ tenantId: user.tenantId, userId: user.id, action: id ? "tax_code.updated" : "tax_code.created", entityType: "TaxCode", details: { ...parsed.data, isActive } });
+  revalidatePath(path);
+  back(path, { saved: parsed.data.code });
+}
+
+const newUserSchema = z.object({
+  companyId: z.string().min(1),
+  name: z.string().trim().min(2, "Name is required").max(100),
+  email: z.email("Email address is not valid").trim().toLowerCase(),
+  roleId: z.string().min(1, "Choose a role"),
+  department: z.string().trim().max(100),
+  password: z.string().min(10, "Temporary password must be at least 10 characters"),
+});
+
+async function departmentId(companyId: string, tenantId: string, name: string) {
+  if (!name) return null;
+  const d = await db.department.upsert({ where: { companyId_name: { companyId, name } }, create: { companyId, tenantId, name }, update: {} });
+  return d.id;
+}
+
+export async function addUser(formData: FormData) {
+  const admin = await requireAdmin();
+  const path = "/settings/users";
+  const parsed = newUserSchema.safeParse(Object.fromEntries(["companyId", "name", "email", "roleId", "department", "password"].map((k) => [k, String(formData.get(k) ?? "")])));
+  if (!parsed.success) return back(path, { error: parsed.error.issues[0].message });
+  const d = parsed.data;
+  if (!admin.memberships.some((m) => m.companyId === d.companyId)) return back(path, { error: "Company not found." });
+  if (!(await db.role.count({ where: { id: d.roleId, tenantId: admin.tenantId } }))) return back(path, { error: "Choose a role." });
+  if (await db.user.count({ where: { email: d.email } })) return back(path, { error: `${d.email} already has an account.` });
+  const user = await db.user.create({ data: { tenantId: admin.tenantId, name: d.name, email: d.email, passwordHash: await hashPassword(d.password) } });
+  await db.membership.create({
+    data: { tenantId: admin.tenantId, userId: user.id, companyId: d.companyId, roleId: d.roleId, departmentId: await departmentId(d.companyId, admin.tenantId, d.department) },
+  });
+  await audit({ tenantId: admin.tenantId, userId: admin.id, action: "user.created", entityType: "User", entityId: user.id, details: { email: d.email } });
+  revalidatePath(path);
+  back(path, { saved: `${d.name}. Give them the email and temporary password; they can change it under My account` });
+}
+
+export async function updateMembership(formData: FormData) {
+  const admin = await requireAdmin();
+  const path = "/settings/users";
+  const id = String(formData.get("membershipId") ?? "");
+  const m = await db.membership.findFirst({ where: { id, tenantId: admin.tenantId }, include: { user: true, role: true } });
+  if (!m || !admin.memberships.some((x) => x.companyId === m.companyId)) return back(path, { error: "User not found." });
+  const roleId = String(formData.get("roleId") ?? "");
+  const role = await db.role.findFirst({ where: { id: roleId, tenantId: admin.tenantId } });
+  if (!role) return back(path, { error: "Choose a role." });
+  const isActive = formData.get("isActive") === "on";
+  if (m.userId === admin.id && (!isActive || role.key !== "admin")) return back(path, { error: "You cannot remove your own admin access or deactivate yourself." });
+  await db.$transaction([
+    db.membership.update({ where: { id }, data: { roleId, departmentId: await departmentId(m.companyId, admin.tenantId, String(formData.get("department") ?? "").trim().slice(0, 100)) } }),
+    db.user.update({ where: { id: m.userId }, data: { isActive } }),
+    ...(isActive ? [] : [db.session.deleteMany({ where: { userId: m.userId } })]),
+  ]);
+  await audit({ tenantId: admin.tenantId, userId: admin.id, action: "user.updated", entityType: "User", entityId: m.userId, details: { role: role.key, isActive } });
+  revalidatePath(path);
+  back(path, { saved: m.user.name });
+}
+
+const ruleSchema = z.object({
+  companyId: z.string().min(1),
+  docType: z.enum(["PURCHASE_ORDER", "CONTRACT", "EXPENSE"]),
+  name: z.string().trim().min(2, "Give the rule a name").max(100),
+  minAmount: z.coerce.number({ message: "Amount must be a number" }).min(0),
+  maxAmount: z.union([z.literal(""), z.coerce.number().min(0)]).transform((v) => (v === "" ? null : v)),
+  categoryId: z.string().transform((v) => v || null),
+  departmentId: z.string().transform((v) => v || null),
+  steps: z.array(z.object({
+    approverType: z.enum(["ROLE", "USER"]),
+    roleId: z.string().nullable().optional(),
+    userId: z.string().nullable().optional(),
+    mode: z.enum(["ANY", "ALL"]).default("ANY"),
+  })).min(1, "Add at least one approver step").max(10),
+});
+
+export async function saveRule(formData: FormData) {
+  const admin = await requireAdmin();
+  const path = "/settings/approvals";
+  let steps: unknown = [];
+  try { steps = JSON.parse(String(formData.get("steps") ?? "[]")); } catch { /* handled below */ }
+  const parsed = ruleSchema.safeParse({ ...Object.fromEntries(["companyId", "docType", "name", "minAmount", "maxAmount", "categoryId", "departmentId"].map((k) => [k, String(formData.get(k) ?? "")])), steps });
+  if (!parsed.success) return back(path, { error: parsed.error.issues[0].message });
+  const r = parsed.data;
+  if (!admin.memberships.some((m) => m.companyId === r.companyId)) return back(path, { error: "Company not found." });
+  if (r.maxAmount !== null && r.maxAmount <= r.minAmount) return back(path, { error: "The upper amount must be higher than the lower amount." });
+  const [roles, members] = await Promise.all([
+    db.role.findMany({ where: { tenantId: admin.tenantId }, select: { id: true } }),
+    db.membership.findMany({ where: { companyId: r.companyId }, select: { userId: true } }),
+  ]);
+  for (const s of r.steps) {
+    if (s.approverType === "ROLE" && !roles.some((x) => x.id === s.roleId)) return back(path, { error: "Choose a role for every step." });
+    if (s.approverType === "USER" && !members.some((x) => x.userId === s.userId)) return back(path, { error: "Choose a person for every step." });
+  }
+  const id = String(formData.get("id") ?? "");
+  const data = {
+    companyId: r.companyId, docType: r.docType, name: r.name, minAmount: r.minAmount, maxAmount: r.maxAmount,
+    categoryId: r.categoryId, departmentId: r.departmentId,
+    isActive: id ? formData.get("isActive") === "on" : true,
+  };
+  const stepRows = r.steps.map((s, i) => ({
+    stepNo: i + 1, approverType: s.approverType, mode: s.approverType === "USER" ? ("ANY" as const) : s.mode,
+    roleId: s.approverType === "ROLE" ? s.roleId ?? null : null, userId: s.approverType === "USER" ? s.userId ?? null : null,
+  }));
+  if (id) {
+    const existing = await db.approvalRule.findFirst({ where: { id, tenantId: admin.tenantId } });
+    if (!existing) return back(path, { error: "Rule not found." });
+    await db.$transaction([
+      db.approvalRuleStep.deleteMany({ where: { ruleId: id } }),
+      db.approvalRule.update({ where: { id }, data: { ...data, steps: { create: stepRows } } }),
+    ]);
+  } else {
+    await db.approvalRule.create({ data: { ...data, tenantId: admin.tenantId, steps: { create: stepRows } } });
+  }
+  await audit({ tenantId: admin.tenantId, userId: admin.id, action: id ? "approval_rule.updated" : "approval_rule.created", entityType: "ApprovalRule", details: { name: r.name, minAmount: r.minAmount, maxAmount: r.maxAmount } });
+  revalidatePath(path);
+  redirect(`${path}?type=${r.docType}&saved=${encodeURIComponent(r.name)}`);
+}
+
+export async function deleteRule(formData: FormData) {
+  const admin = await requireAdmin();
+  const id = String(formData.get("id") ?? "");
+  const rule = await db.approvalRule.findFirst({ where: { id, tenantId: admin.tenantId } });
+  if (rule) {
+    await db.approvalRule.delete({ where: { id } });
+    await audit({ tenantId: admin.tenantId, userId: admin.id, action: "approval_rule.deleted", entityType: "ApprovalRule", details: { name: rule.name } });
+  }
+  revalidatePath("/settings/approvals");
+  redirect(`/settings/approvals?type=${rule?.docType ?? "PURCHASE_ORDER"}`);
 }

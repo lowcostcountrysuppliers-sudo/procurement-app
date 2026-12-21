@@ -20,11 +20,7 @@ export async function loadPoDocument(where: { id: string; tenantId: string } | {
     : null;
   let terms = po.termsText;
   if (!terms && !["SENT", "ACKNOWLEDGED", "CLOSED"].includes(po.status)) {
-    const tcId = po.termsTemplateId ?? po.supplier.termsTemplateId;
-    const tc = tcId
-      ? await db.termsTemplate.findFirst({ where: { id: tcId } })
-      : await db.termsTemplate.findFirst({ where: { companyId: po.companyId, isDefault: true, isActive: true } });
-    terms = tc?.body ?? null;
+    if (po.termsTemplateId) terms = (await db.termsTemplate.findFirst({ where: { id: po.termsTemplateId } }))?.body ?? null;
   }
   return { po, previous: (prev?.snapshot as SnapshotLine[] | undefined) ?? null, terms };
 }
@@ -80,7 +76,7 @@ export function PoDocument({ doc }: { doc: Doc }) {
           {([
             ["Buyer", [po.buyer.name, po.buyer.email, po.buyerPhone].filter(Boolean).join(" · ")],
             ["Supplier quote", [po.quoteNo, formatDate(po.quoteDate)].filter(Boolean).join(" of ")],
-            ["Acknowledge by", formatDate(po.ackDueDate)],
+            ["Confirm order by", formatDate(po.ackDueDate)],
             ["Incoterms 2020", [po.incoterm, po.incotermPlace].filter(Boolean).join(" ")],
             ["Freight by", po.freightBy ? (po.freightBy === "SUPPLIER" ? "Supplier" : "Buyer") : ""],
             ["Payment terms", po.paymentTerm?.name ?? ""],
@@ -96,7 +92,7 @@ export function PoDocument({ doc }: { doc: Doc }) {
         <thead>
           <tr className="border-y border-slate-800 text-left text-[10px] uppercase">
             <th className="py-1 pr-2">Line</th><th className="pr-2">Item / description</th><th className="pr-2 text-right">Qty</th>
-            <th className="pr-2 text-right">Unit price</th><th className="pr-2 text-right">Amount</th><th className="pr-2">Due</th>
+            <th className="pr-2 text-right">Unit price</th><th className="pr-2 text-right">Amount</th><th className="pr-2">Delivery</th>
           </tr>
         </thead>
         <tbody>

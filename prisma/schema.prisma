@@ -67,6 +67,7 @@ model Company {
   taxCodes       TaxCode[]
   purchaseOrders PurchaseOrder[]
   termsTemplates TermsTemplate[]
+  approvalRules  ApprovalRule[]
 
   @@index([tenantId])
 }
@@ -143,9 +144,11 @@ model Department {
   name       String
   headUserId String?
 
-  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  company     Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  memberships Membership[]
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company        Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  memberships    Membership[]
+  purchaseOrders PurchaseOrder[]
+  approvalRules  ApprovalRule[]
 
   @@unique([companyId, name])
   @@index([tenantId])
@@ -400,6 +403,7 @@ model PurchaseOrder {
   projectNo       String?
   notes           String? // printed on the PO
   internalNotes   String? // not printed
+  departmentId    String?
   netTotal        Decimal    @default(0) @db.Decimal(18, 2)
   taxTotal        Decimal    @default(0) @db.Decimal(18, 2)
   grossTotal      Decimal    @default(0) @db.Decimal(18, 2)
@@ -429,6 +433,7 @@ model PurchaseOrder {
   lines         PurchaseOrderLine[]
   revisions     PurchaseOrderRevision[]
   attachments   PoAttachment[]
+  department    Department?             @relation(fields: [departmentId], references: [id])
 
   @@unique([companyId, number])
   @@index([tenantId, status])
@@ -491,4 +496,86 @@ model PoAttachment {
   po PurchaseOrder @relation(fields: [poId], references: [id], onDelete: Cascade)
 
   @@index([poId])
+}
+
+// Approval workflows: one engine for purchase orders, contracts and expenses.
+enum ApprovalDocType {
+  PURCHASE_ORDER
+  CONTRACT
+  EXPENSE
+}
+
+enum ApproverType {
+  ROLE
+  USER
+}
+
+enum ApprovalMode {
+  ANY // any one of the approvers decides
+  ALL // every approver must approve
+}
+
+enum ApprovalTaskStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SKIPPED
+}
+
+// A rule adds its steps when a document matches it. Several rules can match (tiers add up).
+model ApprovalRule {
+  id           String          @id @default(cuid())
+  tenantId     String
+  companyId    String
+  docType      ApprovalDocType @default(PURCHASE_ORDER)
+  name         String
+  minAmount    Decimal         @default(0) @db.Decimal(18, 2) // applies when net amount is above this (company currency)
+  maxAmount    Decimal?        @db.Decimal(18, 2) // and at most this
+  categoryId   String? // only POs with a line in this category
+  departmentId String? // only documents of this department
+  sortOrder    Int             @default(0)
+  isActive     Boolean         @default(true)
+  updatedAt    DateTime        @updatedAt
+
+  company    Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  department Department?        @relation(fields: [departmentId], references: [id])
+  steps      ApprovalRuleStep[]
+
+  @@index([companyId, docType])
+}
+
+model ApprovalRuleStep {
+  id           String       @id @default(cuid())
+  ruleId       String
+  stepNo       Int
+  approverType ApproverType
+  roleId       String?
+  userId       String?
+  mode         ApprovalMode @default(ANY)
+
+  rule ApprovalRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+
+  @@index([ruleId])
+}
+
+// The approvals a submitted document has to collect, in step order.
+model ApprovalTask {
+  id          String             @id @default(cuid())
+  tenantId    String
+  companyId   String
+  docType     ApprovalDocType
+  docId       String
+  round       Int // submission number; a resubmitted document starts a new round
+  stepNo      Int
+  label       String // e.g. "Director" or "Jane Smith"
+  roleId      String?
+  userId      String?
+  status      ApprovalTaskStatus @default(PENDING)
+  decidedById String?
+  decidedAt   DateTime?
+  comment     String?
+  createdAt   DateTime           @default(now())
+
+  @@index([tenantId, status])
+  @@index([docType, docId, round])
 }

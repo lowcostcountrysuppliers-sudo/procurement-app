@@ -17,7 +17,7 @@ export default async function EditPoPage({ params }: { params: Promise<{ id: str
   const str = (v: unknown) => (v == null ? "" : v instanceof Date ? formatDate(v) : String(v));
   const header = Object.fromEntries(
     ["id", "companyId", "supplierId", "currencyCode", "orderDate", "quoteNo", "quoteDate", "ackDueDate", "shipTo", "incoterm", "incotermPlace",
-      "freightBy", "paymentTermId", "termsTemplateId", "buyerPhone", "projectNo", "notes", "internalNotes"].map((k) => [k, str(po[k as keyof typeof po])]),
+      "freightBy", "paymentTermId", "termsTemplateId", "termsText", "buyerPhone", "projectNo", "departmentId", "notes", "internalNotes"].map((k) => [k, str(po[k as keyof typeof po])]),
   );
   if (!data.suppliers.some((s) => s.id === po.supplierId)) header.supplierId = "";
   const lines = po.lines.map((l) => ({

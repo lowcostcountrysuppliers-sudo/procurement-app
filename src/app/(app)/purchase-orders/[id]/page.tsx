@@ -7,6 +7,7 @@ import { PO_STATUS_LABEL, PO_STATUS_STYLE, canViewPOs, formatDate, formatMoney }
 import { PoDocument, loadPoDocument } from "@/components/po-document";
 import { poAction } from "../actions";
 import { CopyButton } from "./copy-button";
+import { activeStep, canDecide, latestRound } from "@/lib/approvals";
 
 const btn = "rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50";
 const primary = "rounded-md bg-blue-700 px-3 py-2 text-sm font-medium text-white hover:bg-blue-800";
@@ -29,7 +30,10 @@ export default async function PoPage({ params, searchParams }: { params: Promise
   if (!doc || !user.memberships.some((m) => m.companyId === doc.po.companyId)) notFound();
   const { po } = doc;
   const manage = hasPermission(user, "po.manage", po.companyId);
-  const decide = hasPermission(user, "approval.decide", po.companyId);
+  const tasks = await latestRound("PURCHASE_ORDER", id);
+  const active = po.status === "PENDING_APPROVAL" ? activeStep(tasks) : [];
+  const decide = active.some((t) => canDecide(user, t));
+  const deciders = await db.user.findMany({ where: { id: { in: tasks.map((t) => t.decidedById).filter((x): x is string => !!x) } }, select: { id: true, name: true } });
   const [attachments, history, approver] = await Promise.all([
     db.poAttachment.findMany({ where: { poId: id }, select: { id: true, fileName: true, size: true, createdAt: true }, orderBy: { createdAt: "asc" } }),
     db.auditLog.findMany({ where: { tenantId: user.tenantId, entityType: "PurchaseOrder", entityId: id }, orderBy: { createdAt: "desc" }, take: 30 }),
@@ -63,6 +67,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
         {manage && po.status === "APPROVED" && <Op id={id} op="send" label="Send to supplier" cls={primary} />}
         {manage && po.status === "SENT" && <Op id={id} op="record_ack" label="Record supplier acknowledgement" />}
         {manage && ["SENT", "ACKNOWLEDGED", "APPROVED"].includes(po.status) && <Op id={id} op="revise" label={po.status === "APPROVED" ? "Back to draft" : "Create revision"} />}
+        {manage && po.status === "PENDING_APPROVAL" && <Op id={id} op="revise" label="Withdraw to draft" />}
         {manage && ["SENT", "ACKNOWLEDGED"].includes(po.status) && <Op id={id} op="close" label="Close" />}
         <a href={`/print/po/${id}`} target="_blank" className={btn}>Print / PDF</a>
         {manage && !["CLOSED", "CANCELLED"].includes(po.status) && <Op id={id} op="cancel" label="Cancel PO" cls="rounded-md px-3 py-2 text-sm text-red-600 hover:bg-red-50" />}
@@ -70,9 +75,10 @@ export default async function PoPage({ params, searchParams }: { params: Promise
 
       {decide && po.status === "PENDING_APPROVAL" && (
         <form action={poAction} className="flex flex-wrap gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3">
-          <input type="hidden" name="id" value={id} /><input type="hidden" name="op" value="reject" />
-          <input name="reason" placeholder="Reason for rejecting" className="min-w-60 flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm" />
-          <button className="rounded-md border border-red-300 bg-white px-3 py-2 text-sm font-medium text-red-700">Reject</button>
+          <input type="hidden" name="id" value={id} />
+          <input name="reason" placeholder="Comment (required to reject)" className="min-w-60 flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm" />
+          <button name="op" value="reject" className="rounded-md border border-red-300 bg-white px-3 py-2 text-sm font-medium text-red-700">Reject</button>
+          <button name="op" value="approve" className="rounded-md bg-green-700 px-3 py-2 text-sm font-medium text-white hover:bg-green-800">Approve with comment</button>
         </form>
       )}
 
@@ -91,11 +97,31 @@ export default async function PoPage({ params, searchParams }: { params: Promise
         </section>
       )}
 
+      {tasks.length > 0 && (
+        <section className="rounded-xl border border-slate-200 bg-white p-4 text-sm">
+          <h2 className="font-semibold text-slate-900">Approval steps</h2>
+          <ol className="mt-2 space-y-1.5">
+            {tasks.map((t) => (
+              <li key={t.id} className="flex flex-wrap items-center gap-2">
+                <span className="w-14 text-slate-500">Step {t.stepNo}</span>
+                <span className="text-slate-800">{t.label}</span>
+                <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${
+                  t.status === "APPROVED" ? "bg-green-50 text-green-700" : t.status === "REJECTED" ? "bg-red-50 text-red-700"
+                  : t.status === "SKIPPED" ? "bg-slate-100 text-slate-400" : active.includes(t) ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-slate-600"}`}>
+                  {t.status === "PENDING" ? (active.includes(t) ? "Waiting now" : "Later") : t.status[0] + t.status.slice(1).toLowerCase()}
+                </span>
+                {t.decidedAt && <span className="text-xs text-slate-500">{deciders.find((d) => d.id === t.decidedById)?.name}, {formatDate(t.decidedAt)}{t.comment && `: "${t.comment}"`}</span>}
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+
       <section className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 text-sm sm:grid-cols-4">
         <div><p className="text-slate-500">Supplier</p><Link href={`/suppliers/${po.supplierId}`} className="text-blue-700 hover:underline">{po.supplier.name}</Link></div>
         <div><p className="text-slate-500">Buyer</p><p>{po.buyer.name}</p></div>
         <div><p className="text-slate-500">Approval</p><p>{po.autoApproved ? "Not needed (below limit)" : approver ? `${approver.name}, ${formatDate(po.approvedAt)}` : po.status === "PENDING_APPROVAL" ? "Waiting" : "—"}</p></div>
-        <div><p className="text-slate-500">Supplier acknowledgement</p><p>{po.ackAt ? `${formatDate(po.ackAt)}, ${po.ackByName}` : po.ackDueDate ? `Due ${formatDate(po.ackDueDate)}` : "—"}</p></div>
+        <div><p className="text-slate-500">Order confirmation</p><p>{po.ackAt ? `${formatDate(po.ackAt)}, ${po.ackByName}` : po.ackDueDate ? `Due by ${formatDate(po.ackDueDate)}` : "—"}</p></div>
         {po.internalNotes && <div className="sm:col-span-4"><p className="text-slate-500">Internal notes</p><p className="whitespace-pre-line">{po.internalNotes}</p></div>}
       </section>
 

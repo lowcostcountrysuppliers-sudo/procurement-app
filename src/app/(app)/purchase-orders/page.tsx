@@ -68,7 +68,7 @@ export default async function PurchaseOrdersPage({ searchParams }: { searchParam
       <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
         <table className="w-full text-left text-sm">
           <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-            <tr>{["PO / version", "Status", "Company / buyer", "Supplier", "Net total", "Order date / first due", ""].map((x) => <th key={x} className="px-4 py-3 font-medium">{x}</th>)}</tr>
+            <tr>{["PO / version", "Status", "Company / buyer", "Supplier", "Net total", "Next delivery", ""].map((x) => <th key={x} className="px-4 py-3 font-medium">{x}</th>)}</tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {pos.map((po) => {
@@ -77,13 +77,13 @@ export default async function PurchaseOrdersPage({ searchParams }: { searchParam
                 <tr key={po.id} className="hover:bg-slate-50">
                   <td className="whitespace-nowrap px-4 py-3">
                     <Link href={`/purchase-orders/${po.id}`} className="font-medium text-blue-700 hover:underline">{po.number}</Link>
-                    <span className="block text-xs text-slate-500">Version {po.version}</span>
+                    <span className="block text-xs text-slate-500">v{po.version} · {formatDate(po.orderDate)}</span>
                   </td>
                   <td className="px-4 py-3"><span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ${PO_STATUS_STYLE[po.status]}`}>{PO_STATUS_LABEL[po.status]}</span></td>
                   <td className="px-4 py-3 text-slate-700">{po.company.name}<span className="block text-xs text-slate-500">{po.buyer.name}</span></td>
                   <td className="px-4 py-3 text-slate-700">{po.supplier.name}<span className="block text-xs text-slate-500">{po.supplier.number}</span></td>
                   <td className="whitespace-nowrap px-4 py-3 text-right font-medium text-slate-900">{formatMoney(po.netTotal, po.currencyCode)}</td>
-                  <td className="whitespace-nowrap px-4 py-3 text-slate-700">{formatDate(po.orderDate)}<span className="block text-xs text-slate-500">{formatDate(firstDue)}</span></td>
+                  <td className="whitespace-nowrap px-4 py-3 text-slate-700">{firstDue ? <>{formatDate(firstDue)}<DaysLeft date={firstDue} done={["CLOSED", "CANCELLED"].includes(po.status)} /></> : <span className="text-slate-400">—</span>}</td>
                   <td className="px-4 py-3"><Link href={`/purchase-orders/${po.id}`} className="text-blue-700 hover:underline">Open</Link></td>
                 </tr>
               );
@@ -101,4 +101,16 @@ export default async function PurchaseOrdersPage({ searchParams }: { searchParam
       )}
     </div>
   );
+}
+
+const DAY = 24 * 60 * 60 * 1000;
+function DaysLeft({ date, done }: { date: Date; done: boolean }) {
+  if (done) return null;
+  const today = new Date(new Date().toISOString().slice(0, 10));
+  const days = Math.round((+date - +today) / DAY);
+  const [text, cls] =
+    days < 0 ? [`${-days} day${days === -1 ? "" : "s"} late`, "bg-red-50 text-red-700"]
+    : days === 0 ? ["Due today", "bg-amber-50 text-amber-700"]
+    : [`${days} day${days === 1 ? "" : "s"} left`, days <= 7 ? "bg-amber-50 text-amber-700" : "bg-green-50 text-green-700"];
+  return <span className={`mt-0.5 block w-fit rounded-full px-2 py-0.5 text-xs font-medium ${cls}`}>{text}</span>;
 }
