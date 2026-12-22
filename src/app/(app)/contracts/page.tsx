@@ -15,7 +15,7 @@ export default async function ContractsPage({ searchParams }: { searchParams: Pr
   const soon = daysFromNow(90);
   const where: Prisma.ContractWhereInput = {
     ...base,
-    ...(q ? { OR: [{ name: { contains: q, mode: "insensitive" } }, { number: { contains: q, mode: "insensitive" } }, { supplier: { name: { contains: q, mode: "insensitive" } } }, { internalRef: { contains: q, mode: "insensitive" } }] } : {}),
+    ...(q ? { OR: [{ name: { contains: q, mode: "insensitive" } }, { number: { contains: q, mode: "insensitive" } }, { supplier: { name: { contains: q, mode: "insensitive" } } }, { internalRef: { contains: q, mode: "insensitive" } }, { category: { name: { contains: q, mode: "insensitive" } } }, { owner: { name: { contains: q, mode: "insensitive" } } }, { items: { some: { OR: [{ description: { contains: q, mode: "insensitive" } }, { itemCode: { contains: q, mode: "insensitive" } }] } } }] } : {}),
     ...(status === "ENDING" ? { status: "ACTIVE", endDate: { lte: soon } } : status ? { status: status as ContractStatus } : {}),
     ...(type ? { typeId: type } : {}),
     ...(owner === "me" ? { OR: [{ ownerId: user.id }, { businessOwnerId: user.id }] } : owner ? { OR: [{ ownerId: owner }, { businessOwnerId: owner }] } : {}),
@@ -54,13 +54,17 @@ export default async function ContractsPage({ searchParams }: { searchParams: Pr
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <h1 className="text-2xl font-semibold text-slate-900">Contracts</h1>
-        {canManageContracts(user) && <Link href="/contracts/new" className="rounded-md bg-blue-700 px-3 py-2 text-sm font-medium text-white hover:bg-blue-800">New contract</Link>}
+        <div className="flex gap-2">
+          <Link href="/contracts/renewals" className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">🔔 Renewal management</Link>
+          {canManageContracts(user) && <Link href="/contracts/new" className="rounded-md bg-blue-700 px-3 py-2 text-sm font-medium text-white hover:bg-blue-800">New contract</Link>}
+        </div>
       </div>
-      <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="grid gap-3 sm:grid-cols-4 lg:grid-cols-7">
         {card("Draft", n("DRAFT") + n("REJECTED"), qs("DRAFT"))}
+        {card("In negotiation", n("NEGOTIATION"), qs("NEGOTIATION"))}
+        {card("Agreed, to approve", n("AGREED"), qs("AGREED"))}
         {card("In approval", n("PENDING_APPROVAL"), qs("PENDING_APPROVAL"), n("PENDING_APPROVAL") ? "border-amber-300" : "")}
-        {card("With supplier / Legal", n("NEGOTIATION"), qs("NEGOTIATION"))}
-        {card("Approved, to sign", n("APPROVED"), qs("APPROVED"))}
+        {card("To sign / signing", n("APPROVED") + n("SIGNING"), qs("APPROVED"))}
         {card("Active", n("ACTIVE"), qs("ACTIVE"))}
         {card("Ending in 90 days", ending, qs("ENDING"), ending ? "border-red-300" : "")}
       </div>
@@ -70,7 +74,7 @@ export default async function ContractsPage({ searchParams }: { searchParams: Pr
         {missingRate > 0 && <span className="text-xs text-amber-700">Some contracts in other currencies are left out (no exchange rate yet).</span>}
       </div>
       <form className="flex flex-wrap gap-2">
-        <input name="q" defaultValue={q} placeholder="Search name, number, supplier…" aria-label="Search" className="min-w-56 flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm" />
+        <input name="q" defaultValue={q} placeholder="Search name, number, supplier, owner, category, item…" aria-label="Search" className="min-w-56 flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm" />
         <select name="type" defaultValue={type} aria-label="Type" className="rounded-md border border-slate-300 px-3 py-2 text-sm"><option value="">All types</option>{types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
         <select name="status" defaultValue={status} aria-label="Status" className="rounded-md border border-slate-300 px-3 py-2 text-sm"><option value="">All statuses</option>{Object.entries(CONTRACT_STATUS_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}<option value="ENDING">Ending in 90 days</option></select>
         <select name="owner" defaultValue={owner} aria-label="Owner" className="rounded-md border border-slate-300 px-3 py-2 text-sm"><option value="">All owners</option><option value="me">My contracts</option>{[...owners].map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>

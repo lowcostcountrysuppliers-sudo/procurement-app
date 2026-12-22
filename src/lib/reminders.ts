@@ -108,7 +108,7 @@ export async function runContractReminders(now = new Date()) {
     if (end < today) {
       if (c.autoRenew) {
         const next = new Date(end); next.setUTCFullYear(next.getUTCFullYear() + 1);
-        await db.contract.update({ where: { id: c.id }, data: { endDate: next } });
+        await db.contract.update({ where: { id: c.id }, data: { endDate: next, renewalDecision: null, renewalNote: null, renewalDecidedAt: null, renewalDecidedById: null } });
         await sendMail({ to, subject: `Contract ${c.number} renewed until ${formatDate(next)}`, lines: lines([`The contract renewed automatically for one more year, until ${formatDate(next)}.`]), button: { label: "Open the contract", url: `${APP_URL}/contracts/${c.id}` }, closing: `${c.company.name} purchasing` });
       } else {
         await db.contract.update({ where: { id: c.id }, data: { status: "ENDED" } });
@@ -124,8 +124,8 @@ export async function runContractReminders(now = new Date()) {
       if (left >= 0 && left <= 30 && (await once("notice", deadline))) {
         await sendMail({
           to, subject: `Decide by ${formatDate(new Date(deadline))}: contract ${c.number} ${c.autoRenew ? "renews" : "ends"} on ${formatDate(c.endDate)}`,
-          lines: lines([`The last day to give notice is ${formatDate(new Date(deadline))} (${left} days left, ${c.noticeDays} days' notice).`, c.autoRenew ? "If nobody cancels by then, it renews automatically for one more year." : "Decide whether to renew, renegotiate or let it end."]),
-          button: { label: "Open the contract", url: `${APP_URL}/contracts/${c.id}` }, closing: `${c.company.name} purchasing`,
+          lines: lines([`The last day to give notice is ${formatDate(new Date(deadline))} (${left} days left, ${c.noticeDays} days' notice).`, c.autoRenew ? "If nobody cancels by then, it renews automatically for one more year." : "Decide whether to renew, renegotiate or let it end.", "Please answer a few short questions on the renewal page."]),
+          button: { label: "Open the renewal alert", url: `${APP_URL}/contracts/${c.id}/renewal` }, closing: `${c.company.name} purchasing`,
         });
         sent++;
       }

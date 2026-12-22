@@ -6,7 +6,7 @@ type C = { id: string; status: string; signedAt: Date | null; supplier: { name: 
 
 const ic = "rounded-lg border border-slate-300 px-2 py-1.5 text-sm";
 
-export function SignaturePanel({ contract: c, manage }: { contract: C; manage: boolean }) {
+export function SignaturePanel({ contract: c, manage, signedVersionNo }: { contract: C; manage: boolean; signedVersionNo?: number }) {
   const live = c.signers.filter((s) => !s.declinedAt || s.signedAt);
   const declined = c.signers.find((s) => s.declinedAt && !s.declineReason?.startsWith("Cancelled"));
   const current = live.find((s) => !s.signedAt);
@@ -14,7 +14,7 @@ export function SignaturePanel({ contract: c, manage }: { contract: C; manage: b
     <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 text-sm">
       <div className="flex items-center justify-between">
         <h2 className="font-semibold text-slate-900">Signature</h2>
-        {c.status === "ACTIVE" && c.signedAt && <span className="rounded-full bg-green-50 px-2.5 py-0.5 text-xs font-medium text-green-700">Signed {formatDate(c.signedAt)}</span>}
+        {c.status === "ACTIVE" && c.signedAt && <span className="flex items-center gap-3">{signedVersionNo && <a href={`/contracts/${c.id}/versions/${signedVersionNo}`} className="text-xs font-medium text-blue-700 hover:underline">Download signed PDF</a>}<span className="rounded-full bg-green-50 px-2.5 py-0.5 text-xs font-medium text-green-700">Signed {formatDate(c.signedAt)}</span></span>}
       </div>
 
       {live.length > 0 && (

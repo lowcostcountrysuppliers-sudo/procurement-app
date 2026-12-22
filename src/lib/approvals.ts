@@ -152,3 +152,10 @@ export async function activeDeciders(docType: ApprovalDocType, docId: string, cr
   if (users.some((u) => u.id !== creatorId)) users = users.filter((u) => u.id !== creatorId);
   return { stepNo: active[0].stepNo, label: [...new Set(active.map((t) => t.label))].join(", "), users };
 }
+
+// Latest approval round of several documents, by document id.
+export async function latestRoundsFor(docs: { docType: ApprovalDocType; docId: string }[]) {
+  const out = new Map<string, Awaited<ReturnType<typeof latestRound>>>();
+  await Promise.all(docs.map(async (d) => out.set(d.docId, await latestRound(d.docType, d.docId))));
+  return out;
+}

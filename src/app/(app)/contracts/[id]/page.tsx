@@ -413,7 +413,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
             </form>
           )}
           {tasks.some((t) => t.label.startsWith("Any approver")) && <p className="text-xs text-slate-500">&quot;Any approver&quot; means no contract approval rule matched, so anyone who may approve can decide.{hasPermission(user, "admin.settings") && <> Set up rules (e.g. Manager → Legal) in <Link href="/settings/approvals" className="text-blue-700 hover:underline">Settings → Approval workflows</Link>.</>}</p>}
-          <SignaturePanel contract={c} manage={manage} />
+          <SignaturePanel contract={c} manage={manage} signedVersionNo={c.versions.find((v) => v.source === "signed")?.versionNo} />
         </div>
       )}
 

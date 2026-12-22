@@ -428,3 +428,31 @@ export async function importItems(fd: FormData) {
   await afterItemsChange(c);
   redirect(`/contracts/${c.id}?tab=items&msg=${encodeURIComponent(`Import done: ${added} added, ${updated} updated.`)}`);
 }
+
+// Renewal alert: record the answers and the decision (renew / renegotiate / let it end).
+export async function saveRenewal(fd: FormData) {
+  const user = await requireUser();
+  const id = String(fd.get("id") ?? "");
+  const c = await db.contract.findFirst({ where: { id, tenantId: user.tenantId } });
+  if (!c) redirect("/contracts");
+  const back = (q: Record<string, string>) => redirect(`/contracts/${id}/renewal?${new URLSearchParams(q)}`);
+  if (!(canManageContracts(user, c.companyId) || c.businessOwnerId === user.id)) return back({ error: "You cannot decide this renewal." });
+  if (c.status !== "ACTIVE") return back({ error: "Only active contracts can be renewed." });
+  const decision = String(fd.get("decision") ?? "");
+  if (!["renew", "renegotiate", "end"].includes(decision)) return back({ error: "Choose a decision." });
+  const pick = (k: string) => String(fd.get(k) ?? "").slice(0, 20);
+  const answers = { satisfied: pick("satisfied"), needed: pick("needed"), price: pick("price"), note: String(fd.get("note") ?? "").trim().slice(0, 1000) };
+  let extended: Date | null = null;
+  if (decision === "renew" && fd.get("extend") === "on" && c.endDate && !c.autoRenew) { extended = new Date(c.endDate); extended.setUTCFullYear(extended.getUTCFullYear() + 1); }
+  await db.contract.update({
+    where: { id },
+    data: {
+      renewalDecision: decision, renewalNote: JSON.stringify(answers), renewalDecidedAt: new Date(), renewalDecidedById: user.id,
+      ...(decision === "end" ? { autoRenew: false } : {}), ...(extended ? { endDate: extended } : {}),
+    },
+  });
+  if (answers.note) await db.contractComment.create({ data: { contractId: id, source: "team", byName: user.name, byUserId: user.id, text: `Renewal decision: ${decision}. ${answers.note}` } });
+  await log(user, id, "renewal_decided", { decision, ...answers, extendedTo: extended?.toISOString().slice(0, 10) });
+  revalidatePath("/contracts"); revalidatePath("/contracts/renewals"); revalidatePath("/dashboard");
+  back({ msg: decision === "end" ? "Saved: let it end. Automatic renewal is switched off. Remember to send the written notice in time." : decision === "renew" ? `Saved: renew.${extended ? ` New end date: ${extended.toISOString().slice(0, 10)}.` : ""}` : "Saved: renegotiate. Start the new contract when ready." });
+}

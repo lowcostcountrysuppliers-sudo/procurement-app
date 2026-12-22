@@ -1,86 +1,140 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { formatDate, formatMoney } from "@/lib/po";
-import { myPendingTasks } from "@/lib/approvals";
+import { canViewPOs, formatDate, formatMoney } from "@/lib/po";
+import { latestRoundsFor, myPendingTasks } from "@/lib/approvals";
+import { canManageContracts, canViewContracts } from "@/lib/contracts";
+import { atRisk, renewalItems, weekStart } from "@/lib/renewals";
+import { valueByCategory } from "@/lib/contract-stats";
+import { ApprovalMini } from "@/components/approval-stepper";
+import { AtRiskList, CategoryDonut, RenewalCalendar } from "@/components/renewal-calendar";
+
+const ACTION_LABEL: Record<string, string> = {
+  "po.created": "Purchase order created", "po.submitted": "Purchase order sent for approval", "po.approved": "Purchase order approved", "po.rejected": "Purchase order rejected",
+  "po.sent": "Purchase order sent to supplier", "po.acknowledged": "Supplier confirmed an order", "contract.created": "Contract created", "contract.submitted": "Contract sent for approval",
+  "contract.approved": "Contract approved", "contract.agreed": "Contract agreed", "contract.supplier_agreed": "Supplier agreed a contract", "contract.signed": "Contract signed",
+  "contract.version_received": "New contract version from supplier", "contract.renewal_decided": "Renewal decided", "supplier.created": "Supplier added", "user.login": "Signed in", "contract.signer_signed": "A signer signed a contract", "contract.sent_for_signature": "Contract sent for signature",
+  "contract.shared": "Contract sent for review", "contract.terms_updated": "Contract terms updated", "contract.version_added": "New contract version", "contract.items_imported": "Contract items imported",
+};
 
 export default async function DashboardPage() {
   const user = await requireUser();
   const companyIds = [...new Set(user.memberships.map((m) => m.companyId))];
   const po = { tenantId: user.tenantId, companyId: { in: companyIds } };
-  const [pending, counts, suppliers, overdueAck, recent] = await Promise.all([
-    myPendingTasks(user).then(async (tasks) => [
-      ...(await db.purchaseOrder.findMany({
-        where: { id: { in: tasks.filter((t) => t.docType === "PURCHASE_ORDER").map((t) => t.docId) }, status: "PENDING_APPROVAL" },
-        include: { supplier: true, buyer: true }, orderBy: { submittedAt: "asc" }, take: 20,
-      })).map((p) => ({ id: p.id, href: `/purchase-orders/${p.id}`, label: p.number, supplier: p.supplier.name, by: p.buyer.name, amount: formatMoney(p.netTotal, p.currencyCode), submitted: p.submittedAt })),
-      ...(await db.contract.findMany({
-        where: { id: { in: tasks.filter((t) => t.docType === "CONTRACT").map((t) => t.docId) }, status: "PENDING_APPROVAL" },
-        include: { supplier: true, owner: true }, orderBy: { submittedAt: "asc" }, take: 20,
-      })).map((c) => ({ id: c.id, href: `/contracts/${c.id}`, label: `Contract ${c.number}`, supplier: c.supplier.name, by: c.owner.name, amount: formatMoney(c.totalValue, c.currencyCode), submitted: c.submittedAt })),
-    ]),
+  const showPOs = canViewPOs(user), showContracts = canViewContracts(user);
+  const tasks = await myPendingTasks(user);
+  const [poDocs, contractDocs, counts, suppliers, overdueAck, recent, activeContracts] = await Promise.all([
+    db.purchaseOrder.findMany({ where: { id: { in: tasks.filter((t) => t.docType === "PURCHASE_ORDER").map((t) => t.docId) }, status: "PENDING_APPROVAL" }, include: { supplier: true, buyer: true }, orderBy: { submittedAt: "asc" }, take: 20 }),
+    db.contract.findMany({ where: { id: { in: tasks.filter((t) => t.docType === "CONTRACT").map((t) => t.docId) }, status: "PENDING_APPROVAL" }, include: { supplier: true, owner: true }, orderBy: { submittedAt: "asc" }, take: 20 }),
     db.purchaseOrder.groupBy({ by: ["status"], where: po, _count: true }),
     db.supplier.count({ where: { tenantId: user.tenantId, status: { not: "ARCHIVED" } } }),
     db.purchaseOrder.count({ where: { ...po, status: "SENT", ackDueDate: { lt: new Date() } } }),
-    db.auditLog.findMany({ where: { tenantId: user.tenantId }, orderBy: { createdAt: "desc" }, take: 8 }),
+    db.auditLog.findMany({ where: { tenantId: user.tenantId, action: { not: "user.login" } }, orderBy: { createdAt: "desc" }, take: 8 }),
+    showContracts ? db.contract.count({ where: { tenantId: user.tenantId, companyId: { in: companyIds }, status: "ACTIVE" } }) : 0,
   ]);
+  const pending = [
+    ...poDocs.map((p) => ({ id: p.id, docType: "PURCHASE_ORDER" as const, href: `/purchase-orders/${p.id}`, label: p.number, kind: "PO", supplier: p.supplier.name, by: p.buyer.name, amount: formatMoney(p.netTotal, p.currencyCode), submitted: p.submittedAt })),
+    ...contractDocs.map((c) => ({ id: c.id, docType: "CONTRACT" as const, href: `/contracts/${c.id}`, label: c.number, kind: "Contract", supplier: c.supplier.name, by: c.owner.name, amount: formatMoney(c.totalValue || c.annualValue, c.currencyCode), submitted: c.submittedAt })),
+  ];
+  const flows = await latestRoundsFor(pending.map((p) => ({ docType: p.docType, docId: p.id })));
+  const renewals = showContracts ? await renewalItems(user, 400) : null;
+  const risk = renewals ? atRisk(renewals.items) : [];
+  const valueAtRisk = risk.reduce((s, i) => s + (i.valueCompany ?? 0), 0);
+  const cats = renewals ? await valueByCategory(user, renewals.currency) : [];
   const n = (s: string) => counts.find((c) => c.status === s)?._count ?? 0;
+  const hour = Number(new Date().toLocaleString("en-GB", { hour: "2-digit", hour12: false, timeZone: "Europe/Istanbul" }));
+  const greet = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  const monday = weekStart(0);
+  const due90 = renewals?.items.filter((i) => i.daysToKey <= 90 && !i.decision).length ?? 0;
+  const pipeline = [["Draft", n("DRAFT"), "bg-slate-300"], ["In approval", n("PENDING_APPROVAL"), "bg-amber-400"], ["Approved", n("APPROVED"), "bg-blue-400"], ["Sent", n("SENT"), "bg-indigo-500"], ["Confirmed", n("ACKNOWLEDGED"), "bg-green-500"]] as const;
+  const pipeTotal = pipeline.reduce((s, p) => s + p[1], 0);
 
   return (
-    <div className="max-w-5xl space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold text-slate-900">Welcome, {user.name.split(" ")[0]}</h1>
-        <p className="text-slate-600">{user.tenant.name}</p>
+    <div className="max-w-6xl space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-sm text-slate-500">{user.tenant.name}</p>
+          <h1 className="text-3xl font-light text-slate-900">{greet}, {user.name.split(" ")[0]}</h1>
+        </div>
+        <div className="flex gap-2">
+          {showPOs && <Link href="/purchase-orders/new" className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700">+ Purchase order</Link>}
+          {showContracts && canManageContracts(user) && <Link href="/contracts/new" className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50">+ Contract</Link>}
+        </div>
       </div>
+
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Stat label="Waiting for approval" value={n("PENDING_APPROVAL")} href="/purchase-orders?status=PENDING_APPROVAL" warn />
-        <Stat label="Approved, not sent" value={n("APPROVED")} href="/purchase-orders?status=APPROVED" />
-        <Stat label="Sent, awaiting acknowledgement" value={n("SENT")} href="/purchase-orders?status=SENT" note={overdueAck ? `${overdueAck} overdue` : undefined} />
-        <Stat label="Suppliers" value={suppliers} href="/suppliers" />
+        <Tile icon="✓" tone="amber" label="Waiting for your approval" value={String(pending.length)} href="/approvals" />
+        {showPOs && <Tile icon="✉" tone="indigo" label="Orders awaiting supplier confirmation" value={String(n("SENT"))} href="/purchase-orders?status=SENT" note={overdueAck ? `${overdueAck} overdue` : undefined} />}
+        {showContracts && <Tile icon="▤" tone="green" label="Active contracts" value={String(activeContracts)} href="/contracts?status=ACTIVE" />}
+        {showContracts ? <Tile icon="🔔" tone="orange" label="Renewal decisions due in 90 days" value={String(due90)} href="/contracts/renewals" note={risk.length ? `${risk.length} at risk` : undefined} /> : <Tile icon="◎" tone="indigo" label="Suppliers" value={String(suppliers)} href="/suppliers" />}
       </div>
 
       {(pending.length > 0 || user.memberships.some((m) => m.role.permissions.includes("approval.decide"))) && (
-        <section className="rounded-xl border border-slate-200 bg-white p-5">
-          <h2 className="font-semibold text-slate-900">Approvals waiting for you</h2>
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="mb-3 flex items-center justify-between"><h2 className="font-semibold text-slate-900">Approvals waiting for you</h2><Link href="/approvals" className="text-xs font-medium text-orange-600 hover:underline">See all</Link></div>
           {pending.length ? (
-            <table className="mt-3 w-full text-left text-sm">
-              <thead className="text-xs uppercase text-slate-500"><tr><th className="py-2">Document</th><th>Supplier</th><th>Requested by</th><th className="text-right">Value</th><th className="pl-4">Submitted</th></tr></thead>
-              <tbody className="divide-y divide-slate-100">
-                {pending.map((p) => (
-                  <tr key={p.id}>
-                    <td className="py-2"><Link href={p.href} className="font-medium text-blue-700 hover:underline">{p.label}</Link></td>
-                    <td>{p.supplier}</td><td>{p.by}</td>
-                    <td className="text-right">{p.amount}</td>
-                    <td className="pl-4 text-slate-500">{formatDate(p.submitted)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : <p className="mt-2 text-sm text-slate-500">Nothing to approve right now.</p>}
+            <ul className="divide-y divide-slate-100">
+              {pending.map((p) => (
+                <li key={p.id} className="flex flex-wrap items-center gap-3 py-2.5 text-sm">
+                  <span className="w-16 rounded-md bg-slate-100 px-1.5 py-0.5 text-center text-xs text-slate-600">{p.kind}</span>
+                  <Link href={p.href} className="w-28 font-medium text-blue-700 hover:underline">{p.label}</Link>
+                  <span className="min-w-32 flex-1 truncate text-slate-700">{p.supplier} <span className="text-slate-400">· {p.by}</span></span>
+                  <ApprovalMini tasks={flows.get(p.id) ?? []} />
+                  <span className="w-32 text-right font-medium text-slate-900">{p.amount}</span>
+                  <span className="w-24 text-right text-xs text-slate-500">{formatDate(p.submitted)}</span>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="rounded-xl bg-green-50 px-3 py-3 text-sm text-green-700">✓ Nothing to approve right now.</p>}
         </section>
       )}
 
-      <section className="rounded-xl border border-slate-200 bg-white p-5">
-        <h2 className="font-semibold text-slate-900">Recent activity</h2>
-        <ul className="mt-3 divide-y divide-slate-100 text-sm">
-          {recent.map((r) => (
-            <li key={r.id} className="flex justify-between py-2">
-              <span className="text-slate-700">{r.action}{(r.details as { number?: string } | null)?.number ? ` · ${(r.details as { number: string }).number}` : ""}</span>
-              <span className="text-slate-500">{r.createdAt.toISOString().slice(0, 16).replace("T", " ")} UTC</span>
-            </li>
-          ))}
-        </ul>
-      </section>
+      {renewals && <RenewalCalendar items={renewals.items} monday={monday} allHref="/contracts/renewals" nextRenewal={renewals.items.find((i) => i.keyDate >= monday)} />}
+
+      <div className={`grid gap-5 ${renewals ? "lg:grid-cols-[1fr_14rem_1fr]" : "lg:grid-cols-2"}`}>
+        {renewals && <AtRiskList items={risk} />}
+        {renewals && (
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 text-center shadow-sm"><p className="text-xs text-indigo-600">Total contract value at risk</p><p className="text-xl font-semibold text-slate-900">{formatMoney(valueAtRisk, renewals.currency)}</p></div>
+            <CategoryDonut data={cats} title="Top 3 contract categories" />
+          </div>
+        )}
+        <div className="space-y-5">
+          {showPOs && (
+            <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <h2 className="mb-3 font-semibold text-slate-900">Purchase orders</h2>
+              <div className="flex h-3 overflow-hidden rounded-full bg-slate-100">{pipeTotal > 0 && pipeline.map(([l, v, c]) => v ? <span key={l} className={c} style={{ width: `${(v / pipeTotal) * 100}%` }} title={`${l}: ${v}`} /> : null)}</div>
+              <ul className="mt-3 grid grid-cols-2 gap-1 text-xs text-slate-600">{pipeline.map(([l, v, c]) => <li key={l} className="flex items-center gap-1.5"><span className={`h-2.5 w-2.5 rounded-full ${c}`} />{l} <b className="text-slate-900">{v}</b></li>)}</ul>
+            </section>
+          )}
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <h2 className="font-semibold text-slate-900">Recent activity</h2>
+            <ul className="mt-2 space-y-2 text-sm">
+              {recent.map((r) => (
+                <li key={r.id} className="flex items-start gap-2">
+                  <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-indigo-400" />
+                  <span className="flex-1 text-slate-700">{ACTION_LABEL[r.action] ?? r.action.replace(/[._]/g, " ")}{(r.details as { number?: string } | null)?.number ? ` · ${(r.details as { number: string }).number}` : ""}</span>
+                  <span className="shrink-0 text-xs text-slate-400">{formatDate(r.createdAt)}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        </div>
+      </div>
     </div>
   );
 }
 
-function Stat({ label, value, href, warn, note }: { label: string; value: number; href: string; warn?: boolean; note?: string }) {
+const TONE: Record<string, string> = { amber: "bg-amber-50 text-amber-600", indigo: "bg-indigo-50 text-indigo-600", green: "bg-green-50 text-green-600", orange: "bg-orange-50 text-orange-600" };
+function Tile({ icon, tone, label, value, href, note }: { icon: string; tone: string; label: string; value: string; href: string; note?: string }) {
   return (
-    <Link href={href} className="rounded-xl border border-slate-200 bg-white p-5 hover:border-blue-300">
-      <p className="text-sm text-slate-500">{label}</p>
-      <p className={`mt-1 text-2xl font-semibold ${warn && value ? "text-amber-600" : "text-slate-900"}`}>{value}</p>
-      {note && <p className="text-xs text-red-600">{note}</p>}
+    <Link href={href} className="flex items-center gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
+      <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-lg ${TONE[tone]}`}>{icon}</span>
+      <span>
+        <span className="block text-2xl font-semibold text-slate-900">{value}</span>
+        <span className="block text-xs text-slate-500">{label}</span>
+        {note && <span className="block text-xs font-medium text-red-600">{note}</span>}
+      </span>
     </Link>
   );
 }
