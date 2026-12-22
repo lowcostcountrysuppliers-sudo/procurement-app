@@ -11,8 +11,16 @@ export default async function ApprovalsPage() {
     where: { id: { in: tasks.filter((t) => t.docType === "PURCHASE_ORDER").map((t) => t.docId) }, status: "PENDING_APPROVAL" },
     include: { supplier: true, buyer: true, company: true }, orderBy: { submittedAt: "asc" },
   });
+  const contracts = await db.contract.findMany({
+    where: { id: { in: tasks.filter((t) => t.docType === "CONTRACT").map((t) => t.docId) }, status: "PENDING_APPROVAL" },
+    include: { supplier: true, owner: true }, orderBy: { submittedAt: "asc" },
+  });
+  const docs = [
+    ...pos.map((p) => ({ id: p.id, href: `/purchase-orders/${p.id}`, label: p.number, kind: "PO", supplier: p.supplier.name, by: p.buyer.name, amount: formatMoney(p.netTotal, p.currencyCode), submitted: p.submittedAt })),
+    ...contracts.map((c) => ({ id: c.id, href: `/contracts/${c.id}`, label: `${c.number} ${c.name}`, kind: "Contract", supplier: c.supplier.name, by: c.owner.name, amount: formatMoney(c.totalValue, c.currencyCode), submitted: c.submittedAt })),
+  ];
   const allTasks = await db.approvalTask.findMany({
-    where: { docType: "PURCHASE_ORDER", docId: { in: pos.map((p) => p.id) }, round: { in: [...new Set(tasks.map((t) => t.round))] } },
+    where: { docId: { in: docs.map((p) => p.id) }, round: { in: [...new Set(tasks.map((t) => t.round))] } },
     orderBy: [{ stepNo: "asc" }, { createdAt: "asc" }],
   });
   const flowOf = (docId: string) => {
@@ -22,7 +30,10 @@ export default async function ApprovalsPage() {
     return { mine, flow, lastStep, active: activeStep(flow) };
   };
   const recent = await db.approvalTask.findMany({ where: { tenantId: user.tenantId, decidedById: user.id }, orderBy: { decidedAt: "desc" }, take: 10 });
-  const recentPos = await db.purchaseOrder.findMany({ where: { id: { in: recent.map((r) => r.docId) } }, select: { id: true, number: true } });
+  const recentPos = [
+    ...(await db.purchaseOrder.findMany({ where: { id: { in: recent.map((r) => r.docId) } }, select: { id: true, number: true } })).map((p) => ({ ...p, href: `/purchase-orders/${p.id}` })),
+    ...(await db.contract.findMany({ where: { id: { in: recent.map((r) => r.docId) } }, select: { id: true, number: true } })).map((c) => ({ ...c, href: `/contracts/${c.id}` })),
+  ];
 
   return (
     <div className="max-w-5xl space-y-5">
@@ -30,12 +41,12 @@ export default async function ApprovalsPage() {
       <section className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
         <table className="w-full text-left text-sm">
           <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-            <tr>{["Document", "Approval workflow", "Supplier", "Buyer", "Net", "Submitted"].map((h) => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr>
+            <tr>{["Document", "Approval workflow", "Supplier", "Requested by", "Value", "Submitted"].map((h) => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {pos.map((p) => (
+            {docs.map((p) => (
               <tr key={p.id}>
-                <td className="px-4 py-3"><Link href={`/purchase-orders/${p.id}`} className="font-medium text-blue-700 hover:underline">{p.number}</Link></td>
+                <td className="px-4 py-3"><span className="mr-1 rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">{p.kind}</span><Link href={p.href} className="font-medium text-blue-700 hover:underline">{p.label}</Link></td>
                 <td className="px-4 py-3">
                   {(() => {
                     const { mine, flow, lastStep, active } = flowOf(p.id);
@@ -58,13 +69,13 @@ export default async function ApprovalsPage() {
                     );
                   })()}
                 </td>
-                <td className="px-4 py-3">{p.supplier.name}</td>
-                <td className="px-4 py-3">{p.buyer.name}</td>
-                <td className="whitespace-nowrap px-4 py-3 text-right">{formatMoney(p.netTotal, p.currencyCode)}</td>
-                <td className="px-4 py-3 text-slate-500">{formatDate(p.submittedAt)}</td>
+                <td className="px-4 py-3">{p.supplier}</td>
+                <td className="px-4 py-3">{p.by}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-right">{p.amount}</td>
+                <td className="px-4 py-3 text-slate-500">{formatDate(p.submitted)}</td>
               </tr>
             ))}
-            {!pos.length && <tr><td colSpan={6} className="px-4 py-10 text-center text-slate-500">Nothing is waiting for your approval.</td></tr>}
+            {!docs.length && <tr><td colSpan={6} className="px-4 py-10 text-center text-slate-500">Nothing is waiting for your approval.</td></tr>}
           </tbody>
         </table>
       </section>
@@ -74,7 +85,7 @@ export default async function ApprovalsPage() {
           <ul className="mt-2 divide-y divide-slate-100">
             {recent.map((r) => (
               <li key={r.id} className="flex justify-between py-1.5">
-                <Link href={`/purchase-orders/${r.docId}`} className="text-blue-700 hover:underline">{recentPos.find((p) => p.id === r.docId)?.number}</Link>
+                <Link href={recentPos.find((p) => p.id === r.docId)?.href ?? "#"} className="text-blue-700 hover:underline">{recentPos.find((p) => p.id === r.docId)?.number}</Link>
                 <span className={r.status === "APPROVED" ? "text-green-700" : "text-red-700"}>{r.status.toLowerCase()} {formatDate(r.decidedAt)}</span>
               </li>
             ))}

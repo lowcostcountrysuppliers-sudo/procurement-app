@@ -10,6 +10,7 @@ const ITEMS = [
   { href: "/settings/company", title: "Company details", text: "Legal details, logo and address printed on POs, PO numbering and the no-approval limit." },
   { href: "/settings/terms", title: "Terms & Conditions", text: "T&C templates printed on purchase orders." },
   { href: "/settings/tax-codes", title: "Tax codes", text: "VAT / KDV / sales tax rates used on purchase order lines." },
+  { href: "/settings/contract-types", title: "Contract types & templates", text: "NDA, supply agreements, SLA… and the templates that create first drafts." },
   { href: "/settings/categories", title: "Categories", text: "Purchasing categories with codes, used on suppliers and purchase orders." },
   { href: "/settings/payment-terms", title: "Payment terms", text: "Payment terms you can choose on suppliers and purchase orders." },
 ];

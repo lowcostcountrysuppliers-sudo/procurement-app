@@ -1,0 +1,86 @@
+"use client";
+
+import { useActionState } from "react";
+import { saveContract, type ContractFormState } from "./actions";
+
+type Opt = { value: string; label: string };
+export type ContractFormData = {
+  values: Record<string, string>;
+  companies: Opt[]; suppliers: Opt[]; types: Opt[]; categories: Opt[]; users: Opt[]; departments: Opt[]; parents: Opt[]; currencies: Opt[];
+  templates: { value: string; label: string; typeId: string | null }[];
+  isNew: boolean;
+};
+
+const ic = "mt-1 block w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600";
+
+export function ContractForm(p: ContractFormData) {
+  const [state, action, pending] = useActionState<ContractFormState, FormData>(saveContract, {});
+  const v = state.values ?? p.values;
+  const text = (name: string, label: string, props: React.InputHTMLAttributes<HTMLInputElement> = {}, hint?: string) => (
+    <label className="block text-sm">
+      <span className="font-medium text-slate-700">{label}</span>
+      <input name={name} defaultValue={v[name] ?? ""} aria-label={label} className={ic} {...props} />
+      {hint && <span className="text-xs text-slate-500">{hint}</span>}
+    </label>
+  );
+  const select = (name: string, label: string, opts: Opt[], empty?: string, hint?: string) => (
+    <label className="block text-sm">
+      <span className="font-medium text-slate-700">{label}</span>
+      <select name={name} defaultValue={v[name] ?? ""} aria-label={label} className={ic}>
+        {empty !== undefined && <option value="">{empty}</option>}
+        {opts.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+      </select>
+      {hint && <span className="text-xs text-slate-500">{hint}</span>}
+    </label>
+  );
+  const check = (name: string, label: string, hint: string) => (
+    <label className="flex items-start gap-2 text-sm">
+      <input type="checkbox" name={name} defaultChecked={v[name] === "true"} className="mt-1" />
+      <span><span className="font-medium text-slate-700">{label}</span><span className="block text-xs text-slate-500">{hint}</span></span>
+    </label>
+  );
+
+  return (
+    <form action={action} className="space-y-5" key={JSON.stringify(state.values ?? {})}>
+      {v.id && <input type="hidden" name="id" value={v.id} />}
+      {state.error && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{state.error}</p>}
+      <section className="grid gap-4 rounded-xl border border-slate-200 bg-white p-5 sm:grid-cols-2">
+        <h2 className="font-semibold text-slate-900 sm:col-span-2">Contract</h2>
+        <div className="sm:col-span-2">{text("name", "Contract name *", { required: true, placeholder: "e.g. Label supply 2027" })}</div>
+        {select("typeId", "Contract type", p.types, "Choose type…")}
+        {select("supplierId", "Supplier *", p.suppliers, "Choose supplier…")}
+        {select("categoryId", "Category", p.categories, "No category")}
+        {p.companies.length > 1 ? select("companyId", "Our company *", p.companies) : <input type="hidden" name="companyId" value={v.companyId} />}
+        {select("parentId", "Part of (parent contract)", p.parents, "None", "e.g. a division agreement under a master agreement")}
+        {text("internalRef", "Internal reference")}
+      </section>
+      <section className="grid gap-4 rounded-xl border border-slate-200 bg-white p-5 sm:grid-cols-2">
+        <h2 className="font-semibold text-slate-900 sm:col-span-2">Owners</h2>
+        {select("ownerId", "Contract owner *", p.users, undefined, "Usually the buyer who manages the contract")}
+        {select("businessOwnerId", "Business owner", p.users, "None", "The person who uses the goods or service, e.g. the IT manager")}
+        {select("departmentId", "Department", p.departments, "None")}
+      </section>
+      <section className="grid gap-4 rounded-xl border border-slate-200 bg-white p-5 sm:grid-cols-3">
+        <h2 className="font-semibold text-slate-900 sm:col-span-3">Value and dates</h2>
+        {select("currencyCode", "Currency *", p.currencies)}
+        {text("annualValue", "Annual value", { inputMode: "decimal" }, "Used for the value per year")}
+        {text("totalValue", "Total contract value", { inputMode: "decimal" }, "Used for approvals")}
+        {text("startDate", "Start date", { type: "date" })}
+        {text("endDate", "End date", { type: "date" }, "Leave empty if evergreen")}
+        {text("noticeDays", "Notice period (days)", { inputMode: "numeric" }, "Days before the end date to cancel")}
+        {check("evergreen", "Evergreen (no end date)", "Runs until someone cancels it")}
+        {check("autoRenew", "Renews automatically", "Extends by one year at the end date unless cancelled")}
+      </section>
+      <section className="rounded-xl border border-slate-200 bg-white p-5">
+        <label className="block text-sm"><span className="font-medium text-slate-700">Description / notes</span>
+          <textarea name="description" defaultValue={v.description ?? ""} rows={3} className={ic} /></label>
+        {p.isNew && p.templates.length > 0 && (
+          <div className="mt-4">{select("templateId", "Create the first draft from a template", p.templates, "No template (upload a file later)")}</div>
+        )}
+      </section>
+      <button disabled={pending} className="rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800 disabled:opacity-50">
+        {pending ? "Saving…" : p.isNew ? "Create contract" : "Save contract"}
+      </button>
+    </form>
+  );
+}

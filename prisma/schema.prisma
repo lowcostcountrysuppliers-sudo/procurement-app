@@ -29,6 +29,9 @@ model Tenant {
   categories     Category[]
   purchaseOrders PurchaseOrder[]
   termsTemplates TermsTemplate[]
+  contracts      Contract[]
+  contractTypes  ContractType[]
+  contractTemplates ContractTemplate[]
 }
 
 // A legal entity inside a tenant, e.g. "Acme Ltd (UK)" and "Acme GmbH".
@@ -58,6 +61,7 @@ model Company {
   // POs at or below this net amount (company currency) need no approval
   poApprovalLimit Decimal @default(250) @db.Decimal(18, 2)
   nextPoNumber    Int     @default(1)
+  nextContractNumber Int  @default(1)
   // Delivery reminder email this many days before a PO line's delivery date (0 = off)
   deliveryReminderDays Int @default(5)
 
@@ -70,6 +74,7 @@ model Company {
   purchaseOrders PurchaseOrder[]
   termsTemplates TermsTemplate[]
   approvalRules  ApprovalRule[]
+  contracts      Contract[]
 
   @@index([tenantId])
 }
@@ -90,6 +95,8 @@ model User {
   sessions    Session[]
   posAsBuyer  PurchaseOrder[] @relation("poBuyer")
   posApproved PurchaseOrder[] @relation("poApprover")
+  contractsOwned    Contract[] @relation("contractOwner")
+  contractsBusiness Contract[] @relation("contractBusinessOwner")
 
   @@index([tenantId])
 }
@@ -150,6 +157,7 @@ model Department {
   company        Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
   memberships    Membership[]
   purchaseOrders PurchaseOrder[]
+  contracts      Contract[]
   approvalRules  ApprovalRule[]
 
   @@unique([companyId, name])
@@ -182,6 +190,7 @@ model Currency {
   companies      Company[]
   suppliers      Supplier[]
   purchaseOrders PurchaseOrder[]
+  contracts      Contract[]
   ratesFrom      ExchangeRate[]  @relation("rateBase")
   ratesTo        ExchangeRate[]  @relation("rateQuote")
 }
@@ -272,6 +281,7 @@ model Category {
   tenant    Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   suppliers Supplier[]
   poLines   PurchaseOrderLine[]
+  contracts Contract[]
 
   @@unique([tenantId, code])
 }
@@ -322,6 +332,7 @@ model Supplier {
   category       Category?         @relation(fields: [categoryId], references: [id])
   termsTemplate  TermsTemplate?    @relation(fields: [termsTemplateId], references: [id])
   purchaseOrders PurchaseOrder[]
+  contracts      Contract[]
   contacts       SupplierContact[]
 
   @@unique([tenantId, number])
@@ -594,4 +605,150 @@ model ApprovalTask {
 
   @@index([tenantId, status])
   @@index([docType, docId, round])
+}
+
+// ---------- Contracts ----------
+
+enum ContractStatus {
+  DRAFT
+  PENDING_APPROVAL
+  REJECTED
+  NEGOTIATION // with supplier / Legal
+  APPROVED // approved, ready to sign
+  ACTIVE
+  ENDED
+  TERMINATED
+}
+
+// Admin-editable list: NDA, Master supply agreement, SLA ...
+model ContractType {
+  id        String   @id @default(cuid())
+  tenantId  String
+  name      String
+  isActive  Boolean  @default(true)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+
+  tenant    Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  contracts Contract[]
+  templates ContractTemplate[]
+
+  @@unique([tenantId, name])
+}
+
+// Contract text with {placeholders}, used to create the first draft.
+model ContractTemplate {
+  id        String   @id @default(cuid())
+  tenantId  String
+  typeId    String?
+  name      String
+  body      String
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  type   ContractType? @relation(fields: [typeId], references: [id], onDelete: SetNull)
+}
+
+model Contract {
+  id              String         @id @default(cuid())
+  tenantId        String
+  companyId       String
+  number          String // C-000001
+  name            String
+  typeId          String?
+  supplierId      String
+  categoryId      String?
+  ownerId         String // contract owner (procurement)
+  businessOwnerId String? // person who uses the goods/service
+  departmentId    String?
+  parentId        String? // e.g. division agreement under a master agreement
+  internalRef     String?
+  description     String?
+  currencyCode    String
+  totalValue      Decimal        @default(0) @db.Decimal(18, 2)
+  annualValue     Decimal        @default(0) @db.Decimal(18, 2)
+  startDate       DateTime?      @db.Date
+  endDate         DateTime?      @db.Date
+  evergreen       Boolean        @default(false)
+  autoRenew       Boolean        @default(false)
+  noticeDays      Int?
+  status          ContractStatus @default(DRAFT)
+  rejectedReason  String?
+  submittedAt     DateTime?
+  approvedAt      DateTime?
+  signedAt        DateTime?      @db.Date
+  terminatedAt    DateTime?
+  createdById     String
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  tenant        Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company       Company           @relation(fields: [companyId], references: [id])
+  type          ContractType?     @relation(fields: [typeId], references: [id])
+  supplier      Supplier          @relation(fields: [supplierId], references: [id])
+  category      Category?         @relation(fields: [categoryId], references: [id])
+  owner         User              @relation("contractOwner", fields: [ownerId], references: [id])
+  businessOwner User?             @relation("contractBusinessOwner", fields: [businessOwnerId], references: [id])
+  department    Department?       @relation(fields: [departmentId], references: [id])
+  currency      Currency          @relation(fields: [currencyCode], references: [code])
+  parent        Contract?         @relation("contractChildren", fields: [parentId], references: [id])
+  children      Contract[]        @relation("contractChildren")
+  versions      ContractVersion[]
+  shares        ContractShare[]
+  reminders     ContractReminder[]
+
+  @@unique([companyId, number])
+  @@index([tenantId, status])
+  @@index([tenantId, supplierId])
+}
+
+// Every draft that goes out or comes back. Text is kept for comparing versions.
+model ContractVersion {
+  id         String   @id @default(cuid())
+  contractId String
+  versionNo  Int
+  source     String // template | upload | supplier | legal
+  fileName   String?
+  mime       String?
+  size       Int?
+  data       Bytes?
+  text       String? // plain text (from template or Word file); null for PDFs
+  note       String?
+  byName     String
+  byUserId   String?
+  createdAt  DateTime @default(now())
+
+  contract Contract @relation(fields: [contractId], references: [id], onDelete: Cascade)
+
+  @@unique([contractId, versionNo])
+}
+
+// Secret link for a supplier or Legal reviewer: download the latest version and upload theirs. No login.
+model ContractShare {
+  id             String    @id @default(cuid())
+  contractId     String
+  token          String    @unique
+  role           String // supplier | legal
+  recipientName  String?
+  recipientEmail String?
+  createdById    String
+  createdAt      DateTime  @default(now())
+  revokedAt      DateTime?
+
+  contract Contract @relation(fields: [contractId], references: [id], onDelete: Cascade)
+}
+
+// Reminder emails sent, so each is sent once.
+model ContractReminder {
+  id         String   @id @default(cuid())
+  contractId String
+  kind       String // notice | end
+  forDate    DateTime @db.Date
+  sentAt     DateTime @default(now())
+
+  contract Contract @relation(fields: [contractId], references: [id], onDelete: Cascade)
+
+  @@unique([contractId, kind, forDate])
 }

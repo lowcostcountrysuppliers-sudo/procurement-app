@@ -2,13 +2,15 @@
 // delivery reminders; it only sends between 08:00 and 20:00 Turkey time (05:00–17:00 UTC).
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs" || process.env.NEXT_PHASE === "phase-production-build") return;
-  const { runDeliveryReminders } = await import("@/lib/reminders");
+  const { runDeliveryReminders, runContractReminders } = await import("@/lib/reminders");
   const tick = async () => {
     const h = new Date().getUTCHours();
-    if (h < 5 || h >= 17) return;
+    if ((h < 5 || h >= 17) && !process.env.REMINDERS_ALL_DAY) return;
     try {
       const { sent } = await runDeliveryReminders();
       if (sent) console.log(`Delivery reminders sent: ${sent}`);
+      const contracts = await runContractReminders();
+      if (contracts.sent) console.log(`Contract reminders sent: ${contracts.sent}`);
     } catch (e) {
       console.error("Delivery reminders failed:", e instanceof Error ? e.message : e);
     }

@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { requireUser, hasPermission } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { saveCategory } from "../actions";
+import { saveCategory, addSuggestedCategories } from "../actions";
 import { SettingsHeader, cell, saveBtn } from "../ui";
 
 export default async function CategoriesPage({ searchParams }: { searchParams: Promise<{ error?: string; saved?: string }> }) {
@@ -35,6 +35,10 @@ export default async function CategoriesPage({ searchParams }: { searchParams: P
         ))}
         {!categories.length && <p className="px-4 py-8 text-center text-sm text-slate-500">No categories yet. Add your first one above.</p>}
       </div>
+      <form action={addSuggestedCategories} className="text-sm text-slate-600">
+        Add common categories (Facilities, Insurance, IT, Legal, Recruitment, Maintenance, Cars, Management consulting, Hardware, Software, Raw material, Label, Capital equipment, Hotel, Flight). Codes start at 100; you can change them.{" "}
+        <button className="rounded-md border border-slate-300 px-3 py-1.5 hover:bg-slate-50">Add suggested categories</button>
+      </form>
     </div>
   );
 }

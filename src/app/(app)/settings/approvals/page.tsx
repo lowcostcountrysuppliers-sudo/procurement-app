@@ -57,7 +57,7 @@ export default async function ApprovalSettingsPage({ searchParams }: { searchPar
 
       <section className="rounded-xl border border-slate-200 bg-white p-4 text-sm">
         <p><b>No approval needed</b> at or below <b>{company.currencyCode} {Number(company.poApprovalLimit).toLocaleString("en-GB")}</b> net. <Link href={`/settings/company?company=${company.id}`} className="text-blue-700 hover:underline">Change limit</Link></p>
-        <p className="mt-1 text-slate-500">Above the limit with no matching rule, any user who can approve (Company admin, Manager, Director, Approver) decides. If a step's role has nobody yet, the Company admin decides that step. Add people under <Link href="/settings/users" className="text-blue-700 hover:underline">Settings → Users</Link>.</p>
+        <p className="mt-1 text-slate-500">Above the limit with no matching rule, any user who can approve (Company admin, Manager, Director, Approver) decides. If a step&apos;s role has nobody yet, the Company admin decides that step. Add people under <Link href="/settings/users" className="text-blue-700 hover:underline">Settings → Users</Link>.</p>
         <form className="mt-3 flex flex-wrap items-center gap-2">
           <input type="hidden" name="type" value={type.key} /><input type="hidden" name="company" value={company.id} />
           <span>Test an amount:</span>

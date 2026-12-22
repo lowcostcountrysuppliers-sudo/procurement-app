@@ -1,3 +1,4 @@
+import { canViewContracts } from "@/lib/contracts";
 import Link from "next/link";
 import { requireUser, hasPermission } from "@/lib/auth";
 import { logout } from "../(auth)/actions";
@@ -11,7 +12,7 @@ const NAV: { href: string; label: string; soon?: boolean; show: (u: CurrentUser)
   { href: "/suppliers", label: "Supplier Master", show: (u) => hasPermission(u, "supplier.manage") },
   { href: "/purchase-orders", label: "Purchase orders", show: canViewPOs },
   { href: "/approvals", label: "Approvals", show: (u) => hasPermission(u, "approval.decide") || hasPermission(u, "finance.export") },
-  { href: "#", label: "Contracts", soon: true, show: (u) => hasPermission(u, "admin.settings") },
+  { href: "/contracts", label: "Contracts", show: canViewContracts },
   { href: "#", label: "Spend analysis", soon: true, show: (u) => hasPermission(u, "admin.settings") },
   { href: "#", label: "Tickets", soon: true, show: (u) => hasPermission(u, "admin.settings") },
   { href: "/settings", label: "Settings", show: (u) => hasPermission(u, "admin.settings") },

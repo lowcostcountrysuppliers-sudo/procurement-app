@@ -86,3 +86,59 @@ async function emailReminder(po: Po, kind: string, date: Date, daysLeft: number,
     closing: `${nameCase(po.buyer.name)}\n${po.company.name}`,
   });
 }
+
+// Contracts: owners are emailed 30 days before the last day to cancel (notice) and 60 days before the end date.
+// After the end date, a contract that renews automatically gets one more year; others become Ended.
+export async function runContractReminders(now = new Date()) {
+  const mail = emailEnabled();
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const list = await db.contract.findMany({
+    where: { status: "ACTIVE", endDate: { not: null } },
+    include: { owner: true, businessOwner: true, supplier: true, company: true, reminders: true },
+  });
+  let sent = 0;
+  for (const c of list) {
+    const end = c.endDate!.getTime();
+    const to = [c.owner.email, ...(c.businessOwner ? [c.businessOwner.email] : [])];
+    const lines = (extra: string[]) => [`Hello,`, ...extra, `Contract: ${c.number} "${c.name}" with ${c.supplier.name}.`];
+    const once = async (kind: string, forDate: number) => {
+      if (c.reminders.some((r) => r.kind === kind && r.forDate.getTime() === forDate)) return false;
+      try { await db.contractReminder.create({ data: { contractId: c.id, kind, forDate: new Date(forDate) } }); return true; } catch { return false; }
+    };
+    if (end < today) {
+      if (c.autoRenew) {
+        const next = new Date(end); next.setUTCFullYear(next.getUTCFullYear() + 1);
+        await db.contract.update({ where: { id: c.id }, data: { endDate: next } });
+        await sendMail({ to, subject: `Contract ${c.number} renewed until ${formatDate(next)}`, lines: lines([`The contract renewed automatically for one more year, until ${formatDate(next)}.`]), button: { label: "Open the contract", url: `${APP_URL}/contracts/${c.id}` }, closing: `${c.company.name} purchasing` });
+      } else {
+        await db.contract.update({ where: { id: c.id }, data: { status: "ENDED" } });
+        await sendMail({ to, subject: `Contract ${c.number} has ended`, lines: lines([`The contract ended on ${formatDate(c.endDate)}.`]), button: { label: "Open the contract", url: `${APP_URL}/contracts/${c.id}` }, closing: `${c.company.name} purchasing` });
+      }
+      sent++;
+      continue;
+    }
+    if (!mail) continue;
+    if (c.noticeDays) {
+      const deadline = end - c.noticeDays * DAY;
+      const left = Math.round((deadline - today) / DAY);
+      if (left >= 0 && left <= 30 && (await once("notice", deadline))) {
+        await sendMail({
+          to, subject: `Decide by ${formatDate(new Date(deadline))}: contract ${c.number} ${c.autoRenew ? "renews" : "ends"} on ${formatDate(c.endDate)}`,
+          lines: lines([`The last day to give notice is ${formatDate(new Date(deadline))} (${left} days left, ${c.noticeDays} days' notice).`, c.autoRenew ? "If nobody cancels by then, it renews automatically for one more year." : "Decide whether to renew, renegotiate or let it end."]),
+          button: { label: "Open the contract", url: `${APP_URL}/contracts/${c.id}` }, closing: `${c.company.name} purchasing`,
+        });
+        sent++;
+      }
+    }
+    const left = Math.round((end - today) / DAY);
+    if (left <= 60 && (await once("end", end))) {
+      await sendMail({
+        to, subject: `Contract ${c.number} ${c.autoRenew ? "renews" : "ends"} on ${formatDate(c.endDate)}`,
+        lines: lines([`The contract ${c.autoRenew ? "renews automatically" : "ends"} in ${left} days, on ${formatDate(c.endDate)}.`]),
+        button: { label: "Open the contract", url: `${APP_URL}/contracts/${c.id}` }, closing: `${c.company.name} purchasing`,
+      });
+      sent++;
+    }
+  }
+  return { sent };
+}

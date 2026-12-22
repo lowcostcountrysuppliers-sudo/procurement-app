@@ -9,10 +9,16 @@ export default async function DashboardPage() {
   const companyIds = [...new Set(user.memberships.map((m) => m.companyId))];
   const po = { tenantId: user.tenantId, companyId: { in: companyIds } };
   const [pending, counts, suppliers, overdueAck, recent] = await Promise.all([
-    myPendingTasks(user).then((tasks) => db.purchaseOrder.findMany({
-      where: { id: { in: tasks.filter((t) => t.docType === "PURCHASE_ORDER").map((t) => t.docId) }, status: "PENDING_APPROVAL" },
-      include: { supplier: true, buyer: true }, orderBy: { submittedAt: "asc" }, take: 20,
-    })),
+    myPendingTasks(user).then(async (tasks) => [
+      ...(await db.purchaseOrder.findMany({
+        where: { id: { in: tasks.filter((t) => t.docType === "PURCHASE_ORDER").map((t) => t.docId) }, status: "PENDING_APPROVAL" },
+        include: { supplier: true, buyer: true }, orderBy: { submittedAt: "asc" }, take: 20,
+      })).map((p) => ({ id: p.id, href: `/purchase-orders/${p.id}`, label: p.number, supplier: p.supplier.name, by: p.buyer.name, amount: formatMoney(p.netTotal, p.currencyCode), submitted: p.submittedAt })),
+      ...(await db.contract.findMany({
+        where: { id: { in: tasks.filter((t) => t.docType === "CONTRACT").map((t) => t.docId) }, status: "PENDING_APPROVAL" },
+        include: { supplier: true, owner: true }, orderBy: { submittedAt: "asc" }, take: 20,
+      })).map((c) => ({ id: c.id, href: `/contracts/${c.id}`, label: `Contract ${c.number}`, supplier: c.supplier.name, by: c.owner.name, amount: formatMoney(c.totalValue, c.currencyCode), submitted: c.submittedAt })),
+    ]),
     db.purchaseOrder.groupBy({ by: ["status"], where: po, _count: true }),
     db.supplier.count({ where: { tenantId: user.tenantId, status: { not: "ARCHIVED" } } }),
     db.purchaseOrder.count({ where: { ...po, status: "SENT", ackDueDate: { lt: new Date() } } }),
@@ -38,14 +44,14 @@ export default async function DashboardPage() {
           <h2 className="font-semibold text-slate-900">Approvals waiting for you</h2>
           {pending.length ? (
             <table className="mt-3 w-full text-left text-sm">
-              <thead className="text-xs uppercase text-slate-500"><tr><th className="py-2">PO</th><th>Supplier</th><th>Buyer</th><th className="text-right">Net</th><th className="pl-4">Submitted</th></tr></thead>
+              <thead className="text-xs uppercase text-slate-500"><tr><th className="py-2">Document</th><th>Supplier</th><th>Requested by</th><th className="text-right">Value</th><th className="pl-4">Submitted</th></tr></thead>
               <tbody className="divide-y divide-slate-100">
                 {pending.map((p) => (
                   <tr key={p.id}>
-                    <td className="py-2"><Link href={`/purchase-orders/${p.id}`} className="font-medium text-blue-700 hover:underline">{p.number}</Link></td>
-                    <td>{p.supplier.name}</td><td>{p.buyer.name}</td>
-                    <td className="text-right">{formatMoney(p.netTotal, p.currencyCode)}</td>
-                    <td className="pl-4 text-slate-500">{formatDate(p.submittedAt)}</td>
+                    <td className="py-2"><Link href={p.href} className="font-medium text-blue-700 hover:underline">{p.label}</Link></td>
+                    <td>{p.supplier}</td><td>{p.by}</td>
+                    <td className="text-right">{p.amount}</td>
+                    <td className="pl-4 text-slate-500">{formatDate(p.submitted)}</td>
                   </tr>
                 ))}
               </tbody>

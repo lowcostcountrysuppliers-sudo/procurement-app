@@ -359,3 +359,80 @@ export async function sendTestEmail() {
   });
   redirect(`/settings?mail=${ok ? "ok" : "fail"}`);
 }
+
+// ---------- Contracts settings ----------
+
+export async function addSuggestedCategories() {
+  const user = await requireAdmin();
+  const { SUGGESTED_CATEGORIES } = await import("@/lib/contracts");
+  const existing = await db.category.findMany({ where: { tenantId: user.tenantId }, select: { code: true, name: true } });
+  const names = new Set(existing.map((c) => c.name.toLowerCase()));
+  const codes = new Set(existing.map((c) => c.code));
+  let code = 100;
+  const data = [];
+  for (const name of SUGGESTED_CATEGORIES) {
+    if (names.has(name.toLowerCase())) continue;
+    while (codes.has(String(code))) code += 10;
+    codes.add(String(code));
+    data.push({ tenantId: user.tenantId, code: String(code), name });
+  }
+  if (data.length) await db.category.createMany({ data });
+  await audit({ tenantId: user.tenantId, userId: user.id, action: "category.suggested_added", entityType: "Category", details: { count: data.length } });
+  revalidatePath("/settings/categories");
+  back("/settings/categories", { saved: `${data.length} suggested categories` });
+}
+
+export async function saveContractType(formData: FormData) {
+  const user = await requireAdmin();
+  const path = "/settings/contract-types";
+  const name = String(formData.get("name") ?? "").trim().slice(0, 100);
+  if (name.length < 2) return back(path, { error: "Type name is required." });
+  const id = String(formData.get("id") ?? "");
+  try {
+    if (id) await db.contractType.updateMany({ where: { id, tenantId: user.tenantId }, data: { name, isActive: formData.get("isActive") === "on" } });
+    else await db.contractType.create({ data: { tenantId: user.tenantId, name, sortOrder: 100 } });
+  } catch (e) {
+    if (isUniqueError(e)) return back(path, { error: `"${name}" already exists.` });
+    throw e;
+  }
+  await audit({ tenantId: user.tenantId, userId: user.id, action: id ? "contract_type.updated" : "contract_type.created", entityType: "ContractType", details: { name } });
+  revalidatePath(path);
+  back(path, { saved: name });
+}
+
+export async function saveContractTemplate(formData: FormData) {
+  const user = await requireAdmin();
+  const path = "/settings/contract-types";
+  const name = String(formData.get("name") ?? "").trim().slice(0, 150);
+  const body = String(formData.get("body") ?? "").trim().slice(0, 200_000);
+  const typeId = String(formData.get("typeId") ?? "") || null;
+  if (name.length < 2 || body.length < 10) return back(path, { error: "A template needs a name and its text." });
+  if (typeId && !(await db.contractType.count({ where: { id: typeId, tenantId: user.tenantId } }))) return back(path, { error: "Contract type not found." });
+  const id = String(formData.get("id") ?? "");
+  if (id) {
+    if (formData.get("delete") === "on") await db.contractTemplate.updateMany({ where: { id, tenantId: user.tenantId }, data: { isActive: false } });
+    else await db.contractTemplate.updateMany({ where: { id, tenantId: user.tenantId }, data: { name, body, typeId } });
+  } else {
+    await db.contractTemplate.create({ data: { tenantId: user.tenantId, name, body, typeId } });
+  }
+  await audit({ tenantId: user.tenantId, userId: user.id, action: id ? "contract_template.updated" : "contract_template.created", entityType: "ContractTemplate", details: { name } });
+  revalidatePath(path);
+  back(path, { saved: name });
+}
+
+// Admin uploads a Word file as a template: its text becomes the template body.
+export async function importContractTemplate(formData: FormData) {
+  const user = await requireAdmin();
+  const path = "/settings/contract-types";
+  const file = formData.get("file");
+  if (!(file instanceof File) || !file.size) return back(path, { error: "Choose a Word (.docx) or text file." });
+  if (file.size > 10 * 1024 * 1024) return back(path, { error: "The file is larger than 10 MB." });
+  const { textFromFile } = await import("@/lib/contract-files");
+  const text = await textFromFile(file.name, Buffer.from(await file.arrayBuffer())).catch(() => null);
+  if (!text) return back(path, { error: "Could not read text from this file. Use a Word .docx or .txt file (PDF cannot be used as a template)." });
+  const typeId = String(formData.get("typeId") ?? "") || null;
+  const name = String(formData.get("name") ?? "").trim() || file.name.replace(/\.[^.]+$/, "");
+  await db.contractTemplate.create({ data: { tenantId: user.tenantId, name: name.slice(0, 150), body: text, typeId } });
+  revalidatePath(path);
+  back(path, { saved: name });
+}
