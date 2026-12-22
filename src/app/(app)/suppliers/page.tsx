@@ -10,7 +10,7 @@ export default async function SuppliersPage({ searchParams }: { searchParams: Pr
   const user = await requireUser();
   if (!hasPermission(user, "supplier.read")) return <p className="text-slate-600">You do not have access to the Supplier Master.</p>;
   const canManage = hasPermission(user, "supplier.manage");
-  const { q = "", status = "", country = "", region = "", category = "", page = "1" } = await searchParams;
+  const { q = "", status = "", country = "", region = "", category = "", page = "1", deleted } = await searchParams;
   const pageNo = Math.max(1, Number(page) || 1);
   const where = supplierWhere(user.tenantId, { q, status, country, region, category });
 
@@ -54,6 +54,7 @@ export default async function SuppliersPage({ searchParams }: { searchParams: Pr
           {canManage && <Link href="/suppliers/new" className="rounded-md bg-blue-700 px-3 py-2 text-sm font-medium text-white hover:bg-blue-800">New supplier</Link>}
         </div>
       </div>
+      {deleted && <p className="rounded-md bg-green-50 px-3 py-2 text-sm text-green-700">{deleted} was deleted.</p>}
 
       <div className="grid gap-4 lg:grid-cols-[1fr_2fr_2fr]">
         <div className="rounded-xl border border-slate-200 bg-white p-5">

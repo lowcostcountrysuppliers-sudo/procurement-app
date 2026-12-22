@@ -171,3 +171,29 @@ export async function importSuppliers(_prev: ImportState, formData: FormData): P
   revalidatePath("/suppliers");
   return { created: rows.length };
 }
+
+// Quick status changes from the supplier page: deactivate (archive), block, reactivate, or delete.
+// Delete is only allowed while no purchase order uses the supplier; otherwise archive keeps the history.
+export async function changeSupplierStatus(formData: FormData) {
+  const user = await requireUser();
+  if (!hasPermission(user, "supplier.manage")) redirect("/suppliers");
+  const id = String(formData.get("id") ?? "");
+  const op = String(formData.get("op") ?? "");
+  const s = await db.supplier.findFirst({ where: { id, tenantId: user.tenantId } });
+  if (!s) redirect("/suppliers");
+  const back = (q: string) => redirect(`/suppliers/${id}?${q}`);
+  if (op === "delete") {
+    const pos = await db.purchaseOrder.count({ where: { supplierId: id } });
+    if (pos) return back(`error=${encodeURIComponent(`${s.name} has ${pos} purchase order(s), so it cannot be deleted. Deactivate it instead: it stays in the history but cannot be chosen on new POs.`)}`);
+    await db.supplier.delete({ where: { id } });
+    await audit({ tenantId: user.tenantId, userId: user.id, action: "supplier.deleted", entityType: "Supplier", entityId: id, details: { name: s.name, number: s.number } });
+    revalidatePath("/suppliers");
+    redirect(`/suppliers?deleted=${encodeURIComponent(s.name)}`);
+  }
+  const status = ({ archive: "ARCHIVED", block: "BLOCKED", activate: "ACTIVE" } as const)[op as "archive" | "block" | "activate"];
+  if (!status) return back("");
+  await db.supplier.update({ where: { id }, data: { status } });
+  await audit({ tenantId: user.tenantId, userId: user.id, action: `supplier.${op === "activate" ? "reactivated" : op === "block" ? "blocked" : "deactivated"}`, entityType: "Supplier", entityId: id, details: { name: s.name } });
+  revalidatePath("/suppliers");
+  back(`msg=${encodeURIComponent(status === "ACTIVE" ? "Supplier is active again." : status === "BLOCKED" ? "Supplier blocked: it cannot be chosen on new POs." : "Supplier deactivated: it cannot be chosen on new POs, and its history is kept.")}`);
+}

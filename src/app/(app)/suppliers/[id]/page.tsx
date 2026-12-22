@@ -5,12 +5,20 @@ import { db } from "@/lib/db";
 import { STATUS_STYLE } from "@/lib/suppliers";
 import { SupplierForm } from "../supplier-form";
 import { formOptions } from "../form-options";
+import { changeSupplierStatus } from "../actions";
 
-export default async function SupplierPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ saved?: string }> }) {
+export default async function SupplierPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ saved?: string; msg?: string; error?: string }> }) {
   const user = await requireUser();
   if (!hasPermission(user, "supplier.read")) return <p className="text-slate-600">You do not have access to the Supplier Master.</p>;
   const { id } = await params;
-  const { saved } = await searchParams;
+  const { saved, msg, error } = await searchParams;
+  const manage = hasPermission(user, "supplier.manage");
+  const op = (o: string, label: string, cls: string, title: string) => (
+    <form action={changeSupplierStatus} className="inline">
+      <input type="hidden" name="id" value={id} /><input type="hidden" name="op" value={o} />
+      <button className={`rounded-md px-3 py-1.5 text-sm ${cls}`} title={title}>{label}</button>
+    </form>
+  );
   const s = await db.supplier.findFirst({ where: { id, tenantId: user.tenantId }, include: { contacts: { orderBy: { createdAt: "asc" } } } });
   if (!s) notFound();
 
@@ -26,14 +34,27 @@ export default async function SupplierPage({ params, searchParams }: { params: P
         <h1 className="text-2xl font-semibold text-slate-900">{s.name}</h1>
         <span className="font-mono text-sm text-slate-500">{s.number}</span>
         <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_STYLE[s.status]}`}>{s.status[0] + s.status.slice(1).toLowerCase()}</span>
+        {manage && (
+          <div className="ml-auto flex flex-wrap gap-2">
+            {s.status === "ACTIVE" || s.status === "DRAFT" ? (
+              <>
+                {op("archive", "Deactivate", "border border-slate-300 hover:bg-slate-50", "Hide from new POs; keeps all history")}
+                {op("block", "Block", "border border-amber-300 text-amber-700 hover:bg-amber-50", "For suppliers you must not buy from")}
+              </>
+            ) : op("activate", "Reactivate", "border border-green-300 text-green-700 hover:bg-green-50", "Make the supplier usable again")}
+            {op("delete", "Delete", "text-red-600 hover:bg-red-50", "Only possible if no PO uses this supplier")}
+          </div>
+        )}
       </div>
       {saved && <p className="rounded-md bg-green-50 px-3 py-2 text-sm text-green-700">Supplier saved.</p>}
+      {msg && <p className="rounded-md bg-green-50 px-3 py-2 text-sm text-green-700">{msg}</p>}
+      {error && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
       <SupplierForm
         key={updatedAt.toISOString()}
         {...await formOptions(user.tenantId, { paymentTermId: s.paymentTermId, categoryId: s.categoryId })}
         supplier={values}
         contacts={contacts.map((c) => ({ name: c.name, role: c.role ?? "", email: c.email ?? "", phone: c.phone ?? "", isPrimary: c.isPrimary }))}
-        readOnly={!hasPermission(user, "supplier.manage")}
+        readOnly={!manage}
       />
       <section className="rounded-xl border border-slate-200 bg-white p-5 text-sm">
         <h2 className="font-semibold text-slate-900">History</h2>
