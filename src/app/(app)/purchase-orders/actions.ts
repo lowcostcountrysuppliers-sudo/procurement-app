@@ -181,7 +181,8 @@ export async function poAction(formData: FormData) {
       await emailDecision(id, true, user.name, null);
       return done("Approved. All approvals are complete.");
     }
-    case "send": {
+    case "send":
+    case "mark_sent": {
       if (!can("po.manage")) return fail("You cannot send POs.");
       if (po.status !== "APPROVED") return fail("Only approved POs can be sent.");
       const full = await db.purchaseOrder.findUniqueOrThrow({ where: { id }, include: { lines: { orderBy: { lineNo: "asc" } }, supplier: true } });
@@ -198,6 +199,10 @@ export async function poAction(formData: FormData) {
           update: { snapshot: full.lines.map(snapshotLine), sentAt: new Date() },
         }),
       ]);
+      if (op === "mark_sent") {
+        await log("sent", { by: "buyer's own email" });
+        return done("Marked as sent. No email was sent from the app. Use the link or Print / PDF below to send it yourself. Delivery reminders will still go out.");
+      }
       const emailedTo = await emailSupplier(id, { name: user.name, email: user.email });
       await log("sent", emailedTo ? { emailedTo } : {});
       return done(emailedTo

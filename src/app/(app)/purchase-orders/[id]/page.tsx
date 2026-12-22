@@ -64,7 +64,8 @@ export default async function PoPage({ params, searchParams }: { params: Promise
         {manage && (po.status === "DRAFT" || po.status === "REJECTED") && <Link href={`/purchase-orders/${id}/edit`} className={btn}>Edit</Link>}
         {manage && po.status === "DRAFT" && <Op id={id} op="submit" label="Submit" cls={primary} />}
         {decide && po.status === "PENDING_APPROVAL" && <Op id={id} op="approve" label="Approve" cls="rounded-md bg-green-700 px-3 py-2 text-sm font-medium text-white hover:bg-green-800" />}
-        {manage && po.status === "APPROVED" && <Op id={id} op="send" label="Send to supplier" cls={primary} />}
+        {manage && po.status === "APPROVED" && <Op id={id} op="send" label="Send to supplier by email" cls={primary} />}
+        {manage && po.status === "APPROVED" && <Op id={id} op="mark_sent" label="Mark as sent (I sent it myself)" confirm="Use this if you send the PO from your own mailbox. No email is sent; delivery reminders still work." />}
         {manage && po.status === "SENT" && <Op id={id} op="record_ack" label="Record supplier acknowledgement" />}
         {manage && ["SENT", "ACKNOWLEDGED", "APPROVED"].includes(po.status) && <Op id={id} op="revise" label={po.status === "APPROVED" ? "Back to draft" : "Create revision"} />}
         {manage && po.status === "PENDING_APPROVAL" && <Op id={id} op="revise" label="Withdraw to draft" />}
