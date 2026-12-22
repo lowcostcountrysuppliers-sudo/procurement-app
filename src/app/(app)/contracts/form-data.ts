@@ -2,12 +2,12 @@ import "server-only";
 import { db } from "@/lib/db";
 import { type CurrentUser } from "@/lib/auth";
 import { canManageContracts, getContractTypes } from "@/lib/contracts";
-import { getCategoryOptions } from "@/lib/suppliers";
+import { getCategoryOptions, INCOTERMS } from "@/lib/suppliers";
 import type { ContractFormData } from "./contract-form";
 
 export async function contractFormData(user: CurrentUser, values: Record<string, string>, excludeId?: string): Promise<ContractFormData> {
   const companyIds = [...new Set(user.memberships.filter((m) => canManageContracts(user, m.companyId)).map((m) => m.companyId))];
-  const [companies, suppliers, types, cats, members, departments, parents, currencies, templates] = await Promise.all([
+  const [companies, suppliers, types, cats, members, departments, parents, currencies, templates, paymentTerms] = await Promise.all([
     db.company.findMany({ where: { id: { in: companyIds } }, orderBy: { name: "asc" } }),
     db.supplier.findMany({ where: { tenantId: user.tenantId, OR: [{ status: { in: ["ACTIVE", "DRAFT"] } }, { id: values.supplierId || "-" }] }, orderBy: { name: "asc" } }),
     getContractTypes(user.tenantId),
@@ -17,6 +17,7 @@ export async function contractFormData(user: CurrentUser, values: Record<string,
     db.contract.findMany({ where: { tenantId: user.tenantId, id: { not: excludeId ?? "-" }, status: { notIn: ["ENDED", "TERMINATED"] } }, select: { id: true, number: true, name: true }, orderBy: { number: "asc" } }),
     db.currency.findMany({ orderBy: { code: "asc" } }),
     db.contractTemplate.findMany({ where: { tenantId: user.tenantId, isActive: true }, orderBy: { name: "asc" } }),
+    db.paymentTerm.findMany({ where: { tenantId: user.tenantId, OR: [{ isActive: true }, { id: values.paymentTermId || "-" }] }, orderBy: { days: "asc" } }),
   ]);
   const users = new Map<string, string>();
   for (const m of members) users.set(m.user.id, `${m.user.name} (${m.role.name})`);
@@ -31,6 +32,8 @@ export async function contractFormData(user: CurrentUser, values: Record<string,
     parents: parents.map((c) => ({ value: c.id, label: `${c.number} ${c.name}` })),
     currencies: currencies.map((c) => ({ value: c.code, label: c.code })),
     templates: templates.map((t) => ({ value: t.id, label: t.name, typeId: t.typeId })),
+    paymentTerms: paymentTerms.map((t) => ({ value: t.id, label: t.name })),
+    incoterms: [...INCOTERMS],
     isNew: !values.id,
   };
 }

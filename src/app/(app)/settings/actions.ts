@@ -409,11 +409,14 @@ export async function saveContractTemplate(formData: FormData) {
   if (name.length < 2 || body.length < 10) return back(path, { error: "A template needs a name and its text." });
   if (typeId && !(await db.contractType.count({ where: { id: typeId, tenantId: user.tenantId } }))) return back(path, { error: "Contract type not found." });
   const id = String(formData.get("id") ?? "");
+  const { termsFromBody } = await import("@/lib/contracts");
   if (id) {
-    if (formData.get("delete") === "on") await db.contractTemplate.updateMany({ where: { id, tenantId: user.tenantId }, data: { isActive: false } });
-    else await db.contractTemplate.updateMany({ where: { id, tenantId: user.tenantId }, data: { name, body, typeId } });
+    const old = await db.contractTemplate.findFirst({ where: { id, tenantId: user.tenantId } });
+    if (!old) return back(path, { error: "Template not found." });
+    if (formData.get("delete") === "on") await db.contractTemplate.update({ where: { id }, data: { isActive: false } });
+    else await db.contractTemplate.update({ where: { id }, data: { name, body, typeId, terms: termsFromBody(body, old.terms) } });
   } else {
-    await db.contractTemplate.create({ data: { tenantId: user.tenantId, name, body, typeId } });
+    await db.contractTemplate.create({ data: { tenantId: user.tenantId, name, body, typeId, terms: termsFromBody(body, []) } });
   }
   await audit({ tenantId: user.tenantId, userId: user.id, action: id ? "contract_template.updated" : "contract_template.created", entityType: "ContractTemplate", details: { name } });
   revalidatePath(path);
@@ -432,7 +435,30 @@ export async function importContractTemplate(formData: FormData) {
   if (!text) return back(path, { error: "Could not read text from this file. Use a Word .docx or .txt file (PDF cannot be used as a template)." });
   const typeId = String(formData.get("typeId") ?? "") || null;
   const name = String(formData.get("name") ?? "").trim() || file.name.replace(/\.[^.]+$/, "");
-  await db.contractTemplate.create({ data: { tenantId: user.tenantId, name: name.slice(0, 150), body: text, typeId } });
+  const { termsFromBody } = await import("@/lib/contracts");
+  await db.contractTemplate.create({ data: { tenantId: user.tenantId, name: name.slice(0, 150), body: text, typeId, terms: termsFromBody(text, []) } });
   revalidatePath(path);
   back(path, { saved: name });
+}
+
+// Admin sets how each {Term} of a template is filled in: type, help text, required, choices.
+export async function saveTemplateTerms(formData: FormData) {
+  const user = await requireAdmin();
+  const path = "/settings/contract-types";
+  const { termsFromBody, TERM_TYPES } = await import("@/lib/contracts");
+  const tpl = await db.contractTemplate.findFirst({ where: { id: String(formData.get("id") ?? ""), tenantId: user.tenantId } });
+  if (!tpl) return back(path, { error: "Template not found." });
+  const terms = termsFromBody(tpl.body, []).map((t, i) => {
+    const type = String(formData.get(`type_${i}`) ?? "text");
+    const options = String(formData.get(`options_${i}`) ?? "").split(/[,;\n]/).map((x) => x.trim()).filter(Boolean).slice(0, 50);
+    return {
+      label: t.label, type: (type in TERM_TYPES ? type : "text") as keyof typeof TERM_TYPES,
+      help: String(formData.get(`help_${i}`) ?? "").trim().slice(0, 300) || undefined,
+      required: formData.get(`required_${i}`) === "on", options: options.length ? options : undefined,
+    };
+  });
+  if (terms.some((t) => t.type === "list" && !t.options)) return back(path, { error: "A choice list needs its choices, separated by commas." });
+  await db.contractTemplate.update({ where: { id: tpl.id }, data: { terms } });
+  revalidatePath(path);
+  back(path, { saved: `Terms of ${tpl.name}` });
 }

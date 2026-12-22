@@ -33,13 +33,13 @@ export async function emailContractDecision(id: string, approved: boolean, decid
   await sendMail({
     to, subject: `Contract ${c.number} ${approved ? "approved" : "rejected"}`,
     lines: approved
-      ? [`Hello ${nameCase(c.owner.name)},`, `Contract ${c.number} "${c.name}" with ${c.supplier.name} is fully approved. When it is signed, mark it as active.`]
+      ? [`Hello ${nameCase(c.owner.name)},`, `Contract ${c.number} "${c.name}" with ${c.supplier.name} is fully approved. Open it to send it for e-signature, or mark it as signed if it was signed on paper.`]
       : [`Hello ${nameCase(c.owner.name)},`, `${nameCase(decidedBy)} rejected contract ${c.number} "${c.name}".`, `Reason: ${reason ?? "-"}`, "You can change it and submit it again."],
     button: open(c.id), closing: `${c.company.name} purchasing`,
   });
 }
 
-export async function emailShareLink(id: string, share: { token: string; role: string; recipientName: string | null; recipientEmail: string }, sender: { name: string; email: string }, message: string | null) {
+export async function emailShareLink(id: string, share: { token: string; role: string; mode: string; recipientName: string | null; recipientEmail: string }, sender: { name: string; email: string }, message: string | null) {
   const c = await info(id);
   return sendMail({
     to: share.recipientEmail,
@@ -50,7 +50,9 @@ export async function emailShareLink(id: string, share: { token: string; role: s
         ? `Please review the contract "${c.name}" with ${c.supplier.name}.`
         : `Please review our contract "${c.name}" between ${c.company.name} and ${c.supplier.name}.`,
       ...(message ? [message] : []),
-      "Use the button below to download the latest version (no login needed). If you make changes, please upload your edited Word file on the same page, ideally with Track Changes on.",
+      share.mode === "pdf"
+        ? "Use the button below to read and download it (no login needed). You can send comments and confirm your agreement on the same page."
+        : "Use the button below to download the latest version (no login needed). If you make changes, please upload your edited Word file on the same page. When you are happy with the text, click “We agree”.",
     ],
     button: { label: "Open the contract", url: `${APP_URL}/share/c/${share.token}` },
     replyTo: sender.email, fromName: `${nameCase(sender.name)} (${c.company.name})`,
@@ -65,5 +67,24 @@ export async function emailVersionReceived(id: string, versionNo: number, by: st
     subject: `New version of contract ${c.number} from ${by}`,
     lines: [`Hello ${nameCase(c.owner.name)},`, `${by} (${role === "legal" ? "Legal" : c.supplier.name}) uploaded version ${versionNo} of contract "${c.name}".`, ...(note ? [`Their note: ${note}`] : []), "Open the contract to see what changed compared with the previous version."],
     button: { label: "See the changes", url: `${APP_URL}/contracts/${c.id}` }, closing: `${c.company.name} purchasing`,
+  });
+}
+
+export async function emailSupplierAgreed(id: string, versionNo: number, by: string, bothAgreed: boolean) {
+  const c = await info(id);
+  await sendMail({
+    to: c.owner.email, subject: `${c.supplier.name} agreed contract ${c.number} (version ${versionNo})`,
+    lines: [`Hello ${nameCase(c.owner.name)},`, `${nameCase(by)} from ${c.supplier.name} agreed version ${versionNo} of "${c.name}".`,
+      bothAgreed ? "You agreed the same version, so it is ready for approval." : "Open the contract and click “We agree” too, then submit it for approval."],
+    button: open(c.id), closing: false,
+  });
+}
+
+export async function emailContractComment(id: string, by: string, role: string, text: string) {
+  const c = await info(id);
+  await sendMail({
+    to: c.owner.email, subject: `Comment on contract ${c.number} from ${role === "legal" ? "Legal" : c.supplier.name}`,
+    lines: [`Hello ${nameCase(c.owner.name)},`, `${nameCase(by)} wrote:`, text],
+    button: open(c.id), closing: false,
   });
 }

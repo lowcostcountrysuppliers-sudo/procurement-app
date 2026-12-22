@@ -8,5 +8,5 @@ export async function GET(_req: Request, { params }: { params: Promise<{ token: 
   if (!share || share.revokedAt) return new Response("This link is no longer active.", { status: 404 });
   const v = await db.contractVersion.findFirst({ where: { contractId: share.contract.id }, orderBy: { versionNo: "desc" } });
   if (!v) return new Response("No document yet.", { status: 404 });
-  return versionDownload(v, share.contract);
+  return versionDownload(v, share.contract, share.mode);
 }

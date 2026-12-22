@@ -3,15 +3,21 @@ import { notFound } from "next/navigation";
 import { requireUser, hasPermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { activeStep, canDecide, latestRound } from "@/lib/approvals";
-import { canManageContracts, canViewContracts, CONTRACT_STATUS_LABEL, CONTRACT_STATUS_STYLE, noticeDeadline } from "@/lib/contracts";
+import {
+  approvalReadiness, asTermDefs, asTermValues, canManageContracts, canViewContracts, CONTRACT_STAGES, CONTRACT_STATUS_LABEL, CONTRACT_STATUS_STYLE, daysUntil, noticeDeadline, termKey,
+} from "@/lib/contracts";
 import { APP_URL } from "@/lib/email";
 import { formatDate, formatMoney } from "@/lib/po";
-import { contractAction } from "../actions";
+import { ApprovalStepper } from "@/components/approval-stepper";
+import { contractAction, importItems, saveItem } from "../actions";
 import { CopyButton } from "../../purchase-orders/[id]/copy-button";
+import { SignaturePanel } from "./signature-panel";
 
-const btn = "rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50";
-const primary = "rounded-md bg-blue-700 px-3 py-2 text-sm font-medium text-white hover:bg-blue-800";
-const ic = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
+const btn = "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50";
+const primary = "rounded-lg bg-blue-700 px-3 py-2 text-sm font-medium text-white hover:bg-blue-800";
+const ic = "rounded-lg border border-slate-300 px-2 py-1.5 text-sm";
+const card = "rounded-2xl border border-slate-200 bg-white p-5";
+const MODES: Record<string, string> = { pdf: "PDF, review only", locked: "Locked Word", tracked: "Word, tracked changes", edit: "Editable Word" };
 
 function Op({ id, op, label, cls = btn }: { id: string; op: string; label: string; cls?: string }) {
   return (
@@ -22,7 +28,7 @@ function Op({ id, op, label, cls = btn }: { id: string; op: string; label: strin
   );
 }
 
-export default async function ContractPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ msg?: string; error?: string }> }) {
+export default async function ContractPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ msg?: string; error?: string; tab?: string }> }) {
   const user = await requireUser();
   if (!canViewContracts(user)) return <p className="text-slate-600">You do not have access to contracts.</p>;
   const { id } = await params;
@@ -30,10 +36,13 @@ export default async function ContractPage({ params, searchParams }: { params: P
   const c = await db.contract.findFirst({
     where: { id, tenantId: user.tenantId },
     include: {
-      supplier: true, type: true, category: true, owner: true, businessOwner: true, department: true, parent: true,
+      supplier: true, type: true, category: true, owner: true, businessOwner: true, department: true, parent: true, template: true, paymentTerm: true,
       children: { select: { id: true, number: true, name: true, status: true } },
       versions: { orderBy: { versionNo: "desc" }, select: { id: true, versionNo: true, source: true, fileName: true, size: true, note: true, byName: true, createdAt: true, text: true } },
       shares: { orderBy: { createdAt: "desc" } },
+      items: { orderBy: { sortOrder: "asc" } },
+      comments: { orderBy: { createdAt: "desc" } },
+      signers: { orderBy: { order: "asc" } },
     },
   });
   if (!c) notFound();
@@ -41,192 +50,405 @@ export default async function ContractPage({ params, searchParams }: { params: P
   const [tasks, templates, history] = await Promise.all([
     latestRound("CONTRACT", id),
     db.contractTemplate.findMany({ where: { tenantId: user.tenantId, isActive: true }, orderBy: { name: "asc" } }),
-    db.auditLog.findMany({ where: { tenantId: user.tenantId, entityType: "Contract", entityId: id }, orderBy: { createdAt: "desc" }, take: 30 }),
+    db.auditLog.findMany({ where: { tenantId: user.tenantId, entityType: "Contract", entityId: id }, orderBy: { createdAt: "desc" }, take: 50 }),
   ]);
   const active = activeStep(tasks);
   const decide = c.status === "PENDING_APPROVAL" && active.some((t) => canDecide(user, t));
-  const deciders = await db.user.findMany({ where: { id: { in: tasks.map((t) => t.decidedById).filter((x): x is string => !!x) } }, select: { id: true, name: true } });
+  const deciderIds = tasks.map((t) => t.decidedById).filter((x): x is string => !!x);
+  const names: Record<string, string> = Object.fromEntries((await db.user.findMany({ where: { id: { in: [...deciderIds, c.buyerAgreedById ?? "-", ...history.map((h) => h.userId ?? "-")] } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
   const notice = noticeDeadline(c);
   const open = !["ENDED", "TERMINATED"].includes(c.status);
-  const editable = ["DRAFT", "REJECTED", "NEGOTIATION", "APPROVED", "ACTIVE"].includes(c.status);
-  const fact = (label: string, value: React.ReactNode) => <div><dt className="text-xs text-slate-500">{label}</dt><dd className="text-slate-900">{value || "—"}</dd></div>;
+  const editable = ["DRAFT", "REJECTED", "NEGOTIATION", "AGREED", "APPROVED", "ACTIVE"].includes(c.status);
+  const latest = c.versions[0];
+  const termDefs = asTermDefs(c.template?.terms);
+  const termVals = asTermValues(c.terms);
+  const termsFilled = termDefs.filter((d) => termVals[termKey(d.label)]?.trim()).length;
+  const ready = approvalReadiness(c, { versions: c.versions.length, latestVersion: latest?.versionNo ?? null, terms: termDefs, values: termVals });
+  const beforeApproval = ["DRAFT", "NEGOTIATION", "AGREED", "REJECTED"].includes(c.status);
+  const agreedLatest = (at: Date | null) => !!at && c.agreedVersionNo === latest?.versionNo;
+  const stageIdx = CONTRACT_STAGES.findIndex((s) => (s.statuses as readonly string[]).includes(c.status));
+  const tab = ["overview", "items", "documents", "approvals", "activity"].includes(sp.tab ?? "") ? sp.tab! : "overview";
+  const tabHref = (t: string) => `/contracts/${id}?tab=${t}`;
+  const days = c.endDate ? daysUntil(c.endDate) : null;
+  const fact = (label: string, value: React.ReactNode) => <div><dt className="text-xs uppercase tracking-wide text-slate-500">{label}</dt><dd className="mt-0.5 text-slate-900">{value || "—"}</dd></div>;
+  const TABS: [string, string, number | null][] = [
+    ["overview", "Overview", null], ["items", "Terms & items", c.items.length || null], ["documents", "Documents", c.versions.length || null],
+    ["approvals", "Approvals & signature", null], ["activity", "Activity", c.comments.length || null],
+  ];
+
+  // What to do next, in one sentence.
+  const next = (() => {
+    if (c.status === "DRAFT") return termDefs.some((d) => d.required && !termVals[termKey(d.label)]?.trim()) ? { text: "Fill in the contract terms, then send it to the supplier.", href: `/contracts/${id}/terms`, label: "Fill in terms" } : { text: "Send the contract to the supplier for review, or agree it if no negotiation is needed.", href: tabHref("documents"), label: "Send to supplier" };
+    if (c.status === "NEGOTIATION") return { text: agreedLatest(c.supplierAgreedAt) ? `The supplier agreed version ${c.agreedVersionNo}. Agree it too, then submit for approval.` : "Negotiate with the supplier. When the text is final, both sides click “We agree”.", href: tabHref("overview") + "#agreement", label: "Agreement" };
+    if (c.status === "AGREED") return ready.every((r) => r.ok) ? { text: "Both sides agree the final version. Submit it for approval." } : { text: "Both sides agree. Finish the checklist below, then submit for approval." };
+    if (c.status === "PENDING_APPROVAL") return { text: decide ? "Your approval is needed." : `Waiting for approval${active[0] ? ` by ${active[0].label}` : ""}.`, href: tabHref("approvals"), label: decide ? "Review and decide" : "See approvals" };
+    if (c.status === "APPROVED") return { text: "Approved. Send it for e-signature, or mark it as signed if it was signed on paper.", href: tabHref("approvals"), label: "Signature" };
+    if (c.status === "SIGNING") return { text: "Out for e-signature. You are emailed when everyone has signed.", href: tabHref("approvals"), label: "See signers" };
+    if (c.status === "REJECTED") return { text: `Rejected${c.rejectedReason ? `: “${c.rejectedReason}”` : ""}. Change it, agree it with the supplier again if needed, and resubmit.` };
+    if (c.status === "ACTIVE" && notice && c.noticeDays && daysUntil(notice) <= 90 && daysUntil(notice) >= 0) return { text: `Renewal decision due: last day to cancel is ${formatDate(notice)}.`, href: `/contracts/${id}/renewal`, label: "Open renewal alert" };
+    return null;
+  })();
 
   return (
-    <div className="max-w-5xl space-y-5">
+    <div className="max-w-6xl space-y-5">
       <Link href="/contracts" className="text-sm text-blue-700 hover:underline">← Contracts</Link>
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-2xl font-semibold text-slate-900">{c.name}</h1>
-        <span className="font-mono text-sm text-slate-500">{c.number}</span>
-        <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${CONTRACT_STATUS_STYLE[c.status]}`}>{CONTRACT_STATUS_LABEL[c.status]}</span>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex items-start gap-4">
+          <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-blue-600 text-xl font-semibold text-white">{c.supplier.name.slice(0, 1).toUpperCase()}</div>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-2xl font-semibold text-slate-900">{c.name}</h1>
+              <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${CONTRACT_STATUS_STYLE[c.status]}`}>{CONTRACT_STATUS_LABEL[c.status]}</span>
+            </div>
+            <p className="text-sm text-slate-600"><span className="font-mono">{c.number}</span> · <Link href={`/suppliers/${c.supplierId}`} className="text-blue-700 hover:underline">{c.supplier.name}</Link>{c.type ? ` · ${c.type.name}` : ""} · Owner {c.owner.name}</p>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {manage && editable && <Link href={`/contracts/${id}/edit`} className={btn}>Edit details</Link>}
+          {manage && ["AGREED", "REJECTED"].includes(c.status) && ready.every((r) => r.ok) && <Op id={id} op="submit" label="Submit for approval" cls={primary} />}
+          {manage && c.status === "PENDING_APPROVAL" && <Op id={id} op="withdraw" label="Withdraw" />}
+          {manage && c.status === "ACTIVE" && <Link href={`/contracts/${id}/renewal`} className={btn}>Renewal</Link>}
+          {manage && c.status === "ACTIVE" && <Op id={id} op="end" label="Mark as ended" />}
+          {manage && open && c.status !== "DRAFT" && <Op id={id} op="terminate" label="Terminate" cls="rounded-lg px-3 py-2 text-sm text-red-600 hover:bg-red-50" />}
+          {manage && !open && <Op id={id} op="reopen" label="Reopen" />}
+          {manage && <Link href={`/contracts/new?parent=${id}`} className={btn}>+ Sub-contract</Link>}
+        </div>
       </div>
-      {sp.msg && <p className="rounded-md bg-green-50 px-3 py-2 text-sm text-green-700">{sp.msg}</p>}
-      {sp.error && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{sp.error}</p>}
-      {c.status === "REJECTED" && c.rejectedReason && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">Rejected: {c.rejectedReason}</p>}
 
-      <div className="flex flex-wrap gap-2">
-        {manage && editable && <Link href={`/contracts/${id}/edit`} className={btn}>Edit details</Link>}
-        {manage && ["DRAFT", "REJECTED", "NEGOTIATION"].includes(c.status) && <Op id={id} op="submit" label="Submit for approval" cls={primary} />}
-        {decide && <Op id={id} op="approve" label="Approve" cls="rounded-md bg-green-700 px-3 py-2 text-sm font-medium text-white hover:bg-green-800" />}
-        {manage && c.status === "PENDING_APPROVAL" && <Op id={id} op="withdraw" label="Withdraw to draft" />}
-        {manage && c.status === "ACTIVE" && <Op id={id} op="end" label="Mark as ended" />}
-        {manage && open && !["DRAFT"].includes(c.status) && <Op id={id} op="terminate" label="Terminate" cls="rounded-md px-3 py-2 text-sm text-red-600 hover:bg-red-50" />}
-        {manage && !open && <Op id={id} op="reopen" label="Reopen" />}
-        {manage && <Link href={`/contracts/new?parent=${id}`} className={btn}>+ Sub-contract</Link>}
-      </div>
-
-      {decide && (
-        <form action={contractAction} className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm">
-          <input type="hidden" name="id" value={id} />
-          <input name="reason" placeholder="Comment (required to reject)" aria-label="Comment" className={`${ic} flex-1 bg-white`} />
-          <button name="op" value="reject" className="rounded-md border border-red-300 bg-white px-3 py-1.5 text-red-700 hover:bg-red-50">Reject</button>
-          <button name="op" value="approve" className="rounded-md border border-green-300 bg-white px-3 py-1.5 text-green-700 hover:bg-green-50">Approve with comment</button>
-        </form>
+      {/* Where the contract is on its path */}
+      {c.status !== "TERMINATED" && (
+        <ol className="grid grid-cols-6 gap-1 text-center text-xs">
+          {CONTRACT_STAGES.map((s, i) => (
+            <li key={s.key}>
+              <div className={`h-1.5 rounded-full ${i < stageIdx ? "bg-green-500" : i === stageIdx ? (c.status === "REJECTED" ? "bg-red-500" : "bg-blue-600") : "bg-slate-200"}`} />
+              <span className={`mt-1 block ${i === stageIdx ? "font-semibold text-slate-900" : "text-slate-500"}`}>{i < stageIdx ? "✓ " : ""}{s.label}</span>
+            </li>
+          ))}
+        </ol>
       )}
 
-      {manage && c.status === "APPROVED" && (
-        <form action={contractAction} className="flex flex-wrap items-end gap-3 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm">
-          <input type="hidden" name="id" value={id} /><input type="hidden" name="op" value="activate" />
-          <p className="w-full font-medium text-blue-900">Approved. When both sides have signed, mark it as active.</p>
-          <label className="text-xs text-slate-600">Signed on<input type="date" name="signedAt" defaultValue={formatDate(new Date())} className={`${ic} mt-1 block bg-white`} /></label>
-          <label className="text-xs text-slate-600">Signed copy (optional)<input type="file" name="file" accept=".pdf,.docx" className="mt-1 block text-sm" /></label>
-          <button className={primary}>Mark as signed and active</button>
-        </form>
+      {sp.msg && <p className="rounded-lg bg-green-50 px-3 py-2 text-sm text-green-700">{sp.msg}</p>}
+      {sp.error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{sp.error}</p>}
+      {next && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-blue-100 bg-gradient-to-r from-blue-50 to-indigo-50 px-5 py-3">
+          <p className="text-sm text-slate-800"><span className="mr-2 font-semibold text-blue-800">Next step</span>{next.text}</p>
+          {next.href && <Link href={next.href} className={primary}>{next.label}</Link>}
+        </div>
       )}
 
-      <section className="grid gap-4 rounded-xl border border-slate-200 bg-white p-5 text-sm sm:grid-cols-4">
-        {fact("Supplier", <Link href={`/suppliers/${c.supplierId}`} className="text-blue-700 hover:underline">{c.supplier.name}</Link>)}
-        {fact("Type", c.type?.name)}
-        {fact("Category", c.category ? `${c.category.code} ${c.category.name}` : null)}
-        {fact("Internal ref.", c.internalRef)}
-        {fact("Contract owner", c.owner.name)}
-        {fact("Business owner", c.businessOwner?.name)}
-        {fact("Department", c.department?.name)}
-        {fact("Part of", c.parent ? <Link href={`/contracts/${c.parent.id}`} className="text-blue-700 hover:underline">{c.parent.number} {c.parent.name}</Link> : null)}
-        {fact("Annual value", Number(c.annualValue) ? formatMoney(c.annualValue, c.currencyCode) : null)}
-        {fact("Total value", Number(c.totalValue) ? formatMoney(c.totalValue, c.currencyCode) : null)}
-        {fact("Start", formatDate(c.startDate))}
-        {fact("End", c.evergreen ? "Evergreen (no end date)" : formatDate(c.endDate))}
-        {fact("Notice period", c.noticeDays != null ? `${c.noticeDays} days` : null)}
-        {fact("Last day to cancel", notice && c.noticeDays ? <b className="text-red-700">{formatDate(notice)}</b> : null)}
-        {fact("Renews automatically", c.autoRenew ? "Yes, by one year" : "No")}
-        {fact("Signed", formatDate(c.signedAt))}
-        {c.description && <div className="sm:col-span-4">{fact("Description", <span className="whitespace-pre-wrap">{c.description}</span>)}</div>}
-      </section>
+      <nav className="flex gap-1 overflow-x-auto rounded-xl bg-slate-100 p-1 text-sm">
+        {TABS.map(([k, label, n]) => (
+          <Link key={k} href={tabHref(k)} className={`whitespace-nowrap rounded-lg px-4 py-2 ${tab === k ? "bg-white font-medium text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"}`}>
+            {label}{n ? <span className="ml-1.5 rounded-full bg-slate-200 px-1.5 text-xs">{n}</span> : null}
+          </Link>
+        ))}
+      </nav>
 
-      {tasks.length > 0 && (
-        <section className="rounded-xl border border-slate-200 bg-white p-4 text-sm">
-          <h2 className="font-semibold text-slate-900">Approval steps</h2>
-          {decide && <p className="text-xs font-medium text-amber-700">{active[0]?.stepNo === Math.max(...tasks.map((t) => t.stepNo)) ? "You are the last approver: your approval completes it." : `Your approval moves it to step ${(active[0]?.stepNo ?? 0) + 1}.`}</p>}
-          <ol className="mt-2 space-y-1.5">
-            {tasks.map((t) => (
-              <li key={t.id} className="flex flex-wrap items-center gap-2">
-                <span className="w-14 text-slate-500">Step {t.stepNo}</span>
-                <span className="text-slate-800">{t.label}</span>
-                <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${t.status === "APPROVED" ? "bg-green-50 text-green-700" : t.status === "REJECTED" ? "bg-red-50 text-red-700" : t.status === "SKIPPED" ? "bg-slate-100 text-slate-400" : active.includes(t) ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-slate-600"}`}>
-                  {t.status === "PENDING" ? (active.includes(t) ? "Waiting now" : "Later") : t.status[0] + t.status.slice(1).toLowerCase()}
-                </span>
-                {t.decidedAt && <span className="text-xs text-slate-500">{deciders.find((d) => d.id === t.decidedById)?.name}, {formatDate(t.decidedAt)}{t.comment && `: "${t.comment}"`}</span>}
-              </li>
-            ))}
-          </ol>
-          {tasks.some((t) => t.label.startsWith("Any approver")) && hasPermission(user, "admin.settings") && (
-            <p className="mt-2 text-xs text-slate-500">No contract approval rule matched. Add rules (for example a Legal step) in <Link href="/settings/approvals?type=CONTRACT" className="text-blue-700 hover:underline">Settings → Approval workflows → Contracts</Link>.</p>
-          )}
-        </section>
-      )}
+      {tab === "overview" && (
+        <div className="grid gap-5 lg:grid-cols-[1fr_20rem]">
+          <div className="space-y-5">
+            <section className={`${card} grid gap-4 text-sm sm:grid-cols-3`}>
+              {fact("Supplier", <Link href={`/suppliers/${c.supplierId}`} className="text-blue-700 hover:underline">{c.supplier.name}</Link>)}
+              {fact("Type", c.type?.name)}
+              {fact("Category", c.category ? `${c.category.code} ${c.category.name}` : null)}
+              {fact("Contract owner", c.owner.name)}
+              {fact("Business owner", c.businessOwner?.name)}
+              {fact("Department", c.department?.name)}
+              {fact("Annual value", Number(c.annualValue) ? formatMoney(c.annualValue, c.currencyCode) : null)}
+              {fact("Total value", Number(c.totalValue) ? formatMoney(c.totalValue, c.currencyCode) : null)}
+              {fact("Payment terms", c.paymentTerm?.name)}
+              {fact("Incoterm", c.incoterm ? `${c.incoterm}${c.incotermPlace ? ` ${c.incotermPlace}` : ""}` : null)}
+              {fact("Internal ref.", c.internalRef)}
+              {fact("Part of", c.parent ? <Link href={`/contracts/${c.parent.id}`} className="text-blue-700 hover:underline">{c.parent.number} {c.parent.name}</Link> : null)}
+              {c.description && <div className="sm:col-span-3">{fact("Description", <span className="whitespace-pre-wrap">{c.description}</span>)}</div>}
+            </section>
 
-      <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 text-sm">
-        <h2 className="font-semibold text-slate-900">Versions</h2>
-        {c.versions.length ? (
-          <table className="w-full text-left">
-            <tbody className="divide-y divide-slate-100">
-              {c.versions.map((v, i) => {
-                const prev = c.versions.slice(i + 1).find((x) => x.text);
-                return (
-                  <tr key={v.id}>
-                    <td className="py-2 pr-3 font-medium">v{v.versionNo}</td>
-                    <td className="py-2 pr-3"><a href={`/contracts/${id}/versions/${v.versionNo}`} className="text-blue-700 hover:underline">{v.fileName ?? "Word document (from template)"}</a></td>
-                    <td className="py-2 pr-3 text-slate-600">{v.byName}{v.note ? ` · ${v.note}` : ""}</td>
-                    <td className="py-2 pr-3 text-slate-500">{formatDate(v.createdAt)}</td>
-                    <td className="py-2 text-right">{v.text && prev ? <Link href={`/contracts/${id}/compare?a=${prev.versionNo}&b=${v.versionNo}`} className="text-blue-700 hover:underline">Compare with v{prev.versionNo}</Link> : !v.text ? <span className="text-xs text-slate-400">PDF: no compare</span> : null}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        ) : <p className="text-slate-500">No document yet. Create the first draft from a template or upload a file.</p>}
-        {manage && open && c.status !== "PENDING_APPROVAL" && (
-          <div className="flex flex-wrap gap-4 border-t border-slate-100 pt-3">
-            <form action={contractAction} className="flex flex-wrap items-center gap-2">
-              <input type="hidden" name="id" value={id} /><input type="hidden" name="op" value="upload" />
-              <input type="file" name="file" accept=".docx,.pdf,.txt" required aria-label="Version file" className="text-sm file:mr-2 file:rounded-md file:border file:border-slate-300 file:bg-white file:px-3 file:py-1.5 file:text-sm" />
-              <input name="note" placeholder="Note (optional)" aria-label="Version note" className={ic} />
-              <button className={btn}>Upload new version</button>
-            </form>
-            {templates.length > 0 && (
-              <form action={contractAction} className="flex items-center gap-2">
-                <input type="hidden" name="id" value={id} /><input type="hidden" name="op" value="from_template" />
-                <select name="templateId" aria-label="Template" className={ic}>{templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
-                <button className={btn}>Create from template</button>
-              </form>
+            {beforeApproval && (
+              <section id="agreement" className={`${card} space-y-3 text-sm`}>
+                <h2 className="font-semibold text-slate-900">Agreement on the final version</h2>
+                <p className="text-slate-600">Before approval, your company and the supplier must agree the same final version{latest ? ` (now version ${latest.versionNo})` : ""}. A new version clears the agreement.</p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className={`rounded-xl p-3 ${agreedLatest(c.supplierAgreedAt) ? "bg-green-50 text-green-800" : "bg-slate-50 text-slate-600"}`}>
+                    <p className="font-medium">{agreedLatest(c.supplierAgreedAt) ? "✓" : "○"} Supplier</p>
+                    <p className="text-xs">{agreedLatest(c.supplierAgreedAt) ? `${c.supplierAgreedBy}, ${formatDate(c.supplierAgreedAt)}` : "Not yet. They agree through their review link."}</p>
+                  </div>
+                  <div className={`rounded-xl p-3 ${agreedLatest(c.buyerAgreedAt) ? "bg-green-50 text-green-800" : "bg-slate-50 text-slate-600"}`}>
+                    <p className="font-medium">{agreedLatest(c.buyerAgreedAt) ? "✓" : "○"} Your company</p>
+                    <p className="text-xs">{agreedLatest(c.buyerAgreedAt) ? `${names[c.buyerAgreedById ?? ""] ?? ""}, ${formatDate(c.buyerAgreedAt)}` : "Not yet."}</p>
+                  </div>
+                </div>
+                {manage && latest && !agreedLatest(c.buyerAgreedAt) && ["DRAFT", "NEGOTIATION", "REJECTED"].includes(c.status) && (
+                  <form action={contractAction} className="space-y-2 rounded-xl border border-teal-200 bg-teal-50/50 p-3">
+                    <input type="hidden" name="id" value={id} /><input type="hidden" name="op" value="agree" />
+                    {!agreedLatest(c.supplierAgreedAt) && (
+                      <label className="flex flex-wrap items-center gap-2 text-xs text-slate-700">
+                        <input type="checkbox" name="supplierOutside" /> The supplier already agreed this version outside the system (e.g. by email). Their name:
+                        <input name="supplierName" placeholder="e.g. Ahmet Yılmaz" aria-label="Supplier contact name" className={`${ic} bg-white`} />
+                      </label>
+                    )}
+                    <button className="rounded-lg bg-teal-600 px-3 py-2 text-sm font-medium text-white hover:bg-teal-700">We agree to version {latest.versionNo}</button>
+                  </form>
+                )}
+                {manage && c.status === "AGREED" && <Op id={id} op="unagree" label="Clear agreement (back to negotiation)" cls="text-xs text-slate-500 hover:underline" />}
+              </section>
+            )}
+
+            {c.children.length > 0 && (
+              <section className={`${card} text-sm`}>
+                <h2 className="font-semibold text-slate-900">Sub-contracts</h2>
+                <ul className="mt-1">{c.children.map((k) => <li key={k.id} className="py-1"><Link href={`/contracts/${k.id}`} className="text-blue-700 hover:underline">{k.number} {k.name}</Link> <span className="text-xs text-slate-500">{CONTRACT_STATUS_LABEL[k.status]}</span></li>)}</ul>
+              </section>
             )}
           </div>
-        )}
-        {manage && !templates.length && hasPermission(user, "admin.settings") && <p className="text-xs text-slate-500">Tip: add templates in <Link href="/settings/contract-types" className="text-blue-700 hover:underline">Settings → Contract types & templates</Link>.</p>}
-      </section>
 
-      {manage && (open || c.shares.length > 0) && (
-        <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 text-sm">
-          <h2 className="font-semibold text-slate-900">Send to supplier or Legal for review</h2>
-          <p className="text-slate-600">They get a link (no login) to download the latest version and upload their edited Word file. You are emailed when they upload, and can then compare the changes.</p>
-          {open && !["ACTIVE", "PENDING_APPROVAL"].includes(c.status) && (
-            <form action={contractAction} className="grid gap-2 sm:grid-cols-4">
-              <input type="hidden" name="id" value={id} /><input type="hidden" name="op" value="share" />
-              <select name="role" aria-label="Send to" className={ic}><option value="supplier">Supplier</option><option value="legal">Legal</option></select>
-              <input name="name" placeholder="Name" aria-label="Recipient name" defaultValue="" className={ic} />
-              <input name="email" type="email" required placeholder="Email" aria-label="Recipient email" defaultValue={c.supplier.email ?? ""} className={ic} />
-              <button className={primary}>Send link</button>
-              <textarea name="message" rows={2} placeholder="Message (optional)" aria-label="Message" className={`${ic} sm:col-span-4`} />
+          <aside className="space-y-5">
+            <section className={`${card} text-sm`}>
+              <h2 className="mb-3 font-semibold text-slate-900">Dates</h2>
+              <dl className="space-y-2">
+                <div className="flex justify-between"><dt className="text-slate-500">Start</dt><dd>{formatDate(c.startDate) || "—"}</dd></div>
+                <div className="flex justify-between"><dt className="text-slate-500">End</dt><dd>{c.evergreen ? "Evergreen" : formatDate(c.endDate) || "—"}</dd></div>
+                <div className="flex justify-between"><dt className="text-slate-500">Notice period</dt><dd>{c.noticeDays != null ? `${c.noticeDays} days` : "—"}</dd></div>
+                <div className="flex justify-between"><dt className="text-slate-500">Last day to cancel</dt><dd className={notice && c.noticeDays ? "font-semibold text-red-700" : ""}>{notice && c.noticeDays ? formatDate(notice) : "—"}</dd></div>
+                <div className="flex justify-between"><dt className="text-slate-500">Auto-renews</dt><dd>{c.autoRenew ? "Yes, 1 year" : "No"}</dd></div>
+                <div className="flex justify-between"><dt className="text-slate-500">Signed</dt><dd>{formatDate(c.signedAt) || "—"}</dd></div>
+              </dl>
+              {days !== null && c.status === "ACTIVE" && <p className={`mt-3 rounded-lg px-3 py-2 text-center text-sm font-medium ${days < 0 ? "bg-slate-100 text-slate-600" : days <= 90 ? "bg-orange-50 text-orange-700" : "bg-green-50 text-green-700"}`}>{days < 0 ? "Ended" : `${days} days left`}</p>}
+            </section>
+
+            {beforeApproval && (
+              <section className={`${card} text-sm`}>
+                <h2 className="mb-2 font-semibold text-slate-900">Ready for approval?</h2>
+                <ul className="space-y-1.5">{ready.map((r) => <li key={r.label} className={`flex gap-2 ${r.ok ? "text-slate-700" : "text-red-700"}`}><span>{r.ok ? "✅" : "⭕"}</span>{r.label}</li>)}</ul>
+                {manage && ["AGREED", "REJECTED"].includes(c.status) && ready.every((r) => r.ok) && <div className="mt-3"><Op id={id} op="submit" label="Submit for approval" cls={`${primary} w-full`} /></div>}
+              </section>
+            )}
+            {tasks.length > 0 && !beforeApproval && <ApprovalStepper tasks={tasks} names={names} />}
+          </aside>
+        </div>
+      )}
+
+      {tab === "items" && (
+        <div className="space-y-5">
+          <section className={`${card} text-sm`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-semibold text-slate-900">Contract terms</h2>
+                <p className="text-slate-600">{termDefs.length ? `${termsFilled} of ${termDefs.length} filled in, from template “${c.template?.name}”.` : "No terms: create the document from a template with {terms} to get them."}</p>
+              </div>
+              {termDefs.length > 0 && <Link href={`/contracts/${id}/terms`} className={manage ? primary : btn}>{manage ? "Fill in / change terms" : "View terms"}</Link>}
+            </div>
+            {termDefs.length > 0 && (
+              <dl className="mt-3 grid gap-x-6 gap-y-2 sm:grid-cols-3">
+                {termDefs.map((d) => <div key={d.label}><dt className="text-xs text-slate-500">{d.label}{d.required ? " ✱" : ""}</dt><dd className={termVals[termKey(d.label)] ? "text-slate-900" : "text-yellow-700"}>{termVals[termKey(d.label)] || "to fill in"}</dd></div>)}
+              </dl>
+            )}
+          </section>
+
+          <section className={`${card} space-y-3 text-sm`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-semibold text-slate-900">Items and prices</h2>
+                <p className="text-slate-600">The goods or services and agreed prices.{c.paymentTerm ? ` Payment: ${c.paymentTerm.name}.` : ""}{c.incoterm ? ` Delivery: ${c.incoterm}${c.incotermPlace ? ` ${c.incotermPlace}` : ""}.` : ""}</p>
+              </div>
+              {manage && <a href="/contract-items-template.csv" className="text-xs text-blue-700 hover:underline">Download the Excel/CSV template</a>}
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead><tr className="border-b border-slate-200 text-left text-xs text-slate-500"><th className="py-2 pr-2">Code</th><th className="py-2 pr-2">Description</th><th className="py-2 pr-2">Unit</th><th className="py-2 pr-2 text-right">Price</th><th className="py-2 pr-2">Cur.</th><th className="py-2 pr-2 text-right">Min qty</th><th className="py-2 pr-2 text-right">Lead time</th><th className="py-2 pr-2">Valid until</th><th className="py-2 pr-2">Notes</th><th /></tr></thead>
+                <tbody>
+                  {c.items.map((it) => manage && !["PENDING_APPROVAL", "SIGNING", "ENDED", "TERMINATED"].includes(c.status) ? (
+                    <tr key={it.id} className="border-b border-slate-100">
+                      <td colSpan={10} className="py-1">
+                        <form action={saveItem} className="grid grid-cols-[6rem_1fr_4rem_6rem_4rem_5rem_5rem_8rem_1fr_auto] items-center gap-1">
+                          <input type="hidden" name="id" value={id} /><input type="hidden" name="itemId" value={it.id} />
+                          <input name="itemCode" defaultValue={it.itemCode ?? ""} aria-label="Item code" className={ic} />
+                          <input name="description" defaultValue={it.description} required aria-label="Description" className={ic} />
+                          <input name="unit" defaultValue={it.unit} aria-label="Unit" className={ic} />
+                          <input name="price" defaultValue={String(Number(it.price))} aria-label="Price" className={`${ic} text-right`} />
+                          <input name="currencyCode" defaultValue={it.currencyCode ?? c.currencyCode} aria-label="Currency" className={ic} />
+                          <input name="minQty" defaultValue={it.minQty == null ? "" : String(Number(it.minQty))} aria-label="Minimum quantity" className={`${ic} text-right`} />
+                          <input name="leadTimeDays" defaultValue={it.leadTimeDays ?? ""} aria-label="Lead time days" placeholder="days" className={`${ic} text-right`} />
+                          <input name="validUntil" type="date" defaultValue={formatDate(it.validUntil)} aria-label="Valid until" className={ic} />
+                          <input name="notes" defaultValue={it.notes ?? ""} aria-label="Notes" className={ic} />
+                          <span className="flex gap-1"><button className="rounded-md border border-slate-300 px-2 py-1 text-xs">Save</button><button name="delete" value="1" className="rounded-md px-2 py-1 text-xs text-red-600 hover:bg-red-50">✕</button></span>
+                        </form>
+                      </td>
+                    </tr>
+                  ) : (
+                    <tr key={it.id} className="border-b border-slate-100">
+                      <td className="py-2 pr-2 font-mono text-xs">{it.itemCode}</td><td className="py-2 pr-2">{it.description}</td><td className="py-2 pr-2">{it.unit}</td>
+                      <td className="py-2 pr-2 text-right">{Number(it.price).toLocaleString("en-GB", { maximumFractionDigits: 4 })}</td><td className="py-2 pr-2">{it.currencyCode ?? c.currencyCode}</td>
+                      <td className="py-2 pr-2 text-right">{it.minQty == null ? "" : Number(it.minQty).toLocaleString("en-GB")}</td><td className="py-2 pr-2 text-right">{it.leadTimeDays != null ? `${it.leadTimeDays} d` : ""}</td>
+                      <td className="py-2 pr-2">{formatDate(it.validUntil)}</td><td className="py-2 pr-2 text-slate-500">{it.notes}</td><td />
+                    </tr>
+                  ))}
+                  {!c.items.length && <tr><td colSpan={10} className="py-4 text-center text-slate-500">No items yet.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+            {manage && !["PENDING_APPROVAL", "SIGNING", "ENDED", "TERMINATED"].includes(c.status) && (
+              <>
+                <form action={saveItem} className="grid grid-cols-[6rem_1fr_4rem_6rem_4rem_5rem_5rem_8rem_1fr_auto] items-center gap-1 rounded-xl bg-slate-50 p-2">
+                  <input type="hidden" name="id" value={id} />
+                  <input name="itemCode" placeholder="Code" aria-label="New item code" className={ic} />
+                  <input name="description" required placeholder="Description *" aria-label="New item description" className={ic} />
+                  <input name="unit" placeholder="pcs" aria-label="New item unit" className={ic} />
+                  <input name="price" required placeholder="Price *" aria-label="New item price" className={`${ic} text-right`} />
+                  <input name="currencyCode" defaultValue={c.currencyCode} aria-label="New item currency" className={ic} />
+                  <input name="minQty" placeholder="Min qty" aria-label="New item minimum quantity" className={`${ic} text-right`} />
+                  <input name="leadTimeDays" placeholder="Days" aria-label="New item lead time" className={`${ic} text-right`} />
+                  <input name="validUntil" type="date" aria-label="New item valid until" className={ic} />
+                  <input name="notes" placeholder="Notes" aria-label="New item notes" className={ic} />
+                  <button className={primary}>Add</button>
+                </form>
+                <form action={importItems} className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+                  <input type="hidden" name="id" value={id} />
+                  <span className="text-slate-700">Import many items from Excel or CSV:</span>
+                  <input type="file" name="file" accept=".xlsx,.csv" required aria-label="Items file" className="text-sm file:mr-2 file:rounded-md file:border file:border-slate-300 file:bg-white file:px-3 file:py-1.5 file:text-sm" />
+                  <button className={btn}>Import</button>
+                  <span className="text-xs text-slate-500">Rows with an item code that already exists update that item, e.g. new prices.</span>
+                </form>
+              </>
+            )}
+            {beforeApproval && (c.buyerAgreedAt || c.supplierAgreedAt) && <p className="text-xs text-amber-700">Changing items clears the agreement: both sides must agree again.</p>}
+          </section>
+        </div>
+      )}
+
+      {tab === "documents" && (
+        <div className="space-y-5">
+          <section className={`${card} space-y-3 text-sm`}>
+            <h2 className="font-semibold text-slate-900">Contract versions</h2>
+            {c.versions.length ? (
+              <table className="w-full">
+                <thead><tr className="border-b border-slate-200 text-left text-xs text-slate-500"><th className="py-2">Version</th><th className="py-2">From</th><th className="py-2">File</th><th className="py-2">Note</th><th className="py-2">Date</th><th /></tr></thead>
+                <tbody>
+                  {c.versions.map((v, i) => {
+                    const prev = c.versions.slice(i + 1).find((x) => x.text);
+                    return (
+                      <tr key={v.id} className="border-b border-slate-100 align-top last:border-0">
+                        <td className="py-2 pr-3 font-medium">v{v.versionNo}{c.agreedVersionNo === v.versionNo && (c.supplierAgreedAt || c.buyerAgreedAt) ? <span className="ml-1 rounded-full bg-teal-50 px-1.5 text-xs font-normal text-teal-700">agreed</span> : null}</td>
+                        <td className="py-2 pr-3">{v.byName}<span className="block text-xs text-slate-500">{v.source}</span></td>
+                        <td className="py-2 pr-3"><a href={`/contracts/${id}/versions/${v.versionNo}`} className="text-blue-700 hover:underline">{v.fileName ?? "Word file"}</a> · <a href={`/contracts/${id}/versions/${v.versionNo}?as=pdf`} className="text-xs text-blue-700 hover:underline">PDF</a></td>
+                        <td className="py-2 pr-3 whitespace-pre-wrap text-slate-600">{v.note}</td>
+                        <td className="py-2 pr-3 text-slate-500">{formatDate(v.createdAt)}</td>
+                        <td className="py-2 text-right">{v.text && prev ? <Link href={`/contracts/${id}/compare?a=${prev.versionNo}&b=${v.versionNo}`} className="text-blue-700 hover:underline">Compare with v{prev.versionNo}</Link> : !v.text ? <span className="text-xs text-slate-400">PDF: no compare</span> : null}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            ) : <p className="text-slate-500">No document yet. Create the first draft from a template or upload a file.</p>}
+            {manage && open && !["PENDING_APPROVAL", "SIGNING"].includes(c.status) && (
+              <div className="flex flex-wrap gap-4 border-t border-slate-100 pt-3">
+                <form action={contractAction} className="flex flex-wrap items-center gap-2">
+                  <input type="hidden" name="id" value={id} /><input type="hidden" name="op" value="upload" />
+                  <input type="file" name="file" accept=".docx,.pdf,.txt" required aria-label="Version file" className="text-sm file:mr-2 file:rounded-md file:border file:border-slate-300 file:bg-white file:px-3 file:py-1.5 file:text-sm" />
+                  <input name="note" placeholder="Note (optional)" aria-label="Version note" className={ic} />
+                  <button className={btn}>Upload new version</button>
+                </form>
+                {templates.length > 0 && (
+                  <form action={contractAction} className="flex items-center gap-2">
+                    <input type="hidden" name="id" value={id} /><input type="hidden" name="op" value="from_template" />
+                    <select name="templateId" defaultValue={c.templateId ?? ""} aria-label="Template" className={ic}>{templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
+                    <button className={btn}>Create from template</button>
+                  </form>
+                )}
+              </div>
+            )}
+            {manage && !templates.length && hasPermission(user, "admin.settings") && <p className="text-xs text-slate-500">Tip: add templates in <Link href="/settings/contract-types" className="text-blue-700 hover:underline">Settings → Contract types & templates</Link>.</p>}
+          </section>
+
+          {manage && (open || c.shares.length > 0) && (
+            <section className={`${card} space-y-3 text-sm`}>
+              <h2 className="font-semibold text-slate-900">Send to supplier or Legal for review</h2>
+              <p className="text-slate-600">They get a link (no login). The supplier can download, upload their version, comment, and click “We agree”. You are emailed each time.</p>
+              {open && !["ACTIVE", "PENDING_APPROVAL", "SIGNING"].includes(c.status) && (
+                <form action={contractAction} className="grid gap-2 sm:grid-cols-5">
+                  <input type="hidden" name="id" value={id} /><input type="hidden" name="op" value="share" />
+                  <select name="role" aria-label="Send to" className={ic}><option value="supplier">Supplier</option><option value="legal">Legal</option></select>
+                  <select name="mode" defaultValue="tracked" aria-label="File format" className={ic}>{Object.entries(MODES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+                  <input name="name" placeholder="Name" aria-label="Recipient name" className={ic} />
+                  <input name="email" type="email" required placeholder="Email" aria-label="Recipient email" defaultValue={c.supplier.email ?? ""} className={ic} />
+                  <button className={primary}>Send link</button>
+                  <textarea name="message" rows={2} placeholder="Message (optional)" aria-label="Message" className={`${ic} sm:col-span-5`} />
+                  <p className="text-xs text-slate-500 sm:col-span-5"><b>PDF</b>: read and comment only. <b>Locked Word</b>: comments only, cleaner than PDF. <b>Tracked changes</b> (recommended): edits allowed, every change shown. <b>Editable</b>: free editing; you still see changes with Compare.</p>
+                </form>
+              )}
+              {c.shares.length > 0 && (
+                <ul className="divide-y divide-slate-100">
+                  {c.shares.map((s) => (
+                    <li key={s.id} className="flex flex-wrap items-center gap-2 py-2">
+                      <span className="w-16 font-medium">{s.role === "legal" ? "Legal" : "Supplier"}</span>
+                      <span className="text-slate-700">{s.recipientName ? `${s.recipientName}, ` : ""}{s.recipientEmail}</span>
+                      <span className="rounded-full bg-slate-100 px-2 text-xs text-slate-600">{MODES[s.mode] ?? s.mode}</span>
+                      <span className="text-xs text-slate-500">{formatDate(s.createdAt)}</span>
+                      {s.revokedAt ? <span className="text-xs text-slate-400">switched off</span> : (
+                        <span className="ml-auto flex items-center gap-2">
+                          <CopyButton text={`${APP_URL}/share/c/${s.token}`} />
+                          <form action={contractAction}><input type="hidden" name="id" value={id} /><input type="hidden" name="op" value="revoke_share" /><input type="hidden" name="shareId" value={s.id} /><button className="text-xs text-red-600 hover:underline">Switch off</button></form>
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
+        </div>
+      )}
+
+      {tab === "approvals" && (
+        <div className="space-y-5">
+          {tasks.length > 0 ? <ApprovalStepper tasks={tasks} names={names} title="Internal approval" /> : <p className={`${card} text-sm text-slate-600`}>Not submitted for approval yet. {beforeApproval ? "First both sides agree the final version, then submit it." : ""}</p>}
+          {decide && (
+            <form action={contractAction} className="space-y-2 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm">
+              <input type="hidden" name="id" value={id} />
+              <p className="font-medium text-amber-900">{active[0]?.stepNo === Math.max(...tasks.map((t) => t.stepNo)) ? "You are the last approver: your approval completes it." : "Your approval moves it to the next approver."} Please read the latest version in Documents first.</p>
+              <div className="flex flex-wrap gap-2">
+                <input name="reason" placeholder="Comment (required to reject)" aria-label="Comment" className={`${ic} flex-1 bg-white`} />
+                <button name="op" value="reject" className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-red-700 hover:bg-red-50">Reject</button>
+                <button name="op" value="approve" className="rounded-lg bg-green-700 px-4 py-1.5 font-medium text-white hover:bg-green-800">Approve</button>
+              </div>
             </form>
           )}
-          {c.shares.length > 0 && (
-            <ul className="divide-y divide-slate-100">
-              {c.shares.map((s) => (
-                <li key={s.id} className="flex flex-wrap items-center gap-2 py-2">
-                  <span className="w-16 font-medium">{s.role === "legal" ? "Legal" : "Supplier"}</span>
-                  <span className="text-slate-700">{s.recipientName ? `${s.recipientName}, ` : ""}{s.recipientEmail}</span>
-                  <span className="text-xs text-slate-500">{formatDate(s.createdAt)}</span>
-                  {s.revokedAt ? <span className="text-xs text-slate-400">switched off</span> : (
-                    <span className="ml-auto flex items-center gap-2">
-                      <CopyButton text={`${APP_URL}/share/c/${s.token}`} />
-                      <form action={contractAction}><input type="hidden" name="id" value={id} /><input type="hidden" name="op" value="revoke_share" /><input type="hidden" name="shareId" value={s.id} /><button className="text-xs text-red-600 hover:underline">Switch off</button></form>
-                    </span>
-                  )}
+          {tasks.some((t) => t.label.startsWith("Any approver")) && <p className="text-xs text-slate-500">&quot;Any approver&quot; means no contract approval rule matched, so anyone who may approve can decide.{hasPermission(user, "admin.settings") && <> Set up rules (e.g. Manager → Legal) in <Link href="/settings/approvals" className="text-blue-700 hover:underline">Settings → Approval workflows</Link>.</>}</p>}
+          <SignaturePanel contract={c} manage={manage} />
+        </div>
+      )}
+
+      {tab === "activity" && (
+        <div className="grid gap-5 lg:grid-cols-2">
+          <section className={`${card} space-y-3 text-sm`}>
+            <h2 className="font-semibold text-slate-900">Comments</h2>
+            <form action={contractAction} className="space-y-2">
+              <input type="hidden" name="id" value={id} /><input type="hidden" name="op" value="comment" />
+              <textarea name="text" rows={3} required placeholder="Write a comment for the team…" aria-label="Comment" className={`${ic} block w-full`} />
+              <button className={btn}>Add comment</button>
+            </form>
+            <ul className="space-y-3">
+              {c.comments.map((m) => (
+                <li key={m.id} className="flex gap-3">
+                  <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white ${m.source === "supplier" ? "bg-teal-600" : m.source === "legal" ? "bg-violet-600" : "bg-blue-600"}`}>{m.byName.slice(0, 1).toUpperCase()}</span>
+                  <div><p className="text-xs text-slate-500"><b className="text-slate-800">{m.byName}</b> · {m.source === "team" ? "team" : m.source} · {m.createdAt.toISOString().slice(0, 16).replace("T", " ")} UTC</p><p className="whitespace-pre-wrap text-slate-800">{m.text}</p></div>
+                </li>
+              ))}
+              {!c.comments.length && <li className="text-slate-500">No comments yet.</li>}
+            </ul>
+          </section>
+          <section className={`${card} text-sm`}>
+            <h2 className="font-semibold text-slate-900">History</h2>
+            <ul className="mt-2 divide-y divide-slate-100">
+              {history.map((h) => (
+                <li key={h.id} className="flex justify-between gap-3 py-1.5">
+                  <span className="text-slate-700">{h.action.replace("contract.", "").replace(/_/g, " ")}{h.userId && names[h.userId] ? <span className="text-slate-500"> · {names[h.userId]}</span> : null}</span>
+                  <span className="shrink-0 text-slate-500">{h.createdAt.toISOString().slice(0, 16).replace("T", " ")} UTC</span>
                 </li>
               ))}
             </ul>
-          )}
-        </section>
+          </section>
+        </div>
       )}
-
-      {c.children.length > 0 && (
-        <section className="rounded-xl border border-slate-200 bg-white p-4 text-sm">
-          <h2 className="font-semibold text-slate-900">Sub-contracts</h2>
-          <ul className="mt-1">{c.children.map((k) => <li key={k.id} className="py-1"><Link href={`/contracts/${k.id}`} className="text-blue-700 hover:underline">{k.number} {k.name}</Link> <span className="text-xs text-slate-500">{CONTRACT_STATUS_LABEL[k.status]}</span></li>)}</ul>
-        </section>
-      )}
-
-      <section className="rounded-xl border border-slate-200 bg-white p-4 text-sm">
-        <h2 className="font-semibold text-slate-900">History</h2>
-        <ul className="mt-2 divide-y divide-slate-100">
-          {history.map((h) => (
-            <li key={h.id} className="flex justify-between py-1.5">
-              <span className="text-slate-700">{h.action.replace("contract.", "").replace(/_/g, " ")}</span>
-              <span className="text-slate-500">{h.createdAt.toISOString().slice(0, 16).replace("T", " ")} UTC</span>
-            </li>
-          ))}
-        </ul>
-      </section>
     </div>
   );
 }

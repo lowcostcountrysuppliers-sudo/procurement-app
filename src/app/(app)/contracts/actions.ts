@@ -7,15 +7,16 @@ import { requireUser, type CurrentUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { buildChain, cancelOpenTasks, decide, startApproval } from "@/lib/approvals";
-import { canManageContracts, contractSchema, fillTemplate, nextContractNumber } from "@/lib/contracts";
+import { contractReadiness, asTermDefs, asTermValues, builtInValues, termValuesForText, canManageContracts, contractSchema, fillTemplate, nextContractNumber, termKey } from "@/lib/contracts";
+import { INCOTERMS } from "@/lib/suppliers";
 import { addVersion, checkContractFile } from "@/lib/contract-versions";
 import { emailContractApprovers, emailContractDecision, emailShareLink } from "@/lib/contract-mail";
-import { toCompanyCurrency, formatDate, formatMoney } from "@/lib/po";
+import { toCompanyCurrency } from "@/lib/po";
 
 export type ContractFormState = { error?: string; values?: Record<string, string> };
 
-const FIELDS = ["id", "companyId", "name", "typeId", "supplierId", "categoryId", "ownerId", "businessOwnerId", "departmentId", "parentId", "internalRef", "description", "currencyCode", "totalValue", "annualValue", "startDate", "endDate", "noticeDays", "templateId"];
-const EDITABLE = ["DRAFT", "REJECTED", "NEGOTIATION", "APPROVED", "ACTIVE"];
+const FIELDS = ["id", "companyId", "name", "typeId", "supplierId", "categoryId", "ownerId", "businessOwnerId", "departmentId", "parentId", "internalRef", "description", "currencyCode", "totalValue", "annualValue", "startDate", "endDate", "noticeDays", "templateId", "paymentTermId", "incoterm", "incotermPlace"];
+const EDITABLE = ["DRAFT", "REJECTED", "NEGOTIATION", "AGREED", "APPROVED", "ACTIVE"];
 
 export async function saveContract(_prev: ContractFormState, fd: FormData): Promise<ContractFormState> {
   const user = await requireUser();
@@ -28,6 +29,8 @@ export async function saveContract(_prev: ContractFormState, fd: FormData): Prom
   const d = parsed.data;
   if (!canManageContracts(user, d.companyId)) return fail("You cannot manage contracts for this company.");
   const t = user.tenantId;
+  if (d.incoterm && !(INCOTERMS as readonly string[]).includes(d.incoterm)) return fail("Incoterm must be an Incoterms 2020 code, e.g. FCA.");
+  if (d.paymentTermId && !(await db.paymentTerm.count({ where: { id: d.paymentTermId, tenantId: user.tenantId } }))) return fail("Choose the payment terms again.");
   const [supplier, owner, bizOwner, type, cat, parent, dept] = await Promise.all([
     db.supplier.count({ where: { id: d.supplierId, tenantId: t } }),
     db.membership.count({ where: { userId: d.ownerId, companyId: d.companyId } }),
@@ -47,12 +50,14 @@ export async function saveContract(_prev: ContractFormState, fd: FormData): Prom
     const old = await db.contract.findFirst({ where: { id, tenantId: t } });
     if (!old) return fail("Contract not found.");
     if (!EDITABLE.includes(old.status)) return fail("This contract cannot be changed now.");
-    await db.contract.update({ where: { id }, data });
-    await log(user, id, "updated", { name: d.name });
+    // Changing the details after both sides agreed (or after approval) means agreeing again.
+    const reset = ["AGREED", "APPROVED"].includes(old.status) ? { ...NO_AGREEMENT, status: "NEGOTIATION" as const, approvedAt: null } : {};
+    await db.contract.update({ where: { id }, data: { ...data, ...reset } });
+    await log(user, id, "updated", { name: d.name, ...(Object.keys(reset).length ? { agreementCleared: true } : {}) });
   } else {
     const tpl = values.templateId ? await db.contractTemplate.findFirst({ where: { id: values.templateId, tenantId: t, isActive: true } }) : null;
     const created = await db.$transaction(async (tx) => {
-      const c = await tx.contract.create({ data: { ...data, tenantId: t, number: await nextContractNumber(tx, d.companyId), createdById: user.id } });
+      const c = await tx.contract.create({ data: { ...data, tenantId: t, templateId: tpl?.id ?? null, number: await nextContractNumber(tx, d.companyId), createdById: user.id } });
       if (tpl) await tx.contractVersion.create({ data: { contractId: c.id, versionNo: 1, source: "template", text: await templateText(c.id, tpl.body, tx), note: `From template "${tpl.name}"`, byName: user.name, byUserId: user.id } });
       return c;
     });
@@ -60,18 +65,23 @@ export async function saveContract(_prev: ContractFormState, fd: FormData): Prom
     await log(user, id, "created", { number: created.number, name: d.name });
   }
   revalidatePath("/contracts");
-  redirect(`/contracts/${id}?msg=${encodeURIComponent("Contract saved.")}`);
+  const fresh = await db.contract.findUniqueOrThrow({ where: { id }, include: { template: true } });
+  const needTerms = !values.id && asTermDefs(fresh.template?.terms).length > 0;
+  redirect(needTerms ? `/contracts/${id}/terms?msg=${encodeURIComponent("Contract created. Now fill in the contract terms.")}` : `/contracts/${id}?msg=${encodeURIComponent("Contract saved.")}`);
+}
+
+const NO_AGREEMENT = { agreedVersionNo: null, supplierAgreedAt: null, supplierAgreedBy: null, buyerAgreedAt: null, buyerAgreedById: null };
+
+// A new version or changed terms: agreement (and approval) no longer hold.
+async function clearAgreement(c: { id: string; status: string }) {
+  const back = ["AGREED", "APPROVED"].includes(c.status);
+  await db.contract.update({ where: { id: c.id }, data: { ...NO_AGREEMENT, ...(back ? { status: "NEGOTIATION", approvedAt: null } : {}) } });
+  return back;
 }
 
 async function templateText(contractId: string, body: string, tx: typeof db | Parameters<Parameters<typeof db.$transaction>[0]>[0] = db) {
-  const c = await tx.contract.findUniqueOrThrow({ where: { id: contractId }, include: { supplier: true, company: true, owner: true } });
-  const addr = [c.supplier.addressLine1, c.supplier.city, c.supplier.countryCode].filter(Boolean).join(", ");
-  return fillTemplate(body, {
-    supplier: c.supplier.name, "supplier address": addr, company: c.company.legalName || c.company.name, "contract name": c.name,
-    "contract number": c.number, "start date": formatDate(c.startDate), "end date": c.evergreen ? "no fixed end date" : formatDate(c.endDate),
-    value: formatMoney(c.totalValue, c.currencyCode), "annual value": formatMoney(c.annualValue, c.currencyCode), currency: c.currencyCode,
-    "notice days": c.noticeDays == null ? "" : String(c.noticeDays), owner: c.owner.name, today: formatDate(new Date()),
-  });
+  const c = await tx.contract.findUniqueOrThrow({ where: { id: contractId }, include: { supplier: true, company: true, owner: true, template: true } });
+  return fillTemplate(body, { ...termValuesForText(asTermDefs(c.template?.terms), asTermValues(c.terms)), ...builtInValues(c) });
 }
 
 const log = (user: CurrentUser, id: string, action: string, details: Record<string, unknown> = {}) =>
@@ -92,8 +102,10 @@ export async function contractAction(fd: FormData) {
   switch (op) {
     case "submit": {
       if (!manage) return fail("You cannot submit contracts.");
-      if (!["DRAFT", "REJECTED", "NEGOTIATION"].includes(c.status)) return fail("This contract cannot be submitted now.");
-      if (!(await db.contractVersion.count({ where: { contractId: id } }))) return fail("Add the contract text first: create it from a template or upload the file, so approvers can read it.");
+      if (!["AGREED", "REJECTED"].includes(c.status)) return fail("Both sides must agree the final version before it goes for approval.");
+      const ready = await contractReadiness(id);
+      const missing = ready.filter((r) => !r.ok);
+      if (missing.length) return fail(`Not ready for approval yet: ${missing.map((r) => r.label).join("; ")}.`);
       const company = await db.company.findUniqueOrThrow({ where: { id: c.companyId } });
       const value = Number(c.totalValue) || Number(c.annualValue);
       const amount = await toCompanyCurrency(value, c.currencyCode, company.currencyCode);
@@ -140,17 +152,22 @@ export async function contractAction(fd: FormData) {
       if (["ENDED", "TERMINATED", "PENDING_APPROVAL"].includes(c.status)) return fail(c.status === "PENDING_APPROVAL" ? "Withdraw it from approval before adding a new version." : "This contract is closed.");
       const f = checkContractFile(fd.get("file"));
       if (typeof f === "string") return fail(f);
+      if (c.status === "SIGNING") return fail("It is out for signature. Cancel the signing first.");
       const v = await addVersion(id, { source: "upload", byName: user.name, byUserId: user.id, note: String(fd.get("note") ?? "").trim().slice(0, 500) || null, file: f });
-      // New text after approval means it must be approved again.
-      if (c.status === "APPROVED") await set({ status: "NEGOTIATION", approvedAt: null });
+      const wasAgreed = !!c.buyerAgreedAt || !!c.supplierAgreedAt;
+      const back = await clearAgreement(c);
+      if (c.status === "DRAFT") await set({ status: "NEGOTIATION" });
       await log(user, id, "version_added", { version: v.versionNo, file: v.fileName });
-      return done(`Version ${v.versionNo} added.${c.status === "APPROVED" ? " The text changed after approval, so it needs approval again." : ""}${v.text ? "" : " This file type cannot be compared (only Word and text files can)."}`);
+      return done(`Version ${v.versionNo} added.${back ? " The text changed, so both sides must agree again before approval." : wasAgreed ? " The earlier agreement was cleared: both sides must agree this version." : ""}${v.text ? "" : " This file type cannot be compared (only Word and text files can)."}`);
     }
     case "from_template": {
       if (!manage) return fail("You cannot add versions.");
       const tpl = await db.contractTemplate.findFirst({ where: { id: String(fd.get("templateId") ?? ""), tenantId: user.tenantId, isActive: true } });
       if (!tpl) return fail("Choose a template.");
+      if (["SIGNING", "ENDED", "TERMINATED"].includes(c.status)) return fail("Not possible now.");
+      if (c.templateId !== tpl.id) await set({ templateId: tpl.id });
       const v = await addVersion(id, { source: "template", byName: user.name, byUserId: user.id, text: await templateText(id, tpl.body), note: `From template "${tpl.name}"` });
+      await clearAgreement(c);
       await log(user, id, "version_added", { version: v.versionNo, template: tpl.name });
       return done(`Version ${v.versionNo} created from "${tpl.name}". Download it as Word to edit.`);
     }
@@ -158,14 +175,16 @@ export async function contractAction(fd: FormData) {
       if (!manage) return fail("You cannot share contracts.");
       if (["ENDED", "TERMINATED"].includes(c.status)) return fail("This contract is closed.");
       if (!(await db.contractVersion.count({ where: { contractId: id } }))) return fail("Add the contract text first, then share it.");
+      if (["SIGNING", "ACTIVE", "PENDING_APPROVAL"].includes(c.status)) return fail("Not possible now.");
       const role = fd.get("role") === "legal" ? "legal" : "supplier";
+      const mode = ["pdf", "locked", "tracked", "edit"].includes(String(fd.get("mode"))) ? String(fd.get("mode")) : "tracked";
       const recipientEmail = String(fd.get("email") ?? "").trim().toLowerCase();
       const recipientName = String(fd.get("name") ?? "").trim().slice(0, 100) || null;
       if (!/^\S+@\S+\.\S+$/.test(recipientEmail)) return fail("Enter the recipient's email address.");
-      const share = await db.contractShare.create({ data: { contractId: id, token: randomBytes(24).toString("base64url"), role, recipientName, recipientEmail, createdById: user.id } });
+      const share = await db.contractShare.create({ data: { contractId: id, token: randomBytes(24).toString("base64url"), role, mode, recipientName, recipientEmail, createdById: user.id } });
       if (["DRAFT", "REJECTED"].includes(c.status)) await set({ status: "NEGOTIATION" });
       const sent = await emailShareLink(id, { ...share, recipientEmail }, { name: user.name, email: user.email }, String(fd.get("message") ?? "").trim().slice(0, 2000) || null);
-      await log(user, id, "shared", { role, email: recipientEmail, emailed: sent });
+      await log(user, id, "shared", { role, mode, email: recipientEmail, emailed: sent });
       return done(sent ? `Link emailed to ${recipientEmail}.` : `Link created for ${recipientEmail}. Email is not set up, so copy the link below and send it yourself.`);
     }
     case "revoke_share": {
@@ -176,7 +195,7 @@ export async function contractAction(fd: FormData) {
     }
     case "activate": {
       if (!manage) return fail("Not allowed.");
-      if (c.status !== "APPROVED") return fail("Only approved contracts can be marked as signed.");
+      if (c.status !== "APPROVED") return fail("Only approved contracts can be marked as signed. If it is out for e-signature, wait for the signers or cancel the signing.");
       const signed = String(fd.get("signedAt") ?? "");
       const f = fd.get("file");
       if (f instanceof File && f.size) {
@@ -199,6 +218,76 @@ export async function contractAction(fd: FormData) {
       await log(user, id, op === "end" ? "ended" : "terminated", { reason: String(fd.get("reason") ?? "").slice(0, 500) || undefined });
       return done(op === "end" ? "Marked as ended." : "Marked as terminated.");
     }
+    case "agree": {
+      if (!manage) return fail("You cannot agree contracts.");
+      if (!["DRAFT", "NEGOTIATION", "REJECTED"].includes(c.status)) return fail("Not possible now.");
+      const latest = await db.contractVersion.findFirst({ where: { contractId: id }, orderBy: { versionNo: "desc" } });
+      if (!latest) return fail("Add the contract document first.");
+      const outside = fd.get("supplierOutside") === "on";
+      const sameVersion = c.agreedVersionNo === latest.versionNo;
+      const supplierOk = outside || (sameVersion && !!c.supplierAgreedAt);
+      const data = {
+        agreedVersionNo: latest.versionNo, buyerAgreedAt: new Date(), buyerAgreedById: user.id,
+        ...(outside ? { supplierAgreedAt: new Date(), supplierAgreedBy: `${String(fd.get("supplierName") ?? "").trim().slice(0, 100) || "Supplier"} (confirmed outside the system, recorded by ${user.name})` } : sameVersion ? {} : { supplierAgreedAt: null, supplierAgreedBy: null }),
+        status: supplierOk ? ("AGREED" as const) : ("NEGOTIATION" as const),
+      };
+      await set(data);
+      await log(user, id, "agreed", { version: latest.versionNo, supplierOutside: outside });
+      return done(supplierOk ? `Both sides agree version ${latest.versionNo}. It is ready for approval.` : `You agreed version ${latest.versionNo}. Waiting for the supplier to agree it through their link.`);
+    }
+    case "unagree": {
+      if (!manage || !["AGREED", "NEGOTIATION"].includes(c.status)) return fail("Not possible now.");
+      await set({ ...NO_AGREEMENT, status: "NEGOTIATION" });
+      await log(user, id, "agreement_cleared");
+      return done("Agreement cleared. The contract is back in negotiation.");
+    }
+    case "comment": {
+      const text = String(fd.get("text") ?? "").trim().slice(0, 3000);
+      if (!text) return fail("Write a comment first.");
+      await db.contractComment.create({ data: { contractId: id, source: "team", byName: user.name, byUserId: user.id, text } });
+      revalidatePath(`/contracts/${id}`);
+      return redirect(`/contracts/${id}?tab=activity`);
+    }
+    case "send_signature": {
+      if (!manage) return fail("Not allowed.");
+      if (c.status !== "APPROVED") return fail("Only approved contracts can be sent for signature.");
+      const latest = await db.contractVersion.findFirst({ where: { contractId: id }, orderBy: { versionNo: "desc" } });
+      if (!latest) return fail("No document to sign.");
+      const signers: { side: string; name: string; email: string; title: string | null }[] = [];
+      for (let i = 0; i < 4; i++) {
+        const name = String(fd.get(`s_name_${i}`) ?? "").trim().slice(0, 100);
+        const email = String(fd.get(`s_email_${i}`) ?? "").trim().toLowerCase().slice(0, 200);
+        if (!name && !email) continue;
+        if (!name || !/^\S+@\S+\.\S+$/.test(email)) return fail(`Signer ${i + 1}: enter a name and a valid email.`);
+        signers.push({ side: fd.get(`s_side_${i}`) === "company" ? "company" : "supplier", name, email, title: String(fd.get(`s_title_${i}`) ?? "").trim().slice(0, 100) || null });
+      }
+      if (!signers.some((x) => x.side === "supplier") || !signers.some((x) => x.side === "company")) return fail("Add at least one signer for the supplier and one for your company.");
+      const { newSignToken, emailSigner } = await import("@/lib/contract-sign");
+      await db.$transaction(async (tx) => {
+        await tx.contractSigner.deleteMany({ where: { contractId: id, signedAt: null } });
+        for (const [i, x] of signers.entries()) await tx.contractSigner.create({ data: { contractId: id, order: i + 1, ...x, token: newSignToken(), versionNo: latest.versionNo } });
+        await tx.contract.update({ where: { id }, data: { status: "SIGNING" } });
+      });
+      const first = await db.contractSigner.findFirstOrThrow({ where: { contractId: id }, orderBy: { order: "asc" } });
+      const sent = await emailSigner(first.id);
+      await log(user, id, "sent_for_signature", { signers: signers.map((x) => x.email), emailed: sent });
+      return done(sent ? `Sent for signature. ${first.name} signs first; each signer is emailed in turn.` : "Signers saved, but email is not set up, so nobody was emailed. Set up email in Settings first.");
+    }
+    case "resend_signature": {
+      if (!manage || c.status !== "SIGNING") return fail("Not possible now.");
+      const { currentSigner, emailSigner } = await import("@/lib/contract-sign");
+      const s = await currentSigner(id);
+      if (!s) return fail("Nobody is waiting to sign.");
+      const sent = await emailSigner(s.id);
+      return done(sent ? `Reminder sent to ${s.name}.` : "Email is not set up.");
+    }
+    case "cancel_signature": {
+      if (!manage || c.status !== "SIGNING") return fail("Not possible now.");
+      await db.contractSigner.updateMany({ where: { contractId: id, signedAt: null, declinedAt: null }, data: { declinedAt: new Date(), declineReason: `Cancelled by ${user.name}` } });
+      await set({ status: "APPROVED" });
+      await log(user, id, "signature_cancelled");
+      return done("Signing cancelled. The contract is approved and can be sent for signature again.");
+    }
     case "reopen": {
       if (!manage || !["ENDED", "TERMINATED"].includes(c.status)) return fail("Not allowed.");
       await set({ status: c.signedAt ? "ACTIVE" : "DRAFT", terminatedAt: null });
@@ -207,4 +296,135 @@ export async function contractAction(fd: FormData) {
     }
   }
   return fail("Unknown action.");
+}
+
+// Contract terms wizard: saves one term (or all) and moves to the next.
+export async function saveTerms(fd: FormData) {
+  const user = await requireUser();
+  const id = String(fd.get("id") ?? "");
+  const c = await db.contract.findFirst({ where: { id, tenantId: user.tenantId }, include: { template: true } });
+  if (!c) redirect("/contracts");
+  if (!canManageContracts(user, c.companyId)) redirect(`/contracts/${id}?error=${encodeURIComponent("You cannot change this contract.")}`);
+  if (!["DRAFT", "NEGOTIATION", "AGREED", "REJECTED", "APPROVED"].includes(c.status)) redirect(`/contracts/${id}?error=${encodeURIComponent("The terms cannot be changed now.")}`);
+  const defs = asTermDefs(c.template?.terms);
+  const vals = asTermValues(c.terms);
+  const before = JSON.stringify(vals);
+  let bad: string | null = null;
+  defs.forEach((d, i) => {
+    if (!fd.has(`t_${i}`)) return;
+    const v = String(fd.get(`t_${i}`) ?? "").trim().slice(0, d.type === "longtext" ? 5000 : 500);
+    if (v && d.type === "number" && !Number.isFinite(Number(v.replace(/,/g, "")))) bad = `${d.label} must be a number.`;
+    if (v && d.type === "date" && Number.isNaN(new Date(v).getTime())) bad = `${d.label} must be a date.`;
+    if (v && d.type === "list" && d.options && !d.options.includes(v)) bad = `Choose ${d.label} from the list.`;
+    vals[termKey(d.label)] = v;
+  });
+  const i = Number(fd.get("i") ?? 0) || 0;
+  const go = String(fd.get("go") ?? "next");
+  if (bad) redirect(`/contracts/${id}/terms?i=${i}&error=${encodeURIComponent(bad)}`);
+  const changed = JSON.stringify(vals) !== before;
+  if (changed) {
+    await db.contract.update({ where: { id }, data: { terms: vals } });
+    // Our own template draft, not yet sent anywhere: put the new values straight into it.
+    const latest = await db.contractVersion.findFirst({ where: { contractId: id }, orderBy: { versionNo: "desc" } });
+    if (latest?.source === "template" && c.template && c.status === "DRAFT") await db.contractVersion.update({ where: { id: latest.id }, data: { text: await templateText(id, c.template.body) } });
+    if (c.buyerAgreedAt || c.supplierAgreedAt || c.status === "APPROVED") await clearAgreement(c);
+    await log(user, id, "terms_updated");
+  }
+  revalidatePath(`/contracts/${id}`);
+  if (go === "prev") redirect(`/contracts/${id}/terms?i=${Math.max(0, i - 1)}`);
+  if (go === "next" && i + 1 < defs.length) redirect(`/contracts/${id}/terms?i=${i + 1}`);
+  const missing = defs.filter((d) => d.required && !vals[termKey(d.label)]?.trim()).length;
+  const msg = missing ? `Terms saved. ${missing} required term${missing > 1 ? "s are" : " is"} still empty.` : "All contract terms are filled in.";
+  const latest = await db.contractVersion.findFirst({ where: { contractId: id }, orderBy: { versionNo: "desc" }, select: { source: true } });
+  const hint = changed && c.status !== "DRAFT" && latest?.source !== "template" ? " To put the new values into the document, use “Create from template” or update the Word file." : "";
+  redirect(`/contracts/${id}?msg=${encodeURIComponent(msg + hint)}`);
+}
+
+// ---- Contract items and pricing ----
+const ITEM_LOCKED = ["PENDING_APPROVAL", "SIGNING", "ENDED", "TERMINATED"];
+const num = (v: FormDataEntryValue | string | null) => { const s = String(v ?? "").trim().replace(/\s/g, ""); if (!s) return null; const n = Number(s.includes(",") && !s.includes(".") ? s.replace(",", ".") : s.replace(/,/g, "")); return Number.isFinite(n) ? n : NaN; };
+
+async function itemContract(fd: FormData) {
+  const user = await requireUser();
+  const id = String(fd.get("id") ?? "");
+  const c = await db.contract.findFirst({ where: { id, tenantId: user.tenantId } });
+  if (!c) redirect("/contracts");
+  const fail = (e: string) => redirect(`/contracts/${id}?tab=items&error=${encodeURIComponent(e)}`);
+  if (!canManageContracts(user, c.companyId)) fail("You cannot change this contract.");
+  if (ITEM_LOCKED.includes(c.status)) fail(c.status === "PENDING_APPROVAL" ? "Withdraw it from approval before changing items." : "Items cannot be changed now.");
+  return { user, c, fail };
+}
+
+function itemData(fd: FormData | Record<string, string>, fail: (e: string) => never) {
+  const g = (k: string) => (fd instanceof FormData ? String(fd.get(k) ?? "") : fd[k] ?? "").trim();
+  const description = g("description").slice(0, 300);
+  if (!description) fail("Each item needs a description.");
+  const price = num(g("price"));
+  if (price === null || Number.isNaN(price) || price < 0) fail(`Price of "${description}" must be a positive number.`);
+  const minQty = num(g("minQty")), lead = num(g("leadTimeDays"));
+  if (Number.isNaN(minQty) || Number.isNaN(lead)) fail(`Check the numbers of "${description}".`);
+  const vu = g("validUntil");
+  const validUntil = vu ? (vu.match(/^\d{4}-\d{2}-\d{2}$/) ? new Date(vu) : null) : null;
+  const cur = g("currencyCode").toUpperCase();
+  return {
+    itemCode: g("itemCode").slice(0, 60) || null, description, unit: g("unit").slice(0, 20) || "pcs", price: price!,
+    currencyCode: /^[A-Z]{3}$/.test(cur) ? cur : null, minQty: minQty ?? null, leadTimeDays: lead == null ? null : Math.round(lead),
+    validUntil: validUntil && !Number.isNaN(validUntil.getTime()) ? validUntil : null, notes: g("notes").slice(0, 500) || null,
+  };
+}
+
+async function afterItemsChange(c: { id: string; status: string; buyerAgreedAt: Date | null; supplierAgreedAt: Date | null }) {
+  if (c.buyerAgreedAt || c.supplierAgreedAt || c.status === "APPROVED") await clearAgreement(c);
+  revalidatePath(`/contracts/${c.id}`);
+}
+
+export async function saveItem(fd: FormData) {
+  const { user, c, fail } = await itemContract(fd);
+  const itemId = String(fd.get("itemId") ?? "");
+  if (fd.get("delete") === "1") {
+    await db.contractItem.deleteMany({ where: { id: itemId, contractId: c.id } });
+    await log(user, c.id, "item_removed");
+  } else {
+    const data = itemData(fd, fail as (e: string) => never);
+    if (itemId) await db.contractItem.updateMany({ where: { id: itemId, contractId: c.id }, data });
+    else await db.contractItem.create({ data: { ...data, contractId: c.id, sortOrder: await db.contractItem.count({ where: { contractId: c.id } }) } });
+    await log(user, c.id, itemId ? "item_updated" : "item_added", { item: data.description, price: data.price });
+  }
+  await afterItemsChange(c);
+  redirect(`/contracts/${c.id}?tab=items`);
+}
+
+// Excel/CSV import: rows with an item code that already exists update that item (e.g. new prices); others are added.
+export async function importItems(fd: FormData) {
+  const { user, c, fail } = await itemContract(fd);
+  const f = fd.get("file");
+  if (!(f instanceof File) || !f.size) return fail("Choose an Excel (.xlsx) or CSV file.");
+  if (!/\.(xlsx|csv|txt)$/i.test(f.name)) return fail("Use an Excel .xlsx or a .csv file. Old .xls files: save as .xlsx first.");
+  if (f.size > 10 * 1024 * 1024) return fail("The file is larger than 10 MB.");
+  const { readSheet, sheetDate } = await import("@/lib/sheet-import");
+  const rows = await readSheet(f).catch(() => null);
+  if (!rows || rows.length < 2) return fail("No rows found. The first row must be the column names.");
+  const head = rows[0].map((h) => h.toLowerCase().replace(/[^a-z]/g, ""));
+  const col = (...names: string[]) => head.findIndex((h) => names.some((n) => h.startsWith(n)));
+  const ix = { itemCode: col("itemcode", "code", "sku", "partno", "partnumber", "article"), description: col("description", "item", "name", "product"), unit: col("unit", "uom"), price: col("price", "unitprice"), currencyCode: col("currency"), minQty: col("minqty", "moq", "minimum"), leadTimeDays: col("leadtime", "lead"), validUntil: col("validuntil", "valid"), notes: col("notes", "note", "comment") };
+  if (ix.description < 0 || ix.price < 0) return fail("The file needs at least the columns Description and Price.");
+  const existing = new Map((await db.contractItem.findMany({ where: { contractId: c.id, itemCode: { not: null } } })).map((i) => [i.itemCode!.toLowerCase(), i.id]));
+  let added = 0, updated = 0, n = await db.contractItem.count({ where: { contractId: c.id } });
+  const ops = [];
+  for (const [r, row] of rows.slice(1).entries()) {
+    if (rows.length > 5001) return fail("At most 5,000 rows per import.");
+    const rec: Record<string, string> = {};
+    for (const [k, i] of Object.entries(ix)) rec[k] = i >= 0 ? row[i] ?? "" : "";
+    if (!rec.description && !rec.price) continue;
+    const vu = sheetDate(rec.validUntil);
+    rec.validUntil = vu ? vu.toISOString().slice(0, 10) : "";
+    const data = itemData(rec, ((e: string) => fail(`Row ${r + 2}: ${e}`)) as (e: string) => never);
+    const hit = data.itemCode ? existing.get(data.itemCode.toLowerCase()) : undefined;
+    if (hit) { ops.push(db.contractItem.update({ where: { id: hit }, data })); updated++; }
+    else { ops.push(db.contractItem.create({ data: { ...data, contractId: c.id, sortOrder: n++ } })); added++; }
+  }
+  await db.$transaction(ops);
+  await log(user, c.id, "items_imported", { added, updated, file: f.name });
+  await afterItemsChange(c);
+  redirect(`/contracts/${c.id}?tab=items&msg=${encodeURIComponent(`Import done: ${added} added, ${updated} updated.`)}`);
 }

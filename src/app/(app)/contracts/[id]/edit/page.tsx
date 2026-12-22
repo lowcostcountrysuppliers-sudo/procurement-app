@@ -20,11 +20,13 @@ export default async function EditContractPage({ params }: { params: Promise<{ i
     totalValue: Number(c.totalValue) ? String(Number(c.totalValue)) : "", annualValue: Number(c.annualValue) ? String(Number(c.annualValue)) : "",
     startDate: formatDate(c.startDate), endDate: formatDate(c.endDate), noticeDays: c.noticeDays == null ? "" : String(c.noticeDays),
     evergreen: String(c.evergreen), autoRenew: String(c.autoRenew),
+    paymentTermId: c.paymentTermId ?? "", incoterm: c.incoterm ?? "", incotermPlace: c.incotermPlace ?? "",
   };
   return (
     <div className="max-w-4xl space-y-4">
       <Link href={`/contracts/${id}`} className="text-sm text-blue-700 hover:underline">← {c.number}</Link>
       <h1 className="text-2xl font-semibold text-slate-900">Edit {c.number}</h1>
+      {["AGREED", "APPROVED"].includes(c.status) && <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">Both sides already agreed this contract{c.status === "APPROVED" ? " and it is approved" : ""}. If you save changes, it goes back to negotiation and must be agreed{c.status === "APPROVED" ? " and approved" : ""} again.</p>}
       <ContractForm {...await contractFormData(user, values, id)} />
     </div>
   );

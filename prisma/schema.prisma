@@ -266,6 +266,7 @@ model PaymentTerm {
   tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   suppliers      Supplier[]
   purchaseOrders PurchaseOrder[]
+  contracts      Contract[]
 
   @@unique([tenantId, code])
 }
@@ -614,7 +615,9 @@ enum ContractStatus {
   PENDING_APPROVAL
   REJECTED
   NEGOTIATION // with supplier / Legal
+  AGREED // buyer and supplier agreed the final version; ready for approval
   APPROVED // approved, ready to sign
+  SIGNING // out for e-signature
   ACTIVE
   ENDED
   TERMINATED
@@ -643,12 +646,14 @@ model ContractTemplate {
   typeId    String?
   name      String
   body      String
+  terms     Json     @default("[]") // [{label, type, help, required, options}] for the {Terms} in the body
   isActive  Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  tenant Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  type   ContractType? @relation(fields: [typeId], references: [id], onDelete: SetNull)
+  tenant    Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  type      ContractType? @relation(fields: [typeId], references: [id], onDelete: SetNull)
+  contracts Contract[]
 }
 
 model Contract {
@@ -680,12 +685,31 @@ model Contract {
   approvedAt      DateTime?
   signedAt        DateTime?      @db.Date
   terminatedAt    DateTime?
+  templateId      String?
+  terms           Json           @default("{}") // values of the template's terms, by lower-case label
+  paymentTermId   String?
+  incoterm        String?
+  incotermPlace   String?
+  agreedVersionNo  Int? // the final version both sides agreed
+  supplierAgreedAt DateTime?
+  supplierAgreedBy String?
+  buyerAgreedAt    DateTime?
+  buyerAgreedById  String?
+  renewalDecision    String? // renew | renegotiate | end
+  renewalNote        String?
+  renewalDecidedAt   DateTime?
+  renewalDecidedById String?
   createdById     String
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
 
   tenant        Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   company       Company           @relation(fields: [companyId], references: [id])
+  template      ContractTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  paymentTerm   PaymentTerm?      @relation(fields: [paymentTermId], references: [id], onDelete: SetNull)
+  items         ContractItem[]
+  comments      ContractComment[]
+  signers       ContractSigner[]
   type          ContractType?     @relation(fields: [typeId], references: [id])
   supplier      Supplier          @relation(fields: [supplierId], references: [id])
   category      Category?         @relation(fields: [categoryId], references: [id])
@@ -731,6 +755,7 @@ model ContractShare {
   contractId     String
   token          String    @unique
   role           String // supplier | legal
+  mode           String    @default("tracked") // pdf | locked | tracked | edit
   recipientName  String?
   recipientEmail String?
   createdById    String
@@ -751,4 +776,68 @@ model ContractReminder {
   contract Contract @relation(fields: [contractId], references: [id], onDelete: Cascade)
 
   @@unique([contractId, kind, forDate])
+}
+
+// Price list / items agreed in a contract.
+model ContractItem {
+  id           String    @id @default(cuid())
+  contractId   String
+  sortOrder    Int       @default(0)
+  itemCode     String?
+  description  String
+  unit         String    @default("pcs")
+  price        Decimal   @db.Decimal(18, 4)
+  currencyCode String?
+  minQty       Decimal?  @db.Decimal(18, 3)
+  leadTimeDays Int?
+  validUntil   DateTime? @db.Date
+  notes        String?
+
+  contract Contract @relation(fields: [contractId], references: [id], onDelete: Cascade)
+
+  @@index([contractId])
+}
+
+// Comments from the team, the supplier or Legal.
+model ContractComment {
+  id         String   @id @default(cuid())
+  contractId String
+  source     String // team | supplier | legal
+  byName     String
+  byUserId   String?
+  text       String
+  createdAt  DateTime @default(now())
+
+  contract Contract @relation(fields: [contractId], references: [id], onDelete: Cascade)
+
+  @@index([contractId])
+}
+
+// Simple e-signature: each signer signs in order through an emailed link and a code.
+model ContractSigner {
+  id            String    @id @default(cuid())
+  contractId    String
+  order         Int
+  side          String // company | supplier
+  name          String
+  email         String
+  title         String?
+  token         String    @unique
+  versionNo     Int
+  codeHash      String?
+  codeExpires   DateTime?
+  codeTries     Int       @default(0)
+  signedAt      DateTime?
+  signatureKind String? // typed | drawn
+  signatureText String?
+  signatureImage String? // PNG data URL when drawn
+  ip            String?
+  userAgent     String?
+  declinedAt    DateTime?
+  declineReason String?
+  createdAt     DateTime  @default(now())
+
+  contract Contract @relation(fields: [contractId], references: [id], onDelete: Cascade)
+
+  @@index([contractId])
 }

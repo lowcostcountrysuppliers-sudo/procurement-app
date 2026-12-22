@@ -3,17 +3,27 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { hasPermission, type CurrentUser } from "@/lib/auth";
 import type { ContractStatus, Prisma } from "@/generated/prisma/client";
+import { formatDate, formatMoney } from "@/lib/po";
 
-export const CONTRACT_STATUSES = ["DRAFT", "PENDING_APPROVAL", "REJECTED", "NEGOTIATION", "APPROVED", "ACTIVE", "ENDED", "TERMINATED"] as const;
+export const CONTRACT_STATUSES = ["DRAFT", "NEGOTIATION", "AGREED", "PENDING_APPROVAL", "REJECTED", "APPROVED", "SIGNING", "ACTIVE", "ENDED", "TERMINATED"] as const;
 export const CONTRACT_STATUS_LABEL: Record<ContractStatus, string> = {
-  DRAFT: "Draft", PENDING_APPROVAL: "In approval", REJECTED: "Rejected", NEGOTIATION: "With supplier / Legal",
-  APPROVED: "Approved, ready to sign", ACTIVE: "Active", ENDED: "Ended", TERMINATED: "Terminated",
+  DRAFT: "Draft", NEGOTIATION: "In negotiation", AGREED: "Agreed, ready for approval", PENDING_APPROVAL: "In approval", REJECTED: "Rejected",
+  APPROVED: "Approved, ready to sign", SIGNING: "Out for signature", ACTIVE: "Active", ENDED: "Ended", TERMINATED: "Terminated",
 };
 export const CONTRACT_STATUS_STYLE: Record<ContractStatus, string> = {
   DRAFT: "bg-slate-100 text-slate-700", PENDING_APPROVAL: "bg-amber-50 text-amber-800", REJECTED: "bg-red-50 text-red-700",
-  NEGOTIATION: "bg-violet-50 text-violet-700", APPROVED: "bg-blue-50 text-blue-700", ACTIVE: "bg-green-50 text-green-700", ENDED: "bg-slate-100 text-slate-500",
-  TERMINATED: "bg-slate-100 text-slate-500",
+  NEGOTIATION: "bg-violet-50 text-violet-700", AGREED: "bg-teal-50 text-teal-700", APPROVED: "bg-blue-50 text-blue-700", SIGNING: "bg-indigo-50 text-indigo-700",
+  ACTIVE: "bg-green-50 text-green-700", ENDED: "bg-slate-100 text-slate-500", TERMINATED: "bg-slate-100 text-slate-500",
 };
+// The main path a contract follows, for the progress bar.
+export const CONTRACT_STAGES = [
+  { key: "draft", label: "Draft", statuses: ["DRAFT", "REJECTED"] },
+  { key: "negotiation", label: "Negotiation", statuses: ["NEGOTIATION"] },
+  { key: "agreed", label: "Agreed", statuses: ["AGREED"] },
+  { key: "approval", label: "Approval", statuses: ["PENDING_APPROVAL"] },
+  { key: "signature", label: "Signature", statuses: ["APPROVED", "SIGNING"] },
+  { key: "active", label: "Active", statuses: ["ACTIVE", "ENDED", "TERMINATED"] },
+] as const;
 
 export const DEFAULT_CONTRACT_TYPES = [
   "NDA", "Terms and conditions", "Master supply agreement", "Division supply agreement", "Service level agreement (SLA)",
@@ -73,6 +83,9 @@ export const contractSchema = z.object({
   endDate: optDate,
   evergreen: z.boolean(),
   autoRenew: z.boolean(),
+  paymentTermId: optText(50),
+  incoterm: z.string().trim().max(3).transform((v) => v.toUpperCase() || null),
+  incotermPlace: optText(100),
   noticeDays: z.string().trim().transform((v, ctx) => {
     if (!v) return null;
     const n = Number(v);
@@ -113,3 +126,81 @@ export const PLACEHOLDERS = ["Supplier", "Supplier address", "Company", "Contrac
 // Whole days from now until a date (negative = past).
 export const daysUntil = (d: Date) => Math.ceil((d.getTime() - Date.now()) / 86_400_000);
 export const daysFromNow = (n: number) => new Date(Date.now() + n * 86_400_000);
+
+// ---- Contract terms: the {Terms} a template asks for, filled in on each contract ----
+export const TERM_TYPES = { text: "Text", number: "Number", date: "Date", list: "Choice list", longtext: "Long text" } as const;
+export type TermType = keyof typeof TERM_TYPES;
+export type TermDef = { label: string; type: TermType; help?: string; required: boolean; options?: string[] };
+export const termKey = (label: string) => label.trim().toLowerCase();
+const BUILT_IN = new Set(PLACEHOLDERS.map(termKey));
+
+// The {Terms} used in a template body (built-in placeholders excluded), keeping saved settings.
+export function termsFromBody(body: string, saved: unknown): TermDef[] {
+  const old = new Map(asTermDefs(saved).map((t) => [termKey(t.label), t]));
+  const seen = new Set<string>();
+  const out: TermDef[] = [];
+  for (const m of body.matchAll(/\{([^{}\n]{1,80})\}/g)) {
+    const label = m[1].trim(), k = termKey(label);
+    if (!label || BUILT_IN.has(k) || seen.has(k)) continue;
+    seen.add(k);
+    out.push(old.get(k) ?? { label, type: "text", required: true });
+  }
+  return out;
+}
+export function asTermDefs(v: unknown): TermDef[] {
+  if (!Array.isArray(v)) return [];
+  return v.filter((t) => t && typeof t === "object" && typeof t.label === "string").map((t) => ({
+    label: String(t.label), type: (t.type in TERM_TYPES ? t.type : "text") as TermType, help: t.help ? String(t.help) : undefined,
+    required: t.required !== false, options: Array.isArray(t.options) ? t.options.map(String) : undefined,
+  }));
+}
+export const asTermValues = (v: unknown): Record<string, string> =>
+  v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, String(x ?? "")])) : {};
+
+// What still blocks "Submit for approval".
+export function approvalReadiness(c: {
+  typeId: string | null; currencyCode: string; startDate: Date | null; endDate: Date | null; evergreen: boolean; totalValue: unknown; annualValue: unknown;
+  status: ContractStatus; agreedVersionNo: number | null; supplierAgreedAt: Date | null; buyerAgreedAt: Date | null;
+}, o: { versions: number; latestVersion: number | null; terms: TermDef[]; values: Record<string, string> }) {
+  const missingTerms = o.terms.filter((t) => t.required && !o.values[termKey(t.label)]?.trim()).map((t) => t.label);
+  const agreed = !!(c.supplierAgreedAt && c.buyerAgreedAt && c.agreedVersionNo && c.agreedVersionNo === o.latestVersion);
+  return [
+    { label: "Contract type chosen", ok: !!c.typeId },
+    { label: "Start date and end date (or evergreen)", ok: !!c.startDate && (!!c.endDate || c.evergreen) },
+    { label: "Contract value (total or per year)", ok: Number(c.totalValue) > 0 || Number(c.annualValue) > 0 },
+    { label: "Contract document added", ok: o.versions > 0 },
+    { label: missingTerms.length ? `Contract terms filled in (missing: ${missingTerms.slice(0, 4).join(", ")}${missingTerms.length > 4 ? "…" : ""})` : "Contract terms filled in", ok: !missingTerms.length },
+    { label: c.supplierAgreedAt && !agreed ? "Both sides agree the latest version (a newer version came in after agreement)" : "Supplier and your company agree the final version", ok: agreed },
+  ];
+}
+
+// Checklist of what must be done before approval.
+export async function contractReadiness(id: string) {
+  const c = await db.contract.findUniqueOrThrow({ where: { id }, include: { template: true } });
+  const latest = await db.contractVersion.findFirst({ where: { contractId: id }, orderBy: { versionNo: "desc" }, select: { versionNo: true } });
+  const versions = await db.contractVersion.count({ where: { contractId: id } });
+  return approvalReadiness(c, { versions, latestVersion: latest?.versionNo ?? null, terms: asTermDefs(c.template?.terms), values: asTermValues(c.terms) });
+}
+
+
+export function termValuesForText(defs: TermDef[], vals: Record<string, string>) {
+  const out: Record<string, string> = {};
+  for (const d of defs) {
+    const v = vals[termKey(d.label)]?.trim();
+    if (v) out[termKey(d.label)] = d.type === "date" ? formatDate(new Date(v)) : v;
+    else if (!d.required) out[termKey(d.label)] = "—"; // optional and empty: no {braces} left in the document
+  }
+  return out;
+}
+
+type FullContract = Prisma.ContractGetPayload<{ include: { supplier: true; company: true; owner: true } }>;
+export function builtInValues(c: FullContract) {
+  const addr = [c.supplier.addressLine1, c.supplier.city, c.supplier.countryCode].filter(Boolean).join(", ");
+  return {
+    supplier: c.supplier.name, "supplier address": addr, company: c.company.legalName || c.company.name, "contract name": c.name,
+    "contract number": c.number, "start date": formatDate(c.startDate), "end date": c.evergreen ? "no fixed end date" : formatDate(c.endDate),
+    value: formatMoney(c.totalValue, c.currencyCode), "annual value": formatMoney(c.annualValue, c.currencyCode), currency: c.currencyCode,
+    "notice days": c.noticeDays == null ? "" : String(c.noticeDays), owner: c.owner.name, today: formatDate(new Date()),
+  } as Record<string, string>;
+}
+

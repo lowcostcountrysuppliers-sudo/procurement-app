@@ -1,8 +1,8 @@
 import { redirect } from "next/navigation";
 import { requireUser, hasPermission } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { getContractTypes, PLACEHOLDERS } from "@/lib/contracts";
-import { saveContractType, saveContractTemplate, importContractTemplate } from "../actions";
+import { asTermDefs, getContractTypes, PLACEHOLDERS, TERM_TYPES } from "@/lib/contracts";
+import { saveContractType, saveContractTemplate, importContractTemplate, saveTemplateTerms } from "../actions";
 import { SettingsHeader, cell, saveBtn } from "../ui";
 
 export default async function ContractTypesPage({ searchParams }: { searchParams: Promise<{ error?: string; saved?: string }> }) {
@@ -47,7 +47,8 @@ export default async function ContractTypesPage({ searchParams }: { searchParams
 
       <section className="space-y-3">
         <h2 className="font-semibold text-slate-900">Templates</h2>
-        <p className="text-sm text-slate-600">Placeholders you can use: {PLACEHOLDERS.map((p) => <code key={p} className="mr-1 rounded bg-slate-100 px-1 text-xs">{`{${p}}`}</code>)}</p>
+        <p className="text-sm text-slate-600">Filled in automatically from the contract: {PLACEHOLDERS.map((p) => <code key={p} className="mr-1 rounded bg-slate-100 px-1 text-xs">{`{${p}}`}</code>)}</p>
+        <p className="text-sm text-slate-600"><b>Your own contract terms:</b> write any other name in curly brackets in the text, for example <code className="rounded bg-slate-100 px-1 text-xs">{"{Contract day}"}</code> or <code className="rounded bg-slate-100 px-1 text-xs">{"{Volume incentive}"}</code>. Each one becomes a field the buyer must fill in before approval. Use a heading line starting with <code className="rounded bg-slate-100 px-1 text-xs"># </code> for each clause, for example <code className="rounded bg-slate-100 px-1 text-xs"># 3. Price</code>.</p>
         <form action={importContractTemplate} className="flex flex-wrap items-end gap-2 rounded-xl border border-slate-200 bg-white p-4">
           <label className="text-xs text-slate-500">Upload a Word file as a template<input type="file" name="file" accept=".docx,.txt" className="mt-1 block text-sm file:mr-3 file:rounded-md file:border file:border-slate-300 file:bg-white file:px-3 file:py-1.5 file:text-sm" /></label>
           <input name="name" placeholder="Template name (optional)" aria-label="Template name" className={cell} />
@@ -64,7 +65,28 @@ export default async function ContractTypesPage({ searchParams }: { searchParams
         </details>
         {templates.map((t) => (
           <details key={t.id} className="rounded-xl border border-slate-200 bg-white p-4">
-            <summary className="cursor-pointer text-sm"><b>{t.name}</b> <span className="text-slate-500">· {types.find((x) => x.id === t.typeId)?.name ?? "Any type"} · {t.body.length.toLocaleString("en-GB")} characters</span></summary>
+            <summary className="cursor-pointer text-sm"><b>{t.name}</b> <span className="text-slate-500">· {types.find((x) => x.id === t.typeId)?.name ?? "Any type"} · {asTermDefs(t.terms).length} contract terms · {t.body.length.toLocaleString("en-GB")} characters</span></summary>
+            {asTermDefs(t.terms).length > 0 && (
+              <form action={saveTemplateTerms} className="mt-3 rounded-lg bg-slate-50 p-3">
+                <input type="hidden" name="id" value={t.id} />
+                <p className="mb-2 text-sm font-medium text-slate-800">Contract terms in this template</p>
+                <table className="w-full text-sm">
+                  <thead><tr className="text-left text-xs text-slate-500"><th className="pb-1">Term</th><th className="pb-1">Type</th><th className="pb-1">Choices (for a choice list)</th><th className="pb-1">Help text for the buyer</th><th className="pb-1">Required</th></tr></thead>
+                  <tbody>
+                    {asTermDefs(t.terms).map((d, i) => (
+                      <tr key={d.label} className="align-top">
+                        <td className="py-1 pr-2 font-medium">{d.label}</td>
+                        <td className="py-1 pr-2"><select name={`type_${i}`} defaultValue={d.type} aria-label={`Type of ${d.label}`} className={cell}>{Object.entries(TERM_TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></td>
+                        <td className="py-1 pr-2"><input name={`options_${i}`} defaultValue={d.options?.join(", ") ?? ""} placeholder="e.g. Corporation, LLC, GmbH" aria-label={`Choices for ${d.label}`} className={`${cell} w-full`} /></td>
+                        <td className="py-1 pr-2"><input name={`help_${i}`} defaultValue={d.help ?? ""} placeholder="e.g. Day the contract is signed" aria-label={`Help for ${d.label}`} className={`${cell} w-full`} /></td>
+                        <td className="py-1 text-center"><input type="checkbox" name={`required_${i}`} defaultChecked={d.required} aria-label={`${d.label} required`} /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <button className={`${saveBtn} mt-2`}>Save terms</button>
+              </form>
+            )}
             <form action={saveContractTemplate} className="mt-3 space-y-2">
               <input type="hidden" name="id" value={t.id} />
               <div className="flex gap-2"><input name="name" defaultValue={t.name} required aria-label="Template name" className={`${cell} flex-1`} />{typeSelect(t.typeId)}</div>

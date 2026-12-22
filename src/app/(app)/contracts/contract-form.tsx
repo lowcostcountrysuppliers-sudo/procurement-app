@@ -8,6 +8,7 @@ export type ContractFormData = {
   values: Record<string, string>;
   companies: Opt[]; suppliers: Opt[]; types: Opt[]; categories: Opt[]; users: Opt[]; departments: Opt[]; parents: Opt[]; currencies: Opt[];
   templates: { value: string; label: string; typeId: string | null }[];
+  paymentTerms: Opt[]; incoterms: string[];
   isNew: boolean;
 };
 
@@ -44,10 +45,11 @@ export function ContractForm(p: ContractFormData) {
     <form action={action} className="space-y-5" key={JSON.stringify(state.values ?? {})}>
       {v.id && <input type="hidden" name="id" value={v.id} />}
       {state.error && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{state.error}</p>}
+      <p className="text-xs text-slate-500">* required to save · ✱ required before approval</p>
       <section className="grid gap-4 rounded-xl border border-slate-200 bg-white p-5 sm:grid-cols-2">
         <h2 className="font-semibold text-slate-900 sm:col-span-2">Contract</h2>
         <div className="sm:col-span-2">{text("name", "Contract name *", { required: true, placeholder: "e.g. Label supply 2027" })}</div>
-        {select("typeId", "Contract type", p.types, "Choose type…")}
+        {select("typeId", "Contract type ✱", p.types, "Choose type…")}
         {select("supplierId", "Supplier *", p.suppliers, "Choose supplier…")}
         {select("categoryId", "Category", p.categories, "No category")}
         {p.companies.length > 1 ? select("companyId", "Our company *", p.companies) : <input type="hidden" name="companyId" value={v.companyId} />}
@@ -63,19 +65,25 @@ export function ContractForm(p: ContractFormData) {
       <section className="grid gap-4 rounded-xl border border-slate-200 bg-white p-5 sm:grid-cols-3">
         <h2 className="font-semibold text-slate-900 sm:col-span-3">Value and dates</h2>
         {select("currencyCode", "Currency *", p.currencies)}
-        {text("annualValue", "Annual value", { inputMode: "decimal" }, "Used for the value per year")}
-        {text("totalValue", "Total contract value", { inputMode: "decimal" }, "Used for approvals")}
-        {text("startDate", "Start date", { type: "date" })}
-        {text("endDate", "End date", { type: "date" }, "Leave empty if evergreen")}
+        {text("annualValue", "Annual value ✱", { inputMode: "decimal" }, "Used for the value per year")}
+        {text("totalValue", "Total contract value ✱", { inputMode: "decimal" }, "Used for approvals")}
+        {text("startDate", "Start date ✱", { type: "date" })}
+        {text("endDate", "End date ✱", { type: "date" }, "Leave empty if evergreen")}
         {text("noticeDays", "Notice period (days)", { inputMode: "numeric" }, "Days before the end date to cancel")}
         {check("evergreen", "Evergreen (no end date)", "Runs until someone cancels it")}
         {check("autoRenew", "Renews automatically", "Extends by one year at the end date unless cancelled")}
+      </section>
+      <section className="grid gap-4 rounded-xl border border-slate-200 bg-white p-5 sm:grid-cols-3">
+        <h2 className="font-semibold text-slate-900 sm:col-span-3">Commercial terms</h2>
+        {select("paymentTermId", "Payment terms", p.paymentTerms, "Not set")}
+        {select("incoterm", "Incoterm", p.incoterms.map((x) => ({ value: x, label: x })), "Not set")}
+        {text("incotermPlace", "Incoterm place", { placeholder: "e.g. Istanbul" })}
       </section>
       <section className="rounded-xl border border-slate-200 bg-white p-5">
         <label className="block text-sm"><span className="font-medium text-slate-700">Description / notes</span>
           <textarea name="description" defaultValue={v.description ?? ""} rows={3} className={ic} /></label>
         {p.isNew && p.templates.length > 0 && (
-          <div className="mt-4">{select("templateId", "Create the first draft from a template", p.templates, "No template (upload a file later)")}</div>
+          <div className="mt-4">{select("templateId", "Create the first draft from a template", p.templates, "No template (upload a file later)", "Its contract terms are asked for next, step by step")}</div>
         )}
       </section>
       <button disabled={pending} className="rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800 disabled:opacity-50">
