@@ -91,6 +91,7 @@ const companySchema = z.object({
   defaultShipTo: z.string().trim().max(500),
   poPrefix: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{1,8}$/, "PO prefix: 1–8 letters or digits"),
   poApprovalLimit: z.coerce.number({ message: "Approval limit must be a number" }).min(0, "Approval limit cannot be negative"),
+  deliveryReminderDays: z.coerce.number({ message: "Reminder days must be a number" }).int("Reminder days must be a whole number").min(0).max(60, "Reminder days: 0 to 60"),
 });
 
 const LOGO_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif", "image/svg+xml"];

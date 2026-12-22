@@ -61,6 +61,7 @@ export default async function CompanySettingsPage({ searchParams }: { searchPara
           <h2 className="font-semibold text-slate-900 sm:col-span-2">Purchase orders</h2>
           {field("poPrefix", "PO number prefix", `Next number: ${c.poPrefix}-${String(c.nextPoNumber).padStart(6, "0")}`)}
           {field("poApprovalLimit", `No-approval limit (${c.currencyCode})`, "POs up to this net amount can be sent without approval. Above it, approval is needed.")}
+          {field("deliveryReminderDays", "Delivery reminder (days before)", "The buyer and the supplier get an email this many days before each delivery date, and again if it is overdue. 0 = no reminders.")}
           <label className="block text-sm sm:col-span-2">
             <span className="font-medium text-slate-700">Default delivery address (ship-to)</span>
             <textarea name="defaultShipTo" defaultValue={c.defaultShipTo ?? ""} rows={3} className={`${cell} mt-1 block w-full`} />

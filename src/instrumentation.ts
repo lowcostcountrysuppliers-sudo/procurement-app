@@ -1,0 +1,18 @@
+// Runs once when the server starts. Starts the hourly background check for
+// delivery reminders; it only sends between 08:00 and 20:00 Turkey time (05:00–17:00 UTC).
+export async function register() {
+  if (process.env.NEXT_RUNTIME !== "nodejs" || process.env.NEXT_PHASE === "phase-production-build") return;
+  const { runDeliveryReminders } = await import("@/lib/reminders");
+  const tick = async () => {
+    const h = new Date().getUTCHours();
+    if (h < 5 || h >= 17) return;
+    try {
+      const { sent } = await runDeliveryReminders();
+      if (sent) console.log(`Delivery reminders sent: ${sent}`);
+    } catch (e) {
+      console.error("Delivery reminders failed:", e instanceof Error ? e.message : e);
+    }
+  };
+  setTimeout(tick, 60_000);
+  setInterval(tick, 60 * 60_000);
+}

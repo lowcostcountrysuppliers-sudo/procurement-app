@@ -58,6 +58,8 @@ model Company {
   // POs at or below this net amount (company currency) need no approval
   poApprovalLimit Decimal @default(250) @db.Decimal(18, 2)
   nextPoNumber    Int     @default(1)
+  // Delivery reminder email this many days before a PO line's delivery date (0 = off)
+  deliveryReminderDays Int @default(5)
 
   tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   currency       Currency        @relation(fields: [currencyCode], references: [code])
@@ -434,10 +436,24 @@ model PurchaseOrder {
   revisions     PurchaseOrderRevision[]
   attachments   PoAttachment[]
   department    Department?             @relation(fields: [departmentId], references: [id])
+  reminders     DeliveryReminder[]
 
   @@unique([companyId, number])
   @@index([tenantId, status])
   @@index([tenantId, supplierId])
+}
+
+// One row per reminder sent, so the daily check never emails twice.
+model DeliveryReminder {
+  id           String   @id @default(cuid())
+  poId         String
+  kind         String // "due_soon" | "overdue"
+  deliveryDate DateTime @db.Date
+  sentAt       DateTime @default(now())
+
+  po PurchaseOrder @relation(fields: [poId], references: [id], onDelete: Cascade)
+
+  @@unique([poId, kind, deliveryDate])
 }
 
 model PurchaseOrderLine {
