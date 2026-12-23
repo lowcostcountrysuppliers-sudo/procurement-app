@@ -9,6 +9,7 @@ import { APP_URL, nameCase, sendMail } from "@/lib/email";
 import { findInvitation, INVITE_VALID_DAYS, TRIAL_LENGTHS } from "@/lib/invitations";
 import { MODULES, moduleOn } from "@/lib/modules";
 import { requirePlatformAdmin } from "@/lib/platform";
+import { platformNotifyEmails } from "@/lib/subscription";
 import { formatDate } from "@/lib/po";
 import type { CustomerInvitation } from "@/generated/prisma/client";
 
@@ -27,7 +28,7 @@ async function emailInvitation(i: CustomerInvitation, from: { name: string; emai
       `This invitation is valid until ${formatDate(i.expiresAt)}. If you have a question, just reply to this email.`,
     ],
     button: { label: "Start the free trial", url: `${APP_URL}/signup?invite=${i.token}` },
-    replyTo: from.email, fromName: nameCase(from.name), closing: nameCase(from.name),
+    replyTo: platformNotifyEmails()[0], fromName: nameCase(from.name), closing: nameCase(from.name),
   });
 }
 

@@ -12,6 +12,11 @@ export function addMonths(d: Date, n: number) {
 
 // The platform owner's login emails come from the server's .env file, so no customer admin can grant this access.
 export const platformEmails = () => (process.env.PLATFORM_ADMIN_EMAILS ?? "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
+// Where the owner reads notices about customers and gets their replies; the login emails unless another address is set.
+export const platformNotifyEmails = () => {
+  const list = (process.env.PLATFORM_NOTIFY_EMAILS ?? "").split(",").map((e) => e.trim()).filter(Boolean);
+  return list.length ? list : platformEmails();
+};
 
 type Sub = { suspendedAt: Date | null; trialEndsAt: Date | null; paidFrom: Date | null; paidUntil: Date | null };
 export type SubState = "OWN" | "TRIAL" | "PAID" | "EXPIRED" | "LOCKED" | "SUSPENDED";
