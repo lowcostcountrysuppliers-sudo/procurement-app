@@ -4,8 +4,8 @@ import { requireUser, hasPermission } from "@/lib/auth";
 import { logout } from "../(auth)/actions";
 
 import { isPlatformAdmin } from "@/lib/platform";
-import { subscriptionState } from "@/lib/subscription";
-import { canViewPOs } from "@/lib/po";
+import { lockDate, subscriptionState } from "@/lib/subscription";
+import { canViewPOs, formatDate } from "@/lib/po";
 import type { CurrentUser } from "@/lib/auth";
 
 // Each menu item is shown only to users whose role allows it. Modules not built yet are shown (greyed) to admins only.
@@ -27,7 +27,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const sub = subscriptionState(user.tenant, isPlatformAdmin(user));
   const what = sub.state === "TRIAL" ? "free trial" : "subscription";
   const notice = !hasPermission(user, "admin.settings") ? null
-    : sub.state === "EXPIRED" ? "Your trial or subscription period has ended. Please contact us to continue."
+    : sub.state === "EXPIRED" ? `Your trial or subscription period has ended.${sub.endsAt ? ` Your account will be locked on ${formatDate(lockDate(sub.endsAt))}.` : ""} Please contact us to continue.`
     : sub.daysLeft !== null && sub.daysLeft <= 7 ? `Your ${what} ends ${sub.daysLeft === 0 ? "today" : `in ${sub.daysLeft} day${sub.daysLeft === 1 ? "" : "s"}`}. Please contact us to continue.`
     : null;
   return (

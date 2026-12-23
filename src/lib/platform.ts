@@ -2,9 +2,8 @@ import "server-only";
 import { redirect } from "next/navigation";
 import { currentSessionId, requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { platformEmails } from "@/lib/subscription";
 
-// The platform owner's login emails come from the server's .env file, so no customer admin can grant this access.
-export const platformEmails = () => (process.env.PLATFORM_ADMIN_EMAILS ?? "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
 export const isPlatformAdmin = (u: { email: string }) => platformEmails().includes(u.email.toLowerCase());
 
 // For the code page: the platform owner, signed in, code not needed yet.

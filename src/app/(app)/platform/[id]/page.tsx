@@ -6,7 +6,7 @@ import { MODULES, moduleOn } from "@/lib/modules";
 import { isPlatformAdmin, requirePlatformAdmin } from "@/lib/platform";
 import { formatDate } from "@/lib/po";
 import { CURRENCIES } from "@/lib/reference-data";
-import { subscriptionState } from "@/lib/subscription";
+import { LOCK_AFTER_DAYS, lockDate, subscriptionState } from "@/lib/subscription";
 import { customerAction, saveCustomer } from "../actions";
 import { StateBadge } from "../state-badge";
 
@@ -55,6 +55,8 @@ export default async function CustomerPage({ params, searchParams }: { params: P
       <p className="text-sm text-slate-600">
         Joined {formatDate(t.createdAt)} · {t.companies.map((c) => `${c.name} (${c.countryCode}, ${c.currencyCode})`).join(", ")} · {t._count.purchaseOrders} POs, {t._count.contracts} contracts, {t._count.suppliers} suppliers
       </p>
+      {sub.state === "EXPIRED" && sub.endsAt && <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">This company is locked automatically on {formatDate(lockDate(sub.endsAt))}. To prevent that, extend the trial or enter a new paid period.</p>}
+      {sub.state === "LOCKED" && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">Locked: nobody can sign in, because the period ended {LOCK_AFTER_DAYS} or more days ago. Extend the trial or enter a new paid period to open it again at once. All data is kept.</p>}
       {error && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
       {msg && <p className="rounded-md bg-green-50 px-3 py-2 text-sm text-green-700">{msg}</p>}
 

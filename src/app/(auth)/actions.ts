@@ -6,7 +6,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { createSession, destroySession, getCurrentUser, hashPassword, verifyPassword } from "@/lib/auth";
-import { addMonths } from "@/lib/subscription";
+import { accessBlock, addMonths } from "@/lib/subscription";
 import { BUILT_IN_ROLES } from "@/lib/permissions";
 import { COUNTRIES, CURRENCIES, DEFAULT_TAX_CODES } from "@/lib/reference-data";
 
@@ -79,14 +79,16 @@ export async function login(_prev: FormState, formData: FormData): Promise<FormS
   if (!parsed.success) return { error: "Please enter your email and password.", values };
   const { email, password } = parsed.data;
 
-  const user = await db.user.findUnique({ where: { email }, include: { tenant: { select: { suspendedAt: true } } } });
+  const user = await db.user.findUnique({ where: { email }, include: { tenant: true } });
   const ok = user?.passwordHash && user.isActive && (await verifyPassword(user.passwordHash, password));
   if (!user || !ok) {
     if (user) await audit({ tenantId: user.tenantId, userId: user.id, action: "user.login_failed", ipAddress: await clientIp() });
     return { error: "Email or password is incorrect.", values };
   }
 
-  if (user.tenant.suspendedAt) return { error: "Your company's account is paused. Please contact us to reopen it. Your data is safe.", values };
+  const blocked = await accessBlock(user.tenant);
+  if (blocked === "locked") return { error: "Your company's trial or subscription has ended, so the account is locked. Please contact us to continue. Your data is safe.", values };
+  if (blocked) return { error: "Your company's account is paused. Please contact us to reopen it. Your data is safe.", values };
 
   await db.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
   await audit({ tenantId: user.tenantId, userId: user.id, action: "user.login", ipAddress: await clientIp() });

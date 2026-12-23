@@ -2,6 +2,7 @@ import "server-only";
 import { db } from "@/lib/db";
 import { APP_URL, emailEnabled, nameCase, sendMail } from "@/lib/email";
 import { formatDate } from "@/lib/po";
+import { blockedTenantIds } from "@/lib/subscription";
 
 const DAY = 86_400_000;
 const OVERDUE_LOOKBACK_DAYS = 30; // older late lines are not emailed about any more
@@ -15,7 +16,7 @@ export async function runDeliveryReminders(now = new Date()) {
   const pos = await db.purchaseOrder.findMany({
     where: {
       status: { in: ["SENT", "ACKNOWLEDGED"] },
-      tenant: { suspendedAt: null, NOT: { modulesOff: { has: "purchase_orders" } } },
+      tenantId: { notIn: await blockedTenantIds() }, tenant: { NOT: { modulesOff: { has: "purchase_orders" } } },
       company: { deliveryReminderDays: { gt: 0 } },
       lines: { some: { dueDate: { gte: new Date(today - OVERDUE_LOOKBACK_DAYS * DAY), lte: new Date(today + 60 * DAY) } } },
     },
@@ -94,7 +95,7 @@ export async function runContractReminders(now = new Date()) {
   const mail = emailEnabled();
   const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
   const list = await db.contract.findMany({
-    where: { status: "ACTIVE", endDate: { not: null }, tenant: { suspendedAt: null, NOT: { modulesOff: { has: "contracts" } } } },
+    where: { status: "ACTIVE", endDate: { not: null }, tenantId: { notIn: await blockedTenantIds() }, tenant: { NOT: { modulesOff: { has: "contracts" } } } },
     include: { owner: true, businessOwner: true, supplier: true, company: true, reminders: true },
   });
   let sent = 0;

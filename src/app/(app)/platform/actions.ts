@@ -8,8 +8,8 @@ import { audit } from "@/lib/audit";
 import { emailEnabled, nameCase, sendMail } from "@/lib/email";
 import { hashCode, newCode } from "@/lib/contract-sign";
 import { MODULES } from "@/lib/modules";
-import { platformEmails, requirePlatformAdmin, requirePlatformOwner } from "@/lib/platform";
-import { addMonths, today } from "@/lib/subscription";
+import { requirePlatformAdmin, requirePlatformOwner } from "@/lib/platform";
+import { addMonths, platformEmails, today } from "@/lib/subscription";
 import { CURRENCIES } from "@/lib/reference-data";
 
 const to = (path: string, q: Record<string, string>) => redirect(`${path}?${new URLSearchParams(q)}`);
@@ -53,7 +53,8 @@ const schema = z.object({
   pricePerUser: z.union([z.literal("").transform(() => null), z.coerce.number({ message: "Price must be a number" }).min(0, "Price cannot be negative").max(1_000_000)]),
   priceCurrency: z.string().refine((v) => CURRENCIES.some((c) => c.code === v), "Choose a currency"),
   platformNotes: z.string().trim().max(2000).transform((v) => v || null),
-}).refine((d) => !d.paidFrom || !d.paidUntil || d.paidUntil >= d.paidFrom, "The paid end date is before the start date");
+}).refine((d) => !d.paidFrom || !d.paidUntil || d.paidUntil >= d.paidFrom, "The paid end date is before the start date")
+  .refine((d) => d.trialEndsAt || d.paidFrom || d.paidUntil, "Enter a trial end date or a paid period");
 
 const plain = (v: unknown) => (v instanceof Date ? v.toISOString().slice(0, 10) : v === null || v === undefined ? null : Array.isArray(v) ? v.join(", ") : typeof v === "object" ? Number(v) : v);
 

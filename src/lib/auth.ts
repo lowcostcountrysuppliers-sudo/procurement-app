@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { hash, verify } from "@node-rs/argon2";
 import { db } from "@/lib/db";
+import { accessBlock } from "@/lib/subscription";
 import { PERMISSION_MODULE, moduleOn } from "@/lib/modules";
 
 const SESSION_COOKIE = "session";
@@ -57,7 +58,7 @@ export async function getCurrentUser() {
       },
     },
   });
-  if (!session || session.expiresAt < new Date() || !session.user.isActive || session.user.tenant.suspendedAt) return null;
+  if (!session || session.expiresAt < new Date() || !session.user.isActive || (await accessBlock(session.user.tenant))) return null;
   return session.user;
 }
 

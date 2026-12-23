@@ -44,6 +44,20 @@ model Tenant {
   contractTypes     ContractType[]
   contractTemplates ContractTemplate[]
   contractClauses   ContractClause[]
+  notices           SubscriptionNotice[]
+}
+
+// Emails sent about the end of a trial or paid period: each kind once per end date.
+model SubscriptionNotice {
+  id        String   @id @default(cuid())
+  tenantId  String
+  kind      String // ending, ended, locked
+  forDate   DateTime @db.Date
+  createdAt DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, kind, forDate])
 }
 
 // A legal entity inside a tenant, e.g. "Acme Ltd (UK)" and "Acme GmbH".

@@ -1,13 +1,14 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
 import { MODULES, moduleOn } from "@/lib/modules";
-import { platformEmails, requirePlatformAdmin } from "@/lib/platform";
+import { requirePlatformAdmin } from "@/lib/platform";
 import { formatDate, formatMoney } from "@/lib/po";
-import { addMonths, subscriptionState, today, type SubState } from "@/lib/subscription";
+import { addMonths, platformEmails, subscriptionState, today, type SubState } from "@/lib/subscription";
 import { STATE_LABEL, StateBadge } from "./state-badge";
 
-const STATES: SubState[] = ["TRIAL", "PAID", "EXPIRED", "SUSPENDED", "OWN"];
+const STATES: SubState[] = ["TRIAL", "PAID", "EXPIRED", "LOCKED", "SUSPENDED", "OWN"];
 const SOON_DAYS = 14;
+const needsAttention = (r: { soon: boolean; sub: { state: SubState } }) => r.soon || r.sub.state === "EXPIRED" || r.sub.state === "LOCKED";
 
 export default async function PlatformPage({ searchParams }: { searchParams: Promise<{ q?: string; state?: string }> }) {
   await requirePlatformAdmin();
@@ -33,9 +34,9 @@ export default async function PlatformPage({ searchParams }: { searchParams: Pro
   const count = (s: SubState) => rows.filter((r) => r.sub.state === s).length;
   const revenue = new Map<string, number>();
   for (const r of rows) if (r.monthly) revenue.set(r.t.priceCurrency, (revenue.get(r.t.priceCurrency) ?? 0) + r.monthly);
-  const attention = rows.filter((r) => r.soon || r.sub.state === "EXPIRED").length;
+  const attention = rows.filter((r) => needsAttention(r)).length;
   const needle = q.trim().toLowerCase();
-  const shown = rows.filter((r) => (!needle || r.t.name.toLowerCase().includes(needle)) && (!state || (state === "ATTENTION" ? r.soon || r.sub.state === "EXPIRED" : r.sub.state === state)));
+  const shown = rows.filter((r) => (!needle || r.t.name.toLowerCase().includes(needle)) && (!state || (state === "ATTENTION" ? needsAttention(r) : r.sub.state === state)));
 
   const first = addMonths(new Date(Date.UTC(today().getUTCFullYear(), today().getUTCMonth(), 1)), -11);
   const months = Array.from({ length: 12 }, (_, i) => {
@@ -56,7 +57,7 @@ export default async function PlatformPage({ searchParams }: { searchParams: Pro
         <Tile label="On free trial" value={String(count("TRIAL"))} />
         <Tile label="Paying" value={String(count("PAID"))} note={[...revenue].map(([c, v]) => `${formatMoney(v, c)} per month`).join(" + ") || "no monthly income yet"} />
         <Tile label="Active users" value={String(rows.reduce((s, r) => s + r.users, 0))} />
-        <Tile label="Need your attention" value={String(attention)} note={`ended, or ends within ${SOON_DAYS} days`} warn={attention > 0} />
+        <Tile label="Need your attention" value={String(attention)} note={`ended, locked, or ends within ${SOON_DAYS} days`} warn={attention > 0} />
       </div>
 
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -93,7 +94,7 @@ export default async function PlatformPage({ searchParams }: { searchParams: Pro
               <tr key={t.id}>
                 <td className="px-4 py-3"><Link href={`/platform/${t.id}`} className="font-medium text-blue-700 hover:underline">{t.name}</Link> <span className="text-xs text-slate-500">{t.companies[0]?.countryCode}</span></td>
                 <td className="px-4 py-3"><StateBadge state={sub.state} /></td>
-                <td className={`whitespace-nowrap px-4 py-3 ${soon || sub.state === "EXPIRED" ? "font-medium text-amber-700" : ""}`}>{sub.endsAt ? <>{formatDate(sub.endsAt)}<span className="block text-xs">{sub.daysLeft! < 0 ? `${-sub.daysLeft!} days ago` : `${sub.daysLeft} days left`}</span></> : sub.state === "PAID" ? "No end date" : "–"}</td>
+                <td className={`whitespace-nowrap px-4 py-3 ${needsAttention({ soon, sub }) ? "font-medium text-amber-700" : ""}`}>{sub.endsAt ? <>{formatDate(sub.endsAt)}<span className="block text-xs">{sub.daysLeft! < 0 ? `${-sub.daysLeft!} days ago` : `${sub.daysLeft} days left`}</span></> : sub.state === "PAID" ? "No end date" : "–"}</td>
                 <td className="whitespace-nowrap px-4 py-3">{users}{t.seats !== null && ` of ${t.seats}`}</td>
                 <td className="whitespace-nowrap px-4 py-3">{monthly ? formatMoney(monthly, t.priceCurrency) : "–"}</td>
                 <td className="px-4 py-3">{MODULES.filter((m) => !moduleOn(t, m.key)).map((m) => m.name).join(", ") || "–"}</td>
