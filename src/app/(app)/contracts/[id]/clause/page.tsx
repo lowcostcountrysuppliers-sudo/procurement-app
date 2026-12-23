@@ -2,13 +2,14 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { canManageContracts, splitSections } from "@/lib/contracts";
+import { canManageContracts, canViewContracts, splitSections } from "@/lib/contracts";
 import { editClause } from "../../actions";
 
 const ic = "block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600";
 
 export default async function EditClausePage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ n?: string; error?: string }> }) {
   const user = await requireUser();
+  if (!canViewContracts(user)) notFound();
   const { id } = await params;
   const sp = await searchParams;
   const c = await db.contract.findFirst({ where: { id, tenantId: user.tenantId }, include: { versions: { orderBy: { versionNo: "desc" }, take: 1 } } });

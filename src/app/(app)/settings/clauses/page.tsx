@@ -5,11 +5,12 @@ import { db } from "@/lib/db";
 import { getClauses, asIds } from "@/lib/clauses";
 import { PLACEHOLDERS } from "@/lib/contracts";
 import { saveClause } from "../actions";
+import { moduleOn } from "@/lib/modules";
 import { SettingsHeader, cell, saveBtn } from "../ui";
 
 export default async function ClausesPage({ searchParams }: { searchParams: Promise<{ error?: string; saved?: string }> }) {
   const user = await requireUser();
-  if (!hasPermission(user, "admin.settings")) redirect("/dashboard");
+  if (!hasPermission(user, "admin.settings") || !moduleOn(user.tenant, "contracts")) redirect("/dashboard");
   const { error, saved } = await searchParams;
   const [clauses, templates] = await Promise.all([getClauses(user.tenantId, true), db.contractTemplate.findMany({ where: { tenantId: user.tenantId, isActive: true }, select: { name: true, clauseIds: true } })]);
   const usedIn = (id: string) => templates.filter((t) => asIds(t.clauseIds).includes(id)).map((t) => t.name);

@@ -2,6 +2,7 @@ import "server-only";
 import { db } from "@/lib/db";
 import { BUILT_IN_ROLES } from "@/lib/permissions";
 import { hasPermission, type CurrentUser } from "@/lib/auth";
+import { docTypesOn } from "@/lib/modules";
 import type { ApprovalDocType, Prisma } from "@/generated/prisma/client";
 
 // Roles added after a workspace was created (Manager, Director, Legal) are added the first time they are needed.
@@ -109,6 +110,7 @@ export async function otherDeciders(t: Task, exceptUserId: string) {
 
 // Records a decision. Returns the document's outcome: still waiting, fully approved or rejected.
 export async function decide(user: CurrentUser, docType: ApprovalDocType, docId: string, createdById: string, approve: boolean, comment: string | null) {
+  if (!docTypesOn(user.tenant).includes(docType)) return { error: "This module is switched off for your company." } as const;
   const tasks = await latestRound(docType, docId);
   const task = activeStep(tasks).find((t) => canDecide(user, t));
   if (!task) return { error: "There is nothing for you to approve on this document right now." } as const;
@@ -127,7 +129,7 @@ export async function decide(user: CurrentUser, docType: ApprovalDocType, docId:
 // Open approvals the user can decide now, across documents.
 export async function myPendingTasks(user: CurrentUser) {
   const companyIds = [...new Set(user.memberships.map((m) => m.companyId))];
-  const open = await db.approvalTask.findMany({ where: { tenantId: user.tenantId, companyId: { in: companyIds }, status: "PENDING" } });
+  const open = await db.approvalTask.findMany({ where: { tenantId: user.tenantId, companyId: { in: companyIds }, status: "PENDING", docType: { in: docTypesOn(user.tenant) } } });
   const byDoc = new Map<string, typeof open>();
   for (const t of open) byDoc.set(`${t.docType}:${t.docId}:${t.round}`, [...(byDoc.get(`${t.docType}:${t.docId}:${t.round}`) ?? []), t]);
   return [...byDoc.values()].flatMap((ts) => activeStep(ts).filter((t) => canDecide(user, t)));

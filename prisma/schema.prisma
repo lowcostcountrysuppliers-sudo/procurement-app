@@ -16,6 +16,17 @@ model Tenant {
   name      String
   createdAt DateTime @default(now())
 
+  // Subscription, managed by the platform owner under /platform. End dates are inclusive.
+  trialEndsAt   DateTime? @db.Date
+  paidFrom      DateTime? @db.Date
+  paidUntil     DateTime? @db.Date // empty with paidFrom set = open-ended
+  seats         Int? // most active users allowed; empty = no limit
+  pricePerUser  Decimal?  @db.Decimal(10, 2) // per user per month
+  priceCurrency String    @default("EUR") @db.Char(3)
+  suspendedAt   DateTime? // set = nobody of this customer can sign in
+  modulesOff    String[]  @default([]) // keys from src/lib/modules.ts
+  platformNotes String?
+
   companies         Company[]
   users             User[]
   roles             Role[]
@@ -33,6 +44,20 @@ model Tenant {
   contractTypes     ContractType[]
   contractTemplates ContractTemplate[]
   contractClauses   ContractClause[]
+  notices           SubscriptionNotice[]
+}
+
+// Emails sent about the end of a trial or paid period: each kind once per end date.
+model SubscriptionNotice {
+  id        String   @id @default(cuid())
+  tenantId  String
+  kind      String // ending, ended, locked
+  forDate   DateTime @db.Date
+  createdAt DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, kind, forDate])
 }
 
 // A legal entity inside a tenant, e.g. "Acme Ltd (UK)" and "Acme GmbH".
@@ -141,6 +166,12 @@ model Session {
   userId    String
   expiresAt DateTime
   createdAt DateTime @default(now())
+
+  // Platform panel: a code sent by email opens it for this session only.
+  platformCodeHash    String?
+  platformCodeExpires DateTime?
+  platformCodeTries   Int       @default(0)
+  platformUntil       DateTime?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 

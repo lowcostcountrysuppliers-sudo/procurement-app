@@ -5,11 +5,12 @@ import { asTermDefs, getContractTypes, PLACEHOLDERS, TERM_TYPES } from "@/lib/co
 import { saveContractType, saveContractTemplate, importContractTemplate, saveTemplateTerms, saveClauseTemplate } from "../actions";
 import { getClauses, asIds } from "@/lib/clauses";
 import Link from "next/link";
+import { moduleOn } from "@/lib/modules";
 import { SettingsHeader, cell, saveBtn } from "../ui";
 
 export default async function ContractTypesPage({ searchParams }: { searchParams: Promise<{ error?: string; saved?: string }> }) {
   const user = await requireUser();
-  if (!hasPermission(user, "admin.settings")) redirect("/dashboard");
+  if (!hasPermission(user, "admin.settings") || !moduleOn(user.tenant, "contracts")) redirect("/dashboard");
   const { error, saved } = await searchParams;
   const [types, templates, counts, clauses] = await Promise.all([
     getContractTypes(user.tenantId, true),

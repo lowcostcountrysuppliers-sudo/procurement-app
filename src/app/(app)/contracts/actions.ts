@@ -8,7 +8,7 @@ import { requireUser, type CurrentUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { activeDeciders, buildChain, cancelOpenTasks, decide, startApproval } from "@/lib/approvals";
-import { contractReadiness, asTermDefs, asTermValues, builtInValues, termValuesForText, canManageContracts, contractSchema, fillTemplate, nextContractNumber, termKey } from "@/lib/contracts";
+import { contractReadiness, asTermDefs, asTermValues, builtInValues, termValuesForText, canManageContracts, canViewContracts, contractSchema, fillTemplate, nextContractNumber, termKey } from "@/lib/contracts";
 import { INCOTERMS } from "@/lib/suppliers";
 import { composeBody, contractTermDefs } from "@/lib/clauses";
 import { addVersion, checkContractFile } from "@/lib/contract-versions";
@@ -538,7 +538,7 @@ export async function saveRenewal(fd: FormData) {
   const c = await db.contract.findFirst({ where: { id, tenantId: user.tenantId } });
   if (!c) redirect("/contracts");
   const back = (q: Record<string, string>) => redirect(`/contracts/${id}/renewal?${new URLSearchParams(q)}`);
-  if (!(canManageContracts(user, c.companyId) || c.businessOwnerId === user.id)) return back({ error: "You cannot decide this renewal." });
+  if (!canViewContracts(user) || !(canManageContracts(user, c.companyId) || c.businessOwnerId === user.id)) return back({ error: "You cannot decide this renewal." });
   if (c.status !== "ACTIVE") return back({ error: "Only active contracts can be renewed." });
   const decision = String(fd.get("decision") ?? "");
   if (!["renew", "renegotiate", "end"].includes(decision)) return back({ error: "Choose a decision." });

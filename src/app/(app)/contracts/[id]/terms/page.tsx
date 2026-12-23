@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { asTermValues, builtInValues, canManageContracts, termKey, TERM_TYPES } from "@/lib/contracts";
+import { asTermValues, builtInValues, canManageContracts, canViewContracts, termKey, TERM_TYPES } from "@/lib/contracts";
 import { saveTerms } from "../../actions";
 import { contractTermDefs } from "@/lib/clauses";
 import { ContractPreview } from "../../contract-preview";
@@ -11,6 +11,7 @@ const ic = "block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm fo
 
 export default async function TermsPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ i?: string; all?: string; error?: string; msg?: string }> }) {
   const user = await requireUser();
+  if (!canViewContracts(user)) notFound();
   const { id } = await params;
   const sp = await searchParams;
   const c = await db.contract.findFirst({ where: { id, tenantId: user.tenantId }, include: { template: true, supplier: true, company: true, owner: true, type: true, category: true, paymentTerm: true } });
