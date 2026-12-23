@@ -1,6 +1,6 @@
 import "server-only";
 import { db } from "@/lib/db";
-import { activeDeciders } from "@/lib/approvals";
+import { activeDeciders, latestRound } from "@/lib/approvals";
 import { APP_URL, nameCase, sendMail } from "@/lib/email";
 import { formatMoney } from "@/lib/po";
 
@@ -20,9 +20,12 @@ export async function emailContractApprovers(id: string) {
   const c = await info(id);
   const { users } = await activeDeciders("CONTRACT", id, c.createdById);
   const by = await db.user.findUnique({ where: { id: c.createdById }, select: { name: true } });
+  const done = (await latestRound("CONTRACT", id)).filter((t) => t.status === "APPROVED" && t.decidedById);
+  const deciders = new Map((await db.user.findMany({ where: { id: { in: done.map((t) => t.decidedById!) } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
+  const already = done.map((t) => `${nameCase(deciders.get(t.decidedById!) ?? "?")} (${t.label.replace(/^Any /, "")})`);
   await Promise.all(users.map((u) => sendMail({
     to: u.email, subject: `Approval needed: contract ${c.number} · ${c.supplier.name}`,
-    lines: [`Hello ${nameCase(u.name)},`, `${by ? nameCase(by.name) : "A colleague"} asks for your approval of contract ${c.number} "${c.name}" with ${c.supplier.name}${c.totalValue != null ? `, total value ${formatMoney(c.totalValue, c.currencyCode)}` : ""}.`, "Open it to read the latest version and approve or reject."],
+    lines: [`Hello ${nameCase(u.name)},`, `${by ? nameCase(by.name) : "A colleague"} asks for your approval of contract ${c.number} "${c.name}" with ${c.supplier.name}${c.totalValue != null ? `, total value ${formatMoney(c.totalValue, c.currencyCode)}` : ""}.`, ...(already.length ? [`Already approved by: ${already.join(", ")}.`] : []), "Open it to read the latest version and approve or reject."],
     button: open(c.id), closing: `${c.company.name} purchasing`,
   })));
 }
