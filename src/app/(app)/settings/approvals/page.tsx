@@ -1,3 +1,4 @@
+import { ensureDefaultDepartments } from "@/lib/departments";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireUser, hasPermission } from "@/lib/auth";
@@ -9,7 +10,7 @@ import { RuleForm } from "./rule-form";
 
 const TYPES = [
   { key: "PURCHASE_ORDER", label: "Purchase orders", live: true },
-  { key: "CONTRACT", label: "Contracts", live: false },
+  { key: "CONTRACT", label: "Contracts", live: true },
   { key: "EXPENSE", label: "Expenses", live: false },
 ] as const;
 
@@ -22,6 +23,7 @@ export default async function ApprovalSettingsPage({ searchParams }: { searchPar
   const companyIds = [...new Set(user.memberships.map((m) => m.companyId))];
   const companies = await db.company.findMany({ where: { id: { in: companyIds } }, orderBy: { name: "asc" } });
   const company = companies.find((c) => c.id === sp.company) ?? companies[0];
+  if (company) await ensureDefaultDepartments(user.tenantId, [company.id]);
   const [rules, roles, members, categories, departments] = await Promise.all([
     db.approvalRule.findMany({ where: { companyId: company.id, docType: type.key }, include: { steps: { orderBy: { stepNo: "asc" } } }, orderBy: [{ minAmount: "asc" }, { name: "asc" }] }),
     db.role.findMany({ where: { tenantId: user.tenantId }, orderBy: { name: "asc" } }),
@@ -40,7 +42,7 @@ export default async function ApprovalSettingsPage({ searchParams }: { searchPar
   };
   const test = sp.test ? Number(sp.test) : null;
   const chain = test !== null && Number.isFinite(test)
-    ? test <= Number(company.poApprovalLimit) ? [] : await buildChain({ companyId: company.id, docType: type.key, amount: test, categoryIds: [], departmentId: null })
+    ? type.key === "PURCHASE_ORDER" && test <= Number(company.poApprovalLimit) ? [] : await buildChain({ companyId: company.id, docType: type.key, amount: test, categoryIds: [], departmentId: null })
     : null;
   const qs = (extra: Record<string, string>) => `/settings/approvals?${new URLSearchParams({ type: type.key, company: company.id, ...extra })}`;
 
@@ -56,7 +58,9 @@ export default async function ApprovalSettingsPage({ searchParams }: { searchPar
       {!type.live && <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">The {type.label.toLowerCase()} module is not built yet. You can prepare its rules now; they will be used when it goes live.</p>}
 
       <section className="rounded-xl border border-slate-200 bg-white p-4 text-sm">
-        <p><b>No approval needed</b> at or below <b>{company.currencyCode} {Number(company.poApprovalLimit).toLocaleString("en-GB")}</b> net. <Link href={`/settings/company?company=${company.id}`} className="text-blue-700 hover:underline">Change limit</Link></p>
+        {type.key === "CONTRACT"
+          ? <p><b>Every contract needs approval</b>, whatever its value. The amount used is the contract&apos;s total value (or its annual value if no total is given), in {company.currencyCode}. Leave the amounts and category empty for a rule that covers all contracts.</p>
+          : <p><b>No approval needed</b> at or below <b>{company.currencyCode} {Number(company.poApprovalLimit).toLocaleString("en-GB")}</b> net. <Link href={`/settings/company?company=${company.id}`} className="text-blue-700 hover:underline">Change limit</Link></p>}
         <p className="mt-1 text-slate-500">Above the limit with no matching rule, any user who can approve (Company admin, Manager, Director, Approver) decides. If a step&apos;s role has nobody yet, the Company admin decides that step. Add people under <Link href="/settings/users" className="text-blue-700 hover:underline">Settings → Users</Link>.</p>
         <form className="mt-3 flex flex-wrap items-center gap-2">
           <input type="hidden" name="type" value={type.key} /><input type="hidden" name="company" value={company.id} />
@@ -77,7 +81,7 @@ export default async function ApprovalSettingsPage({ searchParams }: { searchPar
       ))}
       <h2 className="pt-2 font-semibold text-slate-900">{rules.length ? "Add another rule" : "Add your first rule"}</h2>
       <RuleForm key={`new${rules.length}`} action={saveRule} companyId={company.id} docType={type.key} currency={company.currencyCode} {...opts}
-        value={{ name: "", minAmount: String(Number(company.poApprovalLimit)), maxAmount: "", categoryId: "", departmentId: "", isActive: true, steps: [] }} />
+        value={{ name: "", minAmount: type.key === "PURCHASE_ORDER" ? String(Number(company.poApprovalLimit)) : "", maxAmount: "", categoryId: "", departmentId: "", isActive: true, steps: [] }} />
       {companies.length > 1 && <p className="text-sm text-slate-500">Company: {companies.map((c) => <Link key={c.id} href={qs({ company: c.id })} className="mr-2 text-blue-700 hover:underline">{c.name}</Link>)}</p>}
     </div>
   );

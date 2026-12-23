@@ -1,3 +1,4 @@
+import { ensureDefaultDepartments } from "@/lib/departments";
 import "server-only";
 import { db } from "@/lib/db";
 import { hasPermission, type CurrentUser } from "@/lib/auth";
@@ -6,6 +7,7 @@ import type { PoFormData } from "./po-form";
 
 export async function poFormData(user: CurrentUser, keep: { paymentTermId?: string | null } = {}): Promise<Omit<PoFormData, "header" | "lines">> {
   const companyIds = [...new Set(user.memberships.filter((m) => hasPermission(user, "po.manage", m.companyId)).map((m) => m.companyId))];
+  await ensureDefaultDepartments(user.tenantId, companyIds);
   const [companies, suppliers, currencies, terms, tcs, cats, departments] = await Promise.all([
     db.company.findMany({ where: { id: { in: companyIds } }, include: { taxCodes: { where: { isActive: true }, orderBy: { ratePercent: "desc" } } }, orderBy: { name: "asc" } }),
     db.supplier.findMany({ where: { tenantId: user.tenantId, status: { in: ["ACTIVE", "DRAFT"] } }, orderBy: { name: "asc" } }),

@@ -192,6 +192,11 @@ const newUserSchema = z.object({
   password: z.string().min(10, "Temporary password must be at least 10 characters"),
 });
 
+function deptName(fd: FormData) {
+  const v = String(fd.get("department") ?? "").trim();
+  return v === "__new" ? String(fd.get("departmentNew") ?? "").trim() : v;
+}
+
 async function departmentId(companyId: string, tenantId: string, name: string) {
   if (!name) return null;
   const d = await db.department.upsert({ where: { companyId_name: { companyId, name } }, create: { companyId, tenantId, name }, update: {} });
@@ -202,7 +207,7 @@ export type UserFormState = { error?: string; message?: string; password?: strin
 
 export async function addUser(_prev: UserFormState, formData: FormData): Promise<UserFormState> {
   const admin = await requireAdmin();
-  const parsed = newUserSchema.safeParse(Object.fromEntries(["companyId", "name", "email", "roleId", "department", "password"].map((k) => [k, String(formData.get(k) ?? "")])));
+  const parsed = newUserSchema.safeParse({ ...Object.fromEntries(["companyId", "name", "email", "roleId", "password"].map((k) => [k, String(formData.get(k) ?? "")])), department: deptName(formData) });
   if (!parsed.success) return { error: parsed.error.issues[0].message };
   const d = parsed.data;
   if (!admin.memberships.some((m) => m.companyId === d.companyId)) return { error: "Company not found." };
@@ -270,7 +275,7 @@ export async function updateMembership(formData: FormData) {
   const isActive = formData.get("isActive") === "on";
   if (m.userId === admin.id && (!isActive || role.key !== "admin")) return back(path, { error: "You cannot remove your own admin access or deactivate yourself." });
   await db.$transaction([
-    db.membership.update({ where: { id }, data: { roleId, departmentId: await departmentId(m.companyId, admin.tenantId, String(formData.get("department") ?? "").trim().slice(0, 100)) } }),
+    db.membership.update({ where: { id }, data: { roleId, departmentId: await departmentId(m.companyId, admin.tenantId, deptName(formData).slice(0, 100)) } }),
     db.user.update({ where: { id: m.userId }, data: { isActive } }),
     ...(isActive ? [] : [db.session.deleteMany({ where: { userId: m.userId } })]),
   ]);

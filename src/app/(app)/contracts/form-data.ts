@@ -1,3 +1,4 @@
+import { ensureDefaultDepartments } from "@/lib/departments";
 import "server-only";
 import { db } from "@/lib/db";
 import { type CurrentUser } from "@/lib/auth";
@@ -7,6 +8,7 @@ import type { ContractFormData } from "./contract-form";
 
 export async function contractFormData(user: CurrentUser, values: Record<string, string>, excludeId?: string): Promise<ContractFormData> {
   const companyIds = [...new Set(user.memberships.filter((m) => canManageContracts(user, m.companyId)).map((m) => m.companyId))];
+  await ensureDefaultDepartments(user.tenantId, companyIds);
   const [companies, suppliers, types, cats, members, departments, parents, currencies, templates, paymentTerms] = await Promise.all([
     db.company.findMany({ where: { id: { in: companyIds } }, orderBy: { name: "asc" } }),
     db.supplier.findMany({ where: { tenantId: user.tenantId, OR: [{ status: { in: ["ACTIVE", "DRAFT"] } }, { id: values.supplierId || "-" }] }, orderBy: { name: "asc" } }),
