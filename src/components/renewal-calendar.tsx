@@ -54,6 +54,8 @@ export function RenewalCalendar({ items, monday, prevHref, nextHref, allHref, ne
   );
 }
 
+export const AT_RISK_NOTE = "At risk: the last day to cancel (or the end date) is within 30 days and no renewal decision is recorded yet.";
+
 // Contracts that need a decision soon.
 export function AtRiskList({ items, max = 5 }: { items: RenewalItem[]; max?: number }) {
   return (

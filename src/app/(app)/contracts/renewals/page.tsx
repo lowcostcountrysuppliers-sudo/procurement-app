@@ -2,9 +2,9 @@ import Link from "next/link";
 import { requireUser } from "@/lib/auth";
 import { canViewContracts } from "@/lib/contracts";
 import { atRisk, DECISION_LABEL, renewalItems, weekStart } from "@/lib/renewals";
-import { valueByCategory } from "@/lib/contract-stats";
+import { contractValueSummary, valueByCategory } from "@/lib/contract-stats";
 import { formatDate, formatMoney } from "@/lib/po";
-import { AtRiskList, CategoryDonut, RenewalCalendar } from "@/components/renewal-calendar";
+import { AT_RISK_NOTE, AtRiskList, CategoryDonut, RenewalCalendar } from "@/components/renewal-calendar";
 
 export default async function RenewalsPage({ searchParams }: { searchParams: Promise<{ week?: string }> }) {
   const user = await requireUser();
@@ -18,6 +18,7 @@ export default async function RenewalsPage({ searchParams }: { searchParams: Pro
   const valueAtRisk = risk.reduce((s, i) => s + (i.valueCompany ?? 0), 0);
   const decided = in90.filter((i) => i.decision).length;
   const cats = await valueByCategory(user, currency);
+  const cv = await contractValueSummary(user, currency);
   const nextRenewal = items.find((i) => i.keyDate >= monday);
   const kpi = (label: string, value: string, sub?: string, cls = "text-slate-900") => (
     <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><p className="text-xs text-indigo-600">{label}</p><p className={`mt-1 text-2xl font-semibold ${cls}`}>{value}</p>{sub && <p className="text-xs text-slate-500">{sub}</p>}</div>
@@ -32,15 +33,15 @@ export default async function RenewalsPage({ searchParams }: { searchParams: Pro
       </div>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {kpi("Decisions due in 90 days", String(in90.length), `${decided} decided`)}
-        {kpi("Contracts at risk", String(risk.length), "decision due within 30 days", risk.length ? "text-orange-600" : "text-slate-900")}
-        {kpi("Total contract value at risk", formatMoney(valueAtRisk, currency), "per year")}
+        {kpi(`Signed contracts value ${cv.year}`, formatMoney(cv.thisYear, currency), `${cv.active} active · ${formatMoney(cv.toSignValue, currency)} approved, to sign`)}
+        {kpi("Contracts at risk", `${risk.length} · ${formatMoney(valueAtRisk, currency)}`, "decision due within 30 days, none recorded", risk.length ? "text-orange-600" : "text-slate-900")}
         {kpi("Auto-renewing in 90 days", String(in90.filter((i) => i.autoRenew && i.decision !== "end").length), "renew unless cancelled")}
       </div>
       <RenewalCalendar items={items} monday={monday} prevHref={`/contracts/renewals?week=${week - 1}`} nextHref={`/contracts/renewals?week=${week + 1}`} nextRenewal={nextRenewal} />
       <div className="grid gap-5 lg:grid-cols-[1fr_16rem]">
         <AtRiskList items={risk} max={8} />
         <div className="space-y-5">
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 text-center shadow-sm"><p className="text-xs text-indigo-600">Total contract value at risk</p><p className="text-2xl font-semibold text-slate-900">{formatMoney(valueAtRisk, currency)}</p></div>
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 text-center shadow-sm"><p className="text-xs text-indigo-600">Total contract value at risk</p><p className="text-2xl font-semibold text-slate-900">{formatMoney(valueAtRisk, currency)}</p><p className="mt-1 text-[10px] leading-tight text-slate-400">{AT_RISK_NOTE}</p></div>
           <CategoryDonut data={cats} />
         </div>
       </div>

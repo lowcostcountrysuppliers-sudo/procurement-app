@@ -12,7 +12,7 @@ const MODE_TEXT: Record<string, { title: string; text: string }> = {
   edit: { title: "Editable Word file", text: "You can edit the Word file. Please upload your edited version below. We compare it with the previous version." },
 };
 
-export default async function SharedContractPage({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ error?: string; uploaded?: string; agreed?: string; commented?: string }> }) {
+export default async function SharedContractPage({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ error?: string; uploaded?: string; agreed?: string; commented?: string; n?: string }> }) {
   const { token } = await params;
   const sp = await searchParams;
   const share = token.length > 20 ? await db.contractShare.findUnique({
@@ -63,7 +63,7 @@ export default async function SharedContractPage({ params, searchParams }: { par
             {step(++n, "Upload your edited version (if you made changes)")}
             <input type="hidden" name="token" value={token} />
             <input type="file" name="file" accept=".docx,.pdf,.txt" required aria-label="Your file" className="block text-sm file:mr-3 file:rounded-md file:border file:border-slate-300 file:bg-white file:px-3 file:py-1.5 file:text-sm" />
-            <input name="name" required placeholder="Your name" aria-label="Your name" defaultValue={share.recipientName ?? ""} className={input} />
+            <input name="name" required placeholder="Your name" aria-label="Your name" defaultValue={sp.n ?? share.recipientName ?? ""} className={input} />
             <textarea name="note" rows={2} placeholder="Note about your changes (optional)" aria-label="Note" className={input} />
             <button className="rounded-lg border border-indigo-300 bg-white px-4 py-2 text-sm font-medium text-indigo-700 hover:bg-indigo-50">Upload my version</button>
           </form>
@@ -76,7 +76,7 @@ export default async function SharedContractPage({ params, searchParams }: { par
               <form action={agreeSharedVersion} className="space-y-2">
                 <p className="text-sm text-slate-700">When you are happy with version {latest.versionNo}, confirm it here. {c.company.name} will then approve it internally and send it for signature.</p>
                 <input type="hidden" name="token" value={token} /><input type="hidden" name="versionNo" value={latest.versionNo} />
-                <input name="name" required placeholder="Your name" aria-label="Your name for agreement" defaultValue={share.recipientName ?? ""} className={input} />
+                <input name="name" required placeholder="Your name" aria-label="Your name for agreement" defaultValue={sp.n ?? share.recipientName ?? ""} className={input} />
                 <button className="rounded-lg bg-teal-600 px-4 py-2 text-sm font-medium text-white hover:bg-teal-700">We agree to version {latest.versionNo}</button>
               </form>
             ) : <p className="text-sm text-slate-600">Not possible at the moment.</p>}
@@ -89,7 +89,7 @@ export default async function SharedContractPage({ params, searchParams }: { par
             <input type="hidden" name="token" value={token} />
             {clauseTitles(latest?.text).length > 0 && <select name="clause" aria-label="Clause" className={input}><option value="">General comment (not about one clause)</option>{clauseTitles(latest?.text).map((t) => <option key={t} value={t}>Clause: {t}</option>)}</select>}
             <textarea name="text" rows={3} required placeholder="Write your comment…" aria-label="Comment" className={input} />
-            <input name="name" required placeholder="Your name" aria-label="Your name for comment" defaultValue={share.recipientName ?? ""} className={input} />
+            <input name="name" required placeholder="Your name" aria-label="Your name for comment" defaultValue={sp.n ?? share.recipientName ?? ""} className={input} />
             <button className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Send comment</button>
           </form>
         )}

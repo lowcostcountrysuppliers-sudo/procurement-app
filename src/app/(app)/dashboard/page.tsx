@@ -5,9 +5,9 @@ import { canViewPOs, formatDate, formatMoney } from "@/lib/po";
 import { latestRoundsFor, myPendingTasks } from "@/lib/approvals";
 import { canManageContracts, canViewContracts } from "@/lib/contracts";
 import { atRisk, renewalItems, weekStart } from "@/lib/renewals";
-import { valueByCategory } from "@/lib/contract-stats";
+import { contractValueSummary, valueByCategory } from "@/lib/contract-stats";
 import { ApprovalMini } from "@/components/approval-stepper";
-import { AtRiskList, CategoryDonut, RenewalCalendar } from "@/components/renewal-calendar";
+import { AT_RISK_NOTE, AtRiskList, CategoryDonut, RenewalCalendar } from "@/components/renewal-calendar";
 
 const ACTION_LABEL: Record<string, string> = {
   "po.created": "Purchase order created", "po.submitted": "Purchase order sent for approval", "po.approved": "Purchase order approved", "po.rejected": "Purchase order rejected",
@@ -41,6 +41,7 @@ export default async function DashboardPage() {
   const risk = renewals ? atRisk(renewals.items) : [];
   const valueAtRisk = risk.reduce((s, i) => s + (i.valueCompany ?? 0), 0);
   const cats = renewals ? await valueByCategory(user, renewals.currency) : [];
+  const cv = renewals ? await contractValueSummary(user, renewals.currency) : null;
   const n = (s: string) => counts.find((c) => c.status === s)?._count ?? 0;
   const hour = Number(new Date().toLocaleString("en-GB", { hour: "2-digit", hour12: false, timeZone: "Europe/Istanbul" }));
   const greet = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
@@ -69,6 +70,15 @@ export default async function DashboardPage() {
         {showContracts ? <Tile icon="🔔" tone="orange" label="Renewal decisions due in 90 days" value={String(due90)} href="/contracts/renewals" note={risk.length ? `${risk.length} at risk` : undefined} /> : <Tile icon="◎" tone="indigo" label="Suppliers" value={String(suppliers)} href="/suppliers" />}
       </div>
 
+      {cv && renewals && (
+        <Link href="/contracts?status=ACTIVE" className="grid gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm hover:shadow-md sm:grid-cols-4">
+          <div><p className="text-xs text-indigo-600">Signed contracts value {cv.year}</p><p className="text-xl font-semibold text-slate-900">{formatMoney(cv.thisYear, renewals.currency)}</p><p className="text-[11px] text-slate-400">{cv.active} active contracts</p></div>
+          <div><p className="text-xs text-indigo-600">Signed contracts value {cv.year + 1}</p><p className="text-xl font-semibold text-slate-900">{formatMoney(cv.nextYear, renewals.currency)}</p><p className="text-[11px] text-slate-400">already committed for next year</p></div>
+          <div><p className="text-xs text-indigo-600">Total value of signed contracts</p><p className="text-xl font-semibold text-slate-900">{formatMoney(cv.activeTotal, renewals.currency)}</p><p className="text-[11px] text-slate-400">whole contract term</p></div>
+          <div><p className="text-xs text-indigo-600">Approved, waiting for signature</p><p className="text-xl font-semibold text-slate-900">{formatMoney(cv.toSignValue, renewals.currency)}</p><p className="text-[11px] text-slate-400">{cv.toSign} contracts{cv.missingRate ? " · some currencies left out (no exchange rate)" : ""}</p></div>
+        </Link>
+      )}
+
       {(pending.length > 0 || user.memberships.some((m) => m.role.permissions.includes("approval.decide"))) && (
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <div className="mb-3 flex items-center justify-between"><h2 className="font-semibold text-slate-900">Approvals waiting for you</h2><Link href="/approvals" className="text-xs font-medium text-orange-600 hover:underline">See all</Link></div>
@@ -95,7 +105,7 @@ export default async function DashboardPage() {
         {renewals && <AtRiskList items={risk} />}
         {renewals && (
           <div className="space-y-4">
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 text-center shadow-sm"><p className="text-xs text-indigo-600">Total contract value at risk</p><p className="text-xl font-semibold text-slate-900">{formatMoney(valueAtRisk, renewals.currency)}</p></div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 text-center shadow-sm"><p className="text-xs text-indigo-600">Total contract value at risk</p><p className="text-xl font-semibold text-slate-900">{formatMoney(valueAtRisk, renewals.currency)}</p><p className="mt-1 text-[10px] leading-tight text-slate-400">{AT_RISK_NOTE}</p></div>
             <CategoryDonut data={cats} title="Top 3 contract categories" />
           </div>
         )}

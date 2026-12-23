@@ -70,7 +70,7 @@ export default async function ContractsPage({ searchParams }: { searchParams: Pr
         {card("Ending in 90 days", ending, qs("ENDING"), ending ? "border-red-300" : "")}
       </div>
       <div className="flex flex-wrap gap-6 rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm">
-        <span className="text-slate-600">Active contract value per year:</span>
+        <span className="text-slate-600">Signed (active) contract value per year:</span>
         {years.map((y, i) => <span key={y}><b>{y}</b> {formatMoney(totals[i], ccy)}</span>)}
         {missingRate > 0 && <span className="text-xs text-amber-700">Some contracts in other currencies are left out (no exchange rate yet).</span>}
       </div>

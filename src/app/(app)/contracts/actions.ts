@@ -95,8 +95,9 @@ export async function contractAction(fd: FormData) {
   if (!c) redirect("/contracts");
   const manage = canManageContracts(user, c.companyId);
   const go = (q: Record<string, string>) => redirect(`/contracts/${id}?${new URLSearchParams(q)}`);
-  const done = (msg: string) => { revalidatePath("/contracts"); revalidatePath("/dashboard"); go({ msg }); };
-  const fail = (error: string) => go({ error });
+  const TAB: Record<string, string> = { upload: "documents", from_template: "documents", share: "documents", revoke_share: "documents", approve: "approvals", reject: "approvals", send_signature: "approvals", resend_signature: "approvals", cancel_signature: "approvals", activate: "approvals", comment: "activity", clause_reviews: "items" };
+  const done = (msg: string) => { revalidatePath("/contracts"); revalidatePath("/dashboard"); go(TAB[op] ? { tab: TAB[op], msg } : { msg }); };
+  const fail = (error: string) => go(TAB[op] ? { tab: TAB[op], error } : { error });
   const set = (data: Parameters<typeof db.contract.update>[0]["data"]) => db.contract.update({ where: { id }, data });
 
   switch (op) {

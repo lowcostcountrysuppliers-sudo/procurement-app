@@ -17,7 +17,8 @@ async function loadShare(token: string) {
 // Public: a supplier or Legal reviewer uploads their edited version through the secret link.
 export async function uploadSharedVersion(fd: FormData) {
   const token = String(fd.get("token") ?? "");
-  const back = (q: string) => redirect(`/share/c/${token}?${q}`);
+  const typed = String(fd.get("name") ?? "").trim().slice(0, 100);
+  const back = (q: string) => redirect(`/share/c/${token}?${q}${typed ? `&n=${encodeURIComponent(typed)}` : ""}`);
   const share = await loadShare(token);
   if (!share) return back("error=closed");
   if (share.mode === "pdf") return back(`error=${encodeURIComponent("This link is for review only. Please send your comments below.")}`);
@@ -49,7 +50,8 @@ export async function uploadSharedVersion(fd: FormData) {
 // Public: the supplier agrees the latest version.
 export async function agreeSharedVersion(fd: FormData) {
   const token = String(fd.get("token") ?? "");
-  const back = (q: string) => redirect(`/share/c/${token}?${q}`);
+  const typed = String(fd.get("name") ?? "").trim().slice(0, 100);
+  const back = (q: string) => redirect(`/share/c/${token}?${q}${typed ? `&n=${encodeURIComponent(typed)}` : ""}`);
   const share = await loadShare(token);
   if (!share || share.role !== "supplier" || !["DRAFT", "NEGOTIATION", "REJECTED"].includes(share.contract.status)) return back("error=closed");
   const name = String(fd.get("name") ?? "").trim().slice(0, 100);
@@ -74,7 +76,8 @@ export async function agreeSharedVersion(fd: FormData) {
 // Public: a comment from the supplier or Legal.
 export async function commentShared(fd: FormData) {
   const token = String(fd.get("token") ?? "");
-  const back = (q: string) => redirect(`/share/c/${token}?${q}`);
+  const typed = String(fd.get("name") ?? "").trim().slice(0, 100);
+  const back = (q: string) => redirect(`/share/c/${token}?${q}${typed ? `&n=${encodeURIComponent(typed)}` : ""}`);
   const share = await loadShare(token);
   if (!share) return back("error=closed");
   const name = String(fd.get("name") ?? "").trim().slice(0, 100);
