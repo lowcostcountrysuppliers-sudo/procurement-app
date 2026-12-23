@@ -59,7 +59,8 @@ export default async function ContractsPage({ searchParams }: { searchParams: Pr
           {canManageContracts(user) && <Link href="/contracts/new" className="rounded-md bg-blue-700 px-3 py-2 text-sm font-medium text-white hover:bg-blue-800">New contract</Link>}
         </div>
       </div>
-      <div className="grid gap-3 sm:grid-cols-4 lg:grid-cols-7">
+      <div className="grid gap-3 sm:grid-cols-4 lg:grid-cols-8">
+        {card("All contracts", counts.reduce((t, c) => t + c._count, 0), "/contracts", !status ? "border-blue-300" : "")}
         {card("Draft", n("DRAFT") + n("REJECTED"), qs("DRAFT"))}
         {card("In negotiation", n("NEGOTIATION"), qs("NEGOTIATION"))}
         {card("Agreed, to approve", n("AGREED"), qs("AGREED"))}

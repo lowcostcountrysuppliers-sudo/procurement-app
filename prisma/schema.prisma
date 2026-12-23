@@ -32,6 +32,7 @@ model Tenant {
   contracts      Contract[]
   contractTypes  ContractType[]
   contractTemplates ContractTemplate[]
+  contractClauses   ContractClause[]
 }
 
 // A legal entity inside a tenant, e.g. "Acme Ltd (UK)" and "Acme GmbH".
@@ -647,6 +648,8 @@ model ContractTemplate {
   name      String
   body      String
   terms     Json     @default("[]") // [{label, type, help, required, options}] for the {Terms} in the body
+  clauseIds Json? // ordered clause ids when the template is built from the clause library; body is then composed from them
+  intro     String? // text before the first clause (clause-built templates)
   isActive  Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -710,6 +713,7 @@ model Contract {
   items         ContractItem[]
   comments      ContractComment[]
   signers       ContractSigner[]
+  clauseReviews ContractClauseReview[]
   type          ContractType?     @relation(fields: [typeId], references: [id])
   supplier      Supplier          @relation(fields: [supplierId], references: [id])
   category      Category?         @relation(fields: [categoryId], references: [id])
@@ -840,4 +844,36 @@ model ContractSigner {
   contract Contract @relation(fields: [contractId], references: [id], onDelete: Cascade)
 
   @@index([contractId])
+}
+
+// Clause library: each clause is written once and reused in templates.
+model ContractClause {
+  id        String   @id @default(cuid())
+  tenantId  String
+  title     String
+  body      String
+  terms     Json     @default("[]") // default settings for the {Terms} it uses
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+}
+
+// Status of each clause during negotiation of one contract.
+model ContractClauseReview {
+  id         String   @id @default(cuid())
+  contractId String
+  title      String
+  status     String // agreed | ours | theirs | open
+  comment    String?
+  byName     String
+  updatedAt  DateTime @updatedAt
+
+  contract Contract @relation(fields: [contractId], references: [id], onDelete: Cascade)
+
+  @@unique([contractId, title])
 }

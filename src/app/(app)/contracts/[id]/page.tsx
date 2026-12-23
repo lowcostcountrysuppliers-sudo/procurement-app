@@ -4,7 +4,7 @@ import { requireUser, hasPermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { activeStep, canDecide, latestRound } from "@/lib/approvals";
 import {
-  approvalReadiness, asTermDefs, asTermValues, canManageContracts, canViewContracts, CONTRACT_STAGES, CONTRACT_STATUS_LABEL, CONTRACT_STATUS_STYLE, daysUntil, noticeDeadline, termKey,
+  approvalReadiness, asTermDefs, clauseTitles, CLAUSE_STATUS, asTermValues, canManageContracts, canViewContracts, CONTRACT_STAGES, CONTRACT_STATUS_LABEL, CONTRACT_STATUS_STYLE, daysUntil, noticeDeadline, termKey,
 } from "@/lib/contracts";
 import { APP_URL } from "@/lib/email";
 import { formatDate, formatMoney } from "@/lib/po";
@@ -43,14 +43,16 @@ export default async function ContractPage({ params, searchParams }: { params: P
       items: { orderBy: { sortOrder: "asc" } },
       comments: { orderBy: { createdAt: "desc" } },
       signers: { orderBy: { order: "asc" } },
+      clauseReviews: true,
     },
   });
   if (!c) notFound();
   const manage = canManageContracts(user, c.companyId);
-  const [tasks, templates, history] = await Promise.all([
+  const [tasks, templates, history, library] = await Promise.all([
     latestRound("CONTRACT", id),
     db.contractTemplate.findMany({ where: { tenantId: user.tenantId, isActive: true }, orderBy: { name: "asc" } }),
     db.auditLog.findMany({ where: { tenantId: user.tenantId, entityType: "Contract", entityId: id }, orderBy: { createdAt: "desc" }, take: 50 }),
+    db.contractClause.findMany({ where: { tenantId: user.tenantId, isActive: true }, orderBy: { sortOrder: "asc" }, select: { id: true, title: true } }),
   ]);
   const active = activeStep(tasks);
   const decide = c.status === "PENDING_APPROVAL" && active.some((t) => canDecide(user, t));
@@ -63,7 +65,11 @@ export default async function ContractPage({ params, searchParams }: { params: P
   const termDefs = asTermDefs(c.template?.terms);
   const termVals = asTermValues(c.terms);
   const termsFilled = termDefs.filter((d) => termVals[termKey(d.label)]?.trim()).length;
-  const ready = approvalReadiness(c, { versions: c.versions.length, latestVersion: latest?.versionNo ?? null, terms: termDefs, values: termVals });
+  const titles = clauseTitles(c.versions.find((v) => v.text)?.text ?? c.template?.body);
+  const review = new Map(c.clauseReviews.map((r) => [r.title, r]));
+  const openClauses = c.clauseReviews.filter((r) => ["ours", "theirs"].includes(r.status) && titles.includes(r.title)).map((r) => r.title);
+  const ready = approvalReadiness(c, { versions: c.versions.length, latestVersion: latest?.versionNo ?? null, terms: termDefs, values: termVals, openClauses });
+  const clauseEditable = manage && ["DRAFT", "NEGOTIATION", "AGREED", "REJECTED", "APPROVED"].includes(c.status);
   const beforeApproval = ["DRAFT", "NEGOTIATION", "AGREED", "REJECTED"].includes(c.status);
   const agreedLatest = (at: Date | null) => !!at && c.agreedVersionNo === latest?.versionNo;
   const stageIdx = CONTRACT_STAGES.findIndex((s) => (s.statuses as readonly string[]).includes(c.status));
@@ -72,7 +78,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
   const days = c.endDate ? daysUntil(c.endDate) : null;
   const fact = (label: string, value: React.ReactNode) => <div><dt className="text-xs uppercase tracking-wide text-slate-500">{label}</dt><dd className="mt-0.5 text-slate-900">{value || "—"}</dd></div>;
   const TABS: [string, string, number | null][] = [
-    ["overview", "Overview", null], ["items", "Terms & items", c.items.length || null], ["documents", "Documents", c.versions.length || null],
+    ["overview", "Overview", null], ["items", "Clauses, terms & items", titles.length || null], ["documents", "Documents", c.versions.length || null],
     ["approvals", "Approvals & signature", null], ["activity", "Activity", c.comments.length || null],
   ];
 
@@ -229,6 +235,53 @@ export default async function ContractPage({ params, searchParams }: { params: P
 
       {tab === "items" && (
         <div className="space-y-5">
+          <section className={`${card} space-y-3 text-sm`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-semibold text-slate-900">Clauses</h2>
+                <p className="text-slate-600">{titles.length ? `${titles.length} clauses in the latest version. Mark each one during negotiation; open clauses block approval.` : "No clause headings found. Create the document from a clause template, or add clauses below."}</p>
+              </div>
+              {openClauses.length > 0 && <span className="rounded-full bg-orange-50 px-2.5 py-0.5 text-xs font-medium text-orange-700">{openClauses.length} open</span>}
+            </div>
+            {titles.length > 0 && (
+              <form action={contractAction}>
+                <input type="hidden" name="id" value={id} /><input type="hidden" name="op" value="clause_reviews" />
+                <table className="w-full">
+                  <thead><tr className="border-b border-slate-200 text-left text-xs text-slate-500"><th className="py-2">Clause</th><th className="py-2">Status</th><th className="py-2">Comment</th></tr></thead>
+                  <tbody>
+                    {titles.map((t) => {
+                      const r = review.get(t);
+                      return (
+                        <tr key={t} className="border-b border-slate-100 last:border-0">
+                          <td className="py-1.5 pr-3 font-medium text-slate-800"><input type="hidden" name="title" value={t} />{t}</td>
+                          <td className="py-1.5 pr-3">{clauseEditable ? <select name="status" defaultValue={r?.status ?? "open"} aria-label={`Status of ${t}`} className={ic}>{Object.entries(CLAUSE_STATUS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select> : <span className={`rounded-full px-2 py-0.5 text-xs ${CLAUSE_STATUS[r?.status ?? "open"].cls}`}>{CLAUSE_STATUS[r?.status ?? "open"].label}</span>}</td>
+                          <td className="py-1.5">{clauseEditable ? <input name="comment" defaultValue={r?.comment ?? ""} aria-label={`Comment on ${t}`} className={`${ic} w-full`} /> : <span className="text-slate-600">{r?.comment}</span>}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+                {clauseEditable && <button className={`${btn} mt-2`}>Save clause status</button>}
+              </form>
+            )}
+            {clauseEditable && (
+              <div className="grid gap-3 border-t border-slate-100 pt-3 lg:grid-cols-2">
+                <form action={contractAction} className="space-y-2 rounded-xl bg-slate-50 p-3">
+                  <input type="hidden" name="id" value={id} /><input type="hidden" name="op" value="add_clause" />
+                  <p className="font-medium text-slate-800">Add a clause from the library</p>
+                  <div className="flex gap-2"><select name="clauseId" required aria-label="Library clause" className={`${ic} flex-1`}><option value="">Choose a clause…</option>{library.map((l) => <option key={l.id} value={l.id}>{l.title}</option>)}</select><button className={btn}>Add clause</button></div>
+                </form>
+                <form action={contractAction} className="space-y-2 rounded-xl border-2 border-dashed border-blue-200 p-3">
+                  <input type="hidden" name="id" value={id} /><input type="hidden" name="op" value="add_clause" />
+                  <p className="font-medium text-slate-800">+ Blank clause (write any missing clause)</p>
+                  <input name="title" required placeholder="Title, e.g. Warranty" aria-label="Blank clause title" className={`${ic} w-full`} />
+                  <textarea name="text" required rows={3} placeholder="Clause text" aria-label="Blank clause text" className={`${ic} block w-full`} />
+                  <button className={btn}>Add to contract</button>
+                </form>
+                <p className="text-xs text-slate-500 lg:col-span-2">Each added clause creates a new version of the contract text. You can also upload your own Word file in Documents, without using clauses.</p>
+              </div>
+            )}
+          </section>
           <section className={`${card} text-sm`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -299,7 +352,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
                   <input name="leadTimeDays" placeholder="Days" aria-label="New item lead time" className={`${ic} text-right`} />
                   <input name="validUntil" type="date" aria-label="New item valid until" className={ic} />
                   <input name="notes" placeholder="Notes" aria-label="New item notes" className={ic} />
-                  <button className={primary}>Add</button>
+                  <button className={primary}>Add item</button>
                 </form>
                 <form action={importItems} className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
                   <input type="hidden" name="id" value={id} />

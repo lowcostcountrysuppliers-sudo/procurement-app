@@ -81,7 +81,9 @@ export async function commentShared(fd: FormData) {
   const text = String(fd.get("text") ?? "").trim().slice(0, 3000);
   if (!name) return back("error=name");
   if (!text) return back(`error=${encodeURIComponent("Please write your comment.")}`);
-  await db.contractComment.create({ data: { contractId: share.contractId, source: share.role, byName: name, text } });
+  const clause = String(fd.get("clause") ?? "").trim().slice(0, 150);
+  await db.contractComment.create({ data: { contractId: share.contractId, source: share.role, byName: name, text: clause ? `[${clause}] ${text}` : text } });
+  if (clause) await db.contractClauseReview.upsert({ where: { contractId_title: { contractId: share.contractId, title: clause } }, create: { contractId: share.contractId, title: clause, status: "ours", comment: `${name}: ${text}`.slice(0, 1000), byName: name }, update: { status: "ours", comment: `${name}: ${text}`.slice(0, 1000), byName: name } });
   await emailContractComment(share.contractId, name, share.role, text);
   back("commented=1");
 }

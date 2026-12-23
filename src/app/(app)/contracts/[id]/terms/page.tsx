@@ -12,7 +12,7 @@ export default async function TermsPage({ params, searchParams }: { params: Prom
   const user = await requireUser();
   const { id } = await params;
   const sp = await searchParams;
-  const c = await db.contract.findFirst({ where: { id, tenantId: user.tenantId }, include: { template: true, supplier: true, company: true, owner: true } });
+  const c = await db.contract.findFirst({ where: { id, tenantId: user.tenantId }, include: { template: true, supplier: true, company: true, owner: true, type: true, category: true, paymentTerm: true } });
   if (!c) notFound();
   const defs = asTermDefs(c.template?.terms);
   const vals = asTermValues(c.terms);

@@ -121,7 +121,7 @@ export function valueInYear(c: { annualValue: unknown; totalValue: unknown; star
 export function fillTemplate(body: string, vals: Record<string, string>) {
   return body.replace(/\{([^{}]+)\}/g, (m, key: string) => vals[key.trim().toLowerCase()] ?? m);
 }
-export const PLACEHOLDERS = ["Supplier", "Supplier address", "Company", "Contract name", "Contract number", "Start date", "End date", "Value", "Annual value", "Currency", "Notice days", "Owner", "Today"];
+export const PLACEHOLDERS = ["Supplier", "Supplier address", "Company", "Contract name", "Contract number", "Contract type", "Category", "Effective date", "Start date", "End date", "Value", "Annual value", "Currency", "Payment terms", "Incoterm", "Notice days", "Owner", "Today"];
 
 // Whole days from now until a date (negative = past).
 export const daysUntil = (d: Date) => Math.ceil((d.getTime() - Date.now()) / 86_400_000);
@@ -161,7 +161,7 @@ export const asTermValues = (v: unknown): Record<string, string> =>
 export function approvalReadiness(c: {
   typeId: string | null; currencyCode: string; startDate: Date | null; endDate: Date | null; evergreen: boolean; totalValue: unknown; annualValue: unknown;
   status: ContractStatus; agreedVersionNo: number | null; supplierAgreedAt: Date | null; buyerAgreedAt: Date | null;
-}, o: { versions: number; latestVersion: number | null; terms: TermDef[]; values: Record<string, string> }) {
+}, o: { versions: number; latestVersion: number | null; terms: TermDef[]; values: Record<string, string>; openClauses?: string[] }) {
   const missingTerms = o.terms.filter((t) => t.required && !o.values[termKey(t.label)]?.trim()).map((t) => t.label);
   const agreed = !!(c.supplierAgreedAt && c.buyerAgreedAt && c.agreedVersionNo && c.agreedVersionNo === o.latestVersion);
   return [
@@ -170,6 +170,7 @@ export function approvalReadiness(c: {
     { label: "Contract value (total or per year)", ok: Number(c.totalValue) > 0 || Number(c.annualValue) > 0 },
     { label: "Contract document added", ok: o.versions > 0 },
     { label: missingTerms.length ? `Contract terms filled in (missing: ${missingTerms.slice(0, 4).join(", ")}${missingTerms.length > 4 ? "…" : ""})` : "Contract terms filled in", ok: !missingTerms.length },
+    ...(o.openClauses?.length ? [{ label: `Clauses accepted (open: ${o.openClauses.slice(0, 3).join(", ")}${o.openClauses.length > 3 ? "…" : ""})`, ok: false }] : []),
     { label: c.supplierAgreedAt && !agreed ? "Both sides agree the latest version (a newer version came in after agreement)" : "Supplier and your company agree the final version", ok: agreed },
   ];
 }
@@ -179,7 +180,8 @@ export async function contractReadiness(id: string) {
   const c = await db.contract.findUniqueOrThrow({ where: { id }, include: { template: true } });
   const latest = await db.contractVersion.findFirst({ where: { contractId: id }, orderBy: { versionNo: "desc" }, select: { versionNo: true } });
   const versions = await db.contractVersion.count({ where: { contractId: id } });
-  return approvalReadiness(c, { versions, latestVersion: latest?.versionNo ?? null, terms: asTermDefs(c.template?.terms), values: asTermValues(c.terms) });
+  const open = await db.contractClauseReview.findMany({ where: { contractId: id, status: { in: ["ours", "theirs"] } }, select: { title: true } });
+  return approvalReadiness(c, { versions, latestVersion: latest?.versionNo ?? null, terms: asTermDefs(c.template?.terms), values: asTermValues(c.terms), openClauses: open.map((x) => x.title) });
 }
 
 
@@ -193,7 +195,7 @@ export function termValuesForText(defs: TermDef[], vals: Record<string, string>)
   return out;
 }
 
-type FullContract = Prisma.ContractGetPayload<{ include: { supplier: true; company: true; owner: true } }>;
+type FullContract = Prisma.ContractGetPayload<{ include: { supplier: true; company: true; owner: true } }> & { type?: { name: string } | null; category?: { name: string } | null; paymentTerm?: { name: string } | null };
 export function builtInValues(c: FullContract) {
   const addr = [c.supplier.addressLine1, c.supplier.city, c.supplier.countryCode].filter(Boolean).join(", ");
   return {
@@ -201,6 +203,17 @@ export function builtInValues(c: FullContract) {
     "contract number": c.number, "start date": formatDate(c.startDate), "end date": c.evergreen ? "no fixed end date" : formatDate(c.endDate),
     value: formatMoney(c.totalValue, c.currencyCode), "annual value": formatMoney(c.annualValue, c.currencyCode), currency: c.currencyCode,
     "notice days": c.noticeDays == null ? "" : String(c.noticeDays), owner: c.owner.name, today: formatDate(new Date()),
+    "contract type": c.type?.name ?? "", category: c.category?.name ?? "", "effective date": formatDate(c.startDate),
+    "payment terms": c.paymentTerm?.name ?? "", incoterm: c.incoterm ? `${c.incoterm}${c.incotermPlace ? ` ${c.incotermPlace}` : ""}` : "",
   } as Record<string, string>;
 }
 
+
+// Clause headings ("# 1. Scope") of a contract text.
+export const clauseTitles = (text: string | null | undefined) => (text ?? "").split("\n").filter((l) => /^#{1,3} /.test(l)).map((l) => l.replace(/^#+ /, "").trim());
+export const CLAUSE_STATUS: Record<string, { label: string; cls: string }> = {
+  open: { label: "Not reviewed", cls: "bg-slate-100 text-slate-600" },
+  agreed: { label: "✓ Agreed", cls: "bg-green-50 text-green-700" },
+  ours: { label: "Needs our acceptance", cls: "bg-orange-50 text-orange-700" },
+  theirs: { label: "Needs supplier's acceptance", cls: "bg-violet-50 text-violet-700" },
+};

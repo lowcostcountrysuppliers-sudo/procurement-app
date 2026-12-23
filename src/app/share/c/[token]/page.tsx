@@ -1,4 +1,5 @@
 import { db } from "@/lib/db";
+import { clauseTitles } from "@/lib/contracts";
 import { formatDate } from "@/lib/po";
 import { agreeSharedVersion, commentShared, uploadSharedVersion } from "../../actions";
 
@@ -16,7 +17,7 @@ export default async function SharedContractPage({ params, searchParams }: { par
   const sp = await searchParams;
   const share = token.length > 20 ? await db.contractShare.findUnique({
     where: { token },
-    include: { contract: { include: { company: true, supplier: true, versions: { orderBy: { versionNo: "desc" }, select: { versionNo: true, byName: true, createdAt: true, fileName: true, note: true } }, comments: { orderBy: { createdAt: "desc" }, take: 20 } } } },
+    include: { contract: { include: { company: true, supplier: true, versions: { orderBy: { versionNo: "desc" }, select: { versionNo: true, byName: true, createdAt: true, fileName: true, note: true, text: true } }, comments: { orderBy: { createdAt: "desc" }, take: 20 } } } },
   }) : null;
   const box = "mx-auto mt-10 max-w-2xl rounded-2xl border border-slate-200 bg-white p-6 shadow-sm";
   if (!share || share.revokedAt) return <div className={box}><h1 className="text-lg font-semibold">This link is no longer active.</h1><p className="mt-2 text-sm text-slate-600">Please ask the sender for a new link.</p></div>;
@@ -86,6 +87,7 @@ export default async function SharedContractPage({ params, searchParams }: { par
           <form action={commentShared} className="space-y-2 rounded-xl border border-slate-200 p-4">
             {step(++n, "Comments or questions")}
             <input type="hidden" name="token" value={token} />
+            {clauseTitles(latest?.text).length > 0 && <select name="clause" aria-label="Clause" className={input}><option value="">General comment (not about one clause)</option>{clauseTitles(latest?.text).map((t) => <option key={t} value={t}>Clause: {t}</option>)}</select>}
             <textarea name="text" rows={3} required placeholder="Write your comment…" aria-label="Comment" className={input} />
             <input name="name" required placeholder="Your name" aria-label="Your name for comment" defaultValue={share.recipientName ?? ""} className={input} />
             <button className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Send comment</button>

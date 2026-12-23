@@ -52,7 +52,8 @@ export default async function PoPage({ params, searchParams }: { params: Promise
     <div className="max-w-5xl space-y-5">
       <Link href="/purchase-orders" className="text-sm text-blue-700 hover:underline">← Purchase orders</Link>
       <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-2xl font-semibold text-slate-900">{po.number}</h1>
+        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-blue-600 text-lg font-semibold text-white">{po.supplier.name.slice(0, 1).toUpperCase()}</span>
+        <div><h1 className="text-2xl font-semibold text-slate-900">{po.number}</h1><p className="text-sm text-slate-600">{po.supplier.name}</p></div>
         <span className="text-sm text-slate-500">Version {po.version}</span>
         <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${PO_STATUS_STYLE[po.status]}`}>{PO_STATUS_LABEL[po.status]}</span>
         <span className="ml-auto text-lg font-semibold text-slate-900">{formatMoney(po.netTotal, po.currencyCode)} <span className="text-sm font-normal text-slate-500">net</span></span>
@@ -60,6 +61,29 @@ export default async function PoPage({ params, searchParams }: { params: Promise
       {sp.msg && <p className="rounded-md bg-green-50 px-3 py-2 text-sm text-green-700">{sp.msg}</p>}
       {sp.error && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{sp.error}</p>}
       {po.status === "REJECTED" && po.rejectedReason && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">Rejected: {po.rejectedReason}</p>}
+      {po.status !== "CANCELLED" && (() => {
+        const stages = [["Draft", ["DRAFT", "REJECTED"]], ["Approval", ["PENDING_APPROVAL"]], ["Approved", ["APPROVED"]], ["Sent", ["SENT"]], ["Confirmed", ["ACKNOWLEDGED"]], ["Closed", ["CLOSED"]]] as const;
+        const idx = stages.findIndex(([, st]) => (st as readonly string[]).includes(po.status));
+        return (
+          <ol className="grid grid-cols-6 gap-1 text-center text-xs">
+            {stages.map(([label], i) => (
+              <li key={label}>
+                <div className={`h-1.5 rounded-full ${i < idx ? "bg-green-500" : i === idx ? (po.status === "REJECTED" ? "bg-red-500" : "bg-blue-600") : "bg-slate-200"}`} />
+                <span className={`mt-1 block ${i === idx ? "font-semibold text-slate-900" : "text-slate-500"}`}>{i < idx ? "✓ " : ""}{label}</span>
+              </li>
+            ))}
+          </ol>
+        );
+      })()}
+      {(() => {
+        const next = po.status === "DRAFT" ? (manage ? "Check the lines and submit it. Small orders are approved automatically." : null)
+          : po.status === "REJECTED" ? (manage ? "Change it and submit it again." : null)
+          : po.status === "PENDING_APPROVAL" ? (decide ? "Your approval is needed." : `Waiting for approval${active[0] ? ` by ${active[0].label}` : ""}.`)
+          : po.status === "APPROVED" ? (manage ? "Approved. Send it to the supplier." : "Approved, waiting to be sent to the supplier.")
+          : po.status === "SENT" ? `Waiting for the supplier to confirm${po.ackDueDate ? ` by ${formatDate(po.ackDueDate)}` : ""}.`
+          : po.status === "ACKNOWLEDGED" ? "Confirmed by the supplier. Close it when everything is delivered." : null;
+        return next ? <div className="rounded-2xl border border-blue-100 bg-gradient-to-r from-blue-50 to-indigo-50 px-5 py-3 text-sm text-slate-800"><span className="mr-2 font-semibold text-blue-800">Next step</span>{next}</div> : null;
+      })()}
 
       <div className="flex flex-wrap gap-2">
         {manage && (po.status === "DRAFT" || po.status === "REJECTED") && <Link href={`/purchase-orders/${id}/edit`} className={btn}>Edit</Link>}

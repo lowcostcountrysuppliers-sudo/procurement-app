@@ -462,3 +462,58 @@ export async function saveTemplateTerms(formData: FormData) {
   revalidatePath(path);
   back(path, { saved: `Terms of ${tpl.name}` });
 }
+
+// ---- Clause library ----
+export async function saveClause(formData: FormData) {
+  const user = await requireAdmin();
+  const path = "/settings/clauses";
+  const { recomposeTemplates } = await import("@/lib/clauses");
+  const id = String(formData.get("id") ?? "");
+  const title = String(formData.get("title") ?? "").trim().slice(0, 150);
+  const body = String(formData.get("body") ?? "").trim().slice(0, 50_000);
+  const sortOrder = Math.round(Number(formData.get("sortOrder") ?? 0)) || 0;
+  if (title.length < 2) return back(path, { error: "A clause needs a title." });
+  if (id) {
+    const old = await db.contractClause.findFirst({ where: { id, tenantId: user.tenantId } });
+    if (!old) return back(path, { error: "Clause not found." });
+    await db.contractClause.update({ where: { id }, data: { title, body, sortOrder, isActive: formData.get("isActive") === "on" } });
+  } else {
+    const max = await db.contractClause.aggregate({ where: { tenantId: user.tenantId }, _max: { sortOrder: true } });
+    await db.contractClause.create({ data: { tenantId: user.tenantId, title, body, sortOrder: sortOrder || (max._max.sortOrder ?? 0) + 10 } });
+  }
+  await recomposeTemplates(user.tenantId);
+  await audit({ tenantId: user.tenantId, userId: user.id, action: id ? "contract_clause.updated" : "contract_clause.created", entityType: "ContractClause", details: { title } });
+  revalidatePath(path); revalidatePath("/settings/contract-types");
+  back(path, { saved: title });
+}
+
+// A template built from clauses of the library (in the order given).
+export async function saveClauseTemplate(formData: FormData) {
+  const user = await requireAdmin();
+  const path = "/settings/contract-types";
+  const { getClauses, recomposeTemplates } = await import("@/lib/clauses");
+  const name = String(formData.get("name") ?? "").trim().slice(0, 150);
+  const typeId = String(formData.get("typeId") ?? "") || null;
+  const intro = String(formData.get("intro") ?? "").trim().slice(0, 10_000) || null;
+  if (name.length < 2) return back(path, { error: "Give the template a name." });
+  if (typeId && !(await db.contractType.count({ where: { id: typeId, tenantId: user.tenantId } }))) return back(path, { error: "Contract type not found." });
+  const clauses = await getClauses(user.tenantId);
+  const chosen = clauses.filter((c) => formData.get(`clause_${c.id}`) === "on")
+    .map((c) => ({ id: c.id, order: Number(formData.get(`order_${c.id}`)) || c.sortOrder }))
+    .sort((a, b) => a.order - b.order).map((c) => c.id);
+  if (!chosen.length) return back(path, { error: "Tick at least one clause." });
+  const id = String(formData.get("id") ?? "");
+  let tplId = id;
+  if (id) {
+    const old = await db.contractTemplate.findFirst({ where: { id, tenantId: user.tenantId } });
+    if (!old) return back(path, { error: "Template not found." });
+    if (formData.get("delete") === "on") { await db.contractTemplate.update({ where: { id }, data: { isActive: false } }); revalidatePath(path); return back(path, { saved: `${name} removed` }); }
+    await db.contractTemplate.update({ where: { id }, data: { name, typeId, intro, clauseIds: chosen } });
+  } else {
+    tplId = (await db.contractTemplate.create({ data: { tenantId: user.tenantId, name, typeId, intro, clauseIds: chosen, body: "" } })).id;
+  }
+  await recomposeTemplates(user.tenantId, tplId);
+  await audit({ tenantId: user.tenantId, userId: user.id, action: id ? "contract_template.updated" : "contract_template.created", entityType: "ContractTemplate", details: { name, clauses: chosen.length } });
+  revalidatePath(path);
+  back(path, { saved: name });
+}

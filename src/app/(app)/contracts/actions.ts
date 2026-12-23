@@ -80,7 +80,7 @@ async function clearAgreement(c: { id: string; status: string }) {
 }
 
 async function templateText(contractId: string, body: string, tx: typeof db | Parameters<Parameters<typeof db.$transaction>[0]>[0] = db) {
-  const c = await tx.contract.findUniqueOrThrow({ where: { id: contractId }, include: { supplier: true, company: true, owner: true, template: true } });
+  const c = await tx.contract.findUniqueOrThrow({ where: { id: contractId }, include: { supplier: true, company: true, owner: true, template: true, type: true, category: true, paymentTerm: true } });
   return fillTemplate(body, { ...termValuesForText(asTermDefs(c.template?.terms), asTermValues(c.terms)), ...builtInValues(c) });
 }
 
@@ -287,6 +287,41 @@ export async function contractAction(fd: FormData) {
       await set({ status: "APPROVED" });
       await log(user, id, "signature_cancelled");
       return done("Signing cancelled. The contract is approved and can be sent for signature again.");
+    }
+    case "add_clause": {
+      if (!manage) return fail("You cannot change this contract.");
+      if (!["DRAFT", "NEGOTIATION", "AGREED", "REJECTED", "APPROVED"].includes(c.status)) return fail("Clauses cannot be added now.");
+      let title = String(fd.get("title") ?? "").trim().slice(0, 150), body = String(fd.get("text") ?? "").trim().slice(0, 20_000);
+      const clauseId = String(fd.get("clauseId") ?? "");
+      if (clauseId) {
+        const cl = await db.contractClause.findFirst({ where: { id: clauseId, tenantId: user.tenantId } });
+        if (!cl) return fail("Choose a clause.");
+        title = cl.title; body = cl.body;
+      }
+      if (!title || !body) return fail("A clause needs a title and its text.");
+      const latest = await db.contractVersion.findFirst({ where: { contractId: id }, orderBy: { versionNo: "desc" } });
+      if (latest && !latest.text) return fail("The latest version is a PDF, so a clause cannot be added to it. Upload the Word file first.");
+      const { clauseTitles } = await import("@/lib/contracts");
+      const n = clauseTitles(latest?.text).length + 1;
+      const filled = await templateText(id, `# ${n}. ${title}\n${body}`);
+      const v = await addVersion(id, { source: "clause", byName: user.name, byUserId: user.id, text: `${latest?.text ? `${latest.text}\n\n` : ""}${filled}`, note: `Clause added: ${title}` });
+      await clearAgreement(c);
+      await log(user, id, "clause_added", { title, version: v.versionNo });
+      revalidatePath(`/contracts/${id}`);
+      return go({ tab: "items", msg: `Clause “${title}” added as version ${v.versionNo}.` });
+    }
+    case "clause_reviews": {
+      if (!manage) return fail("Not allowed.");
+      const titles = fd.getAll("title").map(String).slice(0, 100);
+      for (const [i, title] of titles.entries()) {
+        const status = String(fd.getAll("status")[i] ?? "open");
+        const comment = String(fd.getAll("comment")[i] ?? "").trim().slice(0, 1000) || null;
+        if (!["open", "agreed", "ours", "theirs"].includes(status)) continue;
+        await db.contractClauseReview.upsert({ where: { contractId_title: { contractId: id, title } }, create: { contractId: id, title, status, comment, byName: user.name }, update: { status, comment, byName: user.name } });
+      }
+      await log(user, id, "clauses_reviewed");
+      revalidatePath(`/contracts/${id}`);
+      return redirect(`/contracts/${id}?tab=items&msg=${encodeURIComponent("Clause status saved.")}`);
     }
     case "reopen": {
       if (!manage || !["ENDED", "TERMINATED"].includes(c.status)) return fail("Not allowed.");
