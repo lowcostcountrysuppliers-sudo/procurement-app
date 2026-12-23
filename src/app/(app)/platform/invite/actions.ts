@@ -25,6 +25,7 @@ async function emailInvitation(i: CustomerInvitation, from: { name: string; emai
       `${nameCase(from.name)} invites ${i.companyName} to try our purchasing software free for ${i.trialDays} days. No payment card is needed.`,
       `Included in your trial: ${modules.join(", ")}.`,
       "Click the button, choose a password, and your company is ready. The trial starts on the day you sign up.",
+      "You will be the company admin: you manage the settings, add your colleagues and choose what each of them can do.",
       `This invitation is valid until ${formatDate(i.expiresAt)}. If you have a question, just reply to this email.`,
     ],
     button: { label: "Start the free trial", url: `${APP_URL}/signup?invite=${i.token}` },
