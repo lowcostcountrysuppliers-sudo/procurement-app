@@ -22,7 +22,7 @@ export async function emailContractApprovers(id: string) {
   const by = await db.user.findUnique({ where: { id: c.createdById }, select: { name: true } });
   await Promise.all(users.map((u) => sendMail({
     to: u.email, subject: `Approval needed: contract ${c.number} · ${c.supplier.name}`,
-    lines: [`Hello ${nameCase(u.name)},`, `${by ? nameCase(by.name) : "A colleague"} asks for your approval of contract ${c.number} "${c.name}" with ${c.supplier.name}, total value ${formatMoney(c.totalValue, c.currencyCode)}.`, "Open it to read the latest version and approve or reject."],
+    lines: [`Hello ${nameCase(u.name)},`, `${by ? nameCase(by.name) : "A colleague"} asks for your approval of contract ${c.number} "${c.name}" with ${c.supplier.name}${c.totalValue != null ? `, total value ${formatMoney(c.totalValue, c.currencyCode)}` : ""}.`, "Open it to read the latest version and approve or reject."],
     button: open(c.id), closing: `${c.company.name} purchasing`,
   })));
 }
