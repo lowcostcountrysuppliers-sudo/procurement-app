@@ -1,5 +1,6 @@
 "use server";
 
+import { after } from "next/server";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
@@ -43,7 +44,7 @@ export async function uploadSharedVersion(fd: FormData) {
     data: { agreedVersionNo: null, supplierAgreedAt: null, supplierAgreedBy: null, buyerAgreedAt: null, buyerAgreedById: null, ...(c.status !== "REJECTED" ? { status: "NEGOTIATION", approvedAt: null } : {}) },
   });
   await audit({ tenantId: c.tenantId, action: "contract.version_received", entityType: "Contract", entityId: c.id, details: { version: v.versionNo, by: name, role: share.role, warning } });
-  await emailVersionReceived(c.id, v.versionNo, name, share.role, note);
+  after(() => emailVersionReceived(c.id, v.versionNo, name, share.role, note));
   back("uploaded=1");
 }
 
@@ -69,7 +70,7 @@ export async function agreeSharedVersion(fd: FormData) {
     },
   });
   await audit({ tenantId: c.tenantId, action: "contract.supplier_agreed", entityType: "Contract", entityId: c.id, details: { version: versionNo, by: name } });
-  await emailSupplierAgreed(c.id, versionNo, name, buyerOk);
+  after(() => emailSupplierAgreed(c.id, versionNo, name, buyerOk));
   back("agreed=1");
 }
 
@@ -87,6 +88,6 @@ export async function commentShared(fd: FormData) {
   const clause = String(fd.get("clause") ?? "").trim().slice(0, 150);
   await db.contractComment.create({ data: { contractId: share.contractId, source: share.role, byName: name, text: clause ? `[${clause}] ${text}` : text } });
   if (clause) await db.contractClauseReview.upsert({ where: { contractId_title: { contractId: share.contractId, title: clause } }, create: { contractId: share.contractId, title: clause, status: "ours", comment: `${name}: ${text}`.slice(0, 1000), byName: name }, update: { status: "ours", comment: `${name}: ${text}`.slice(0, 1000), byName: name } });
-  await emailContractComment(share.contractId, name, share.role, text);
+  after(() => emailContractComment(share.contractId, name, share.role, text));
   back("commented=1");
 }

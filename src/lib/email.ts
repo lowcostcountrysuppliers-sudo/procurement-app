@@ -27,7 +27,7 @@ export function nameCase(s: string) {
 }
 
 // closing: who signs the email (default "Procurement team"); false when the lines already sign it.
-export type Mail = { to: string | string[]; subject: string; lines: string[]; button?: { label: string; url: string }; replyTo?: string; fromName?: string; closing?: string | false };
+export type Mail = { retryNo?: number; to: string | string[]; subject: string; lines: string[]; button?: { label: string; url: string }; replyTo?: string; fromName?: string; closing?: string | false };
 
 // Plain, readable emails: a few paragraphs and one button. Never throws: an email
 // problem must not stop the user's action. Returns false when nothing was sent.
@@ -57,7 +57,24 @@ ${closing.map((l) => `<p style="margin:0 0 12px">${esc(l).replace(/\n/g, "<br>")
       const temporary = /ENOTFOUND|EAI_AGAIN|ECONNRESET|ETIMEDOUT|ECONNREFUSED|ESOCKET|ECONNECTION|EDNS/.test(`${code} ${e instanceof Error ? e.message : ""}`);
       if (temporary && attempt < 3) { await new Promise((r) => setTimeout(r, attempt * 3000)); continue; }
       console.error("Email failed:", m.subject, e instanceof Error ? e.message : e);
+      // Still a network problem: keep trying in the background for about an hour.
+      if (temporary && !m.retryNo) retryLater({ ...m, to }, 1);
       return false;
     }
   }
+}
+
+const RETRY_MINUTES = [1, 5, 15, 40];
+function retryLater(m: Mail, n: number) {
+  if (n > RETRY_MINUTES.length) return;
+  setTimeout(async () => {
+    const t = getTransport();
+    if (!t) return;
+    try {
+      await sendMail({ ...m, retryNo: n }).then((ok) => {
+        if (ok) console.log(`Email sent on retry ${n}:`, m.subject);
+        else retryLater(m, n + 1);
+      });
+    } catch { retryLater(m, n + 1); }
+  }, RETRY_MINUTES[n - 1] * 60_000).unref?.();
 }

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { canManageContracts, canViewContracts, CONTRACT_STATUS_LABEL, CONTRACT_STATUS_STYLE, getContractTypes, noticeDeadline, valueInYear, daysUntil, daysFromNow } from "@/lib/contracts";
+import { canManageContracts, canViewContracts, contractVisibleWhere, PREPARING_STATUSES, CONTRACT_STATUS_LABEL, CONTRACT_STATUS_STYLE, getContractTypes, noticeDeadline, valueInYear, daysUntil, daysFromNow } from "@/lib/contracts";
 import { formatDate, formatMoney, toCompanyCurrency } from "@/lib/po";
 import type { ContractStatus, Prisma } from "@/generated/prisma/client";
 
@@ -11,7 +11,7 @@ export default async function ContractsPage({ searchParams }: { searchParams: Pr
   if (!canViewContracts(user)) return <p className="text-slate-600">You do not have access to contracts.</p>;
   const { q = "", status = "", type = "", owner = "" } = await searchParams;
   const companyIds = [...new Set(user.memberships.map((m) => m.companyId))];
-  const base: Prisma.ContractWhereInput = { tenantId: user.tenantId, companyId: { in: companyIds } };
+  const base: Prisma.ContractWhereInput = { tenantId: user.tenantId, companyId: { in: companyIds }, AND: [(await contractVisibleWhere(user)) as Prisma.ContractWhereInput] };
   const soon = daysFromNow(90);
   const where: Prisma.ContractWhereInput = {
     ...base,
@@ -47,6 +47,7 @@ export default async function ContractsPage({ searchParams }: { searchParams: Pr
       <p className="text-2xl font-semibold text-slate-900">{value}</p><p className="text-sm text-slate-600">{label}</p>
     </Link>
   );
+  const manageAll = canManageContracts(user);
   const qs = (s: string) => `/contracts?status=${s}`;
   const owners = new Map(rows.flatMap((r) => [[r.owner.id, r.owner.name], ...(r.businessOwner ? [[r.businessOwner.id, r.businessOwner.name] as const] : [])]));
 
@@ -61,9 +62,9 @@ export default async function ContractsPage({ searchParams }: { searchParams: Pr
       </div>
       <div className="grid gap-3 sm:grid-cols-4 lg:grid-cols-8">
         {card("All contracts", counts.reduce((t, c) => t + c._count, 0), "/contracts", !status ? "border-blue-300" : "")}
-        {card("Draft", n("DRAFT") + n("REJECTED"), qs("DRAFT"))}
-        {card("In negotiation", n("NEGOTIATION"), qs("NEGOTIATION"))}
-        {card("Agreed, to approve", n("AGREED"), qs("AGREED"))}
+        {manageAll && card("Draft", n("DRAFT") + n("REJECTED"), qs("DRAFT"))}
+        {manageAll && card("In negotiation", n("NEGOTIATION"), qs("NEGOTIATION"))}
+        {manageAll && card("Agreed, to approve", n("AGREED"), qs("AGREED"))}
         {card("In approval", n("PENDING_APPROVAL"), qs("PENDING_APPROVAL"), n("PENDING_APPROVAL") ? "border-amber-300" : "")}
         {card("To sign / signing", n("APPROVED") + n("SIGNING"), qs("APPROVED"))}
         {card("Active", n("ACTIVE"), qs("ACTIVE"))}
@@ -77,7 +78,7 @@ export default async function ContractsPage({ searchParams }: { searchParams: Pr
       <form className="flex flex-wrap gap-2">
         <input name="q" defaultValue={q} placeholder="Search name, number, supplier, owner, category, item…" aria-label="Search" className="min-w-56 flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm" />
         <select name="type" defaultValue={type} aria-label="Type" className="rounded-md border border-slate-300 px-3 py-2 text-sm"><option value="">All types</option>{types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
-        <select name="status" defaultValue={status} aria-label="Status" className="rounded-md border border-slate-300 px-3 py-2 text-sm"><option value="">All statuses</option>{Object.entries(CONTRACT_STATUS_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}<option value="ENDING">Ending in 90 days</option></select>
+        <select name="status" defaultValue={status} aria-label="Status" className="rounded-md border border-slate-300 px-3 py-2 text-sm"><option value="">All statuses</option>{Object.entries(CONTRACT_STATUS_LABEL).filter(([k]) => manageAll || !(PREPARING_STATUSES as readonly string[]).includes(k)).map(([k, l]) => <option key={k} value={k}>{l}</option>)}<option value="ENDING">Ending in 90 days</option></select>
         <select name="owner" defaultValue={owner} aria-label="Owner" className="rounded-md border border-slate-300 px-3 py-2 text-sm"><option value="">All owners</option><option value="me">My contracts</option>{[...owners].map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
         <button className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm hover:bg-slate-50">Filter</button>
       </form>

@@ -2,7 +2,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { canViewContracts } from "@/lib/contracts";
+import { canViewContracts, contractVisibleWhere } from "@/lib/contracts";
+import type { Prisma } from "@/generated/prisma/client";
 import { compareText } from "@/lib/contract-files";
 import { formatDate } from "@/lib/po";
 
@@ -11,7 +12,7 @@ export default async function ComparePage({ params, searchParams }: { params: Pr
   if (!canViewContracts(user)) notFound();
   const { id } = await params;
   const sp = await searchParams;
-  const c = await db.contract.findFirst({ where: { id, tenantId: user.tenantId }, include: { versions: { orderBy: { versionNo: "asc" }, select: { versionNo: true, text: true, byName: true, createdAt: true } } } });
+  const c = await db.contract.findFirst({ where: { id, tenantId: user.tenantId, AND: [(await contractVisibleWhere(user)) as Prisma.ContractWhereInput] }, include: { versions: { orderBy: { versionNo: "asc" }, select: { versionNo: true, text: true, byName: true, createdAt: true } } } });
   if (!c) notFound();
   const withText = c.versions.filter((v) => v.text);
   const b = withText.find((v) => v.versionNo === Number(sp.b)) ?? withText.at(-1);

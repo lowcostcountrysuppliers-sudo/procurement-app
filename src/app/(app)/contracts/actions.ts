@@ -1,12 +1,13 @@
 "use server";
 
+import { after } from "next/server";
 import { randomBytes } from "node:crypto";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { requireUser, type CurrentUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
-import { buildChain, cancelOpenTasks, decide, startApproval } from "@/lib/approvals";
+import { activeDeciders, buildChain, cancelOpenTasks, decide, startApproval } from "@/lib/approvals";
 import { contractReadiness, asTermDefs, asTermValues, builtInValues, termValuesForText, canManageContracts, contractSchema, fillTemplate, nextContractNumber, termKey } from "@/lib/contracts";
 import { INCOTERMS } from "@/lib/suppliers";
 import { composeBody, contractTermDefs } from "@/lib/clauses";
@@ -113,7 +114,7 @@ export async function contractAction(fd: FormData) {
   if (!c) redirect("/contracts");
   const manage = canManageContracts(user, c.companyId);
   const go = (q: Record<string, string>) => redirect(`/contracts/${id}?${new URLSearchParams(q)}`);
-  const TAB: Record<string, string> = { set_tc: "tc", upload: "documents", from_template: "documents", share: "documents", revoke_share: "documents", approve: "approvals", reject: "approvals", send_signature: "approvals", resend_signature: "approvals", cancel_signature: "approvals", activate: "approvals", comment: "activity", clause_reviews: "items" };
+  const TAB: Record<string, string> = { set_tc: "tc", upload: "documents", from_template: "documents", share: "documents", revoke_share: "documents", approve: "approvals", reject: "approvals", remind_approvers: "approvals", send_signature: "approvals", resend_signature: "approvals", cancel_signature: "approvals", activate: "approvals", comment: "activity", clause_reviews: "items" };
   const done = (msg: string) => { revalidatePath("/contracts"); revalidatePath("/dashboard"); go(TAB[op] ? { tab: TAB[op], msg } : { msg }); };
   const fail = (error: string) => go(TAB[op] ? { tab: TAB[op], error } : { error });
   const set = (data: Parameters<typeof db.contract.update>[0]["data"]) => db.contract.update({ where: { id }, data });
@@ -135,7 +136,7 @@ export async function contractAction(fd: FormData) {
       await tx.contract.update({ where: { id }, data: { status: "PENDING_APPROVAL", submittedAt: new Date(), approvedAt: null, rejectedReason: null } });
     });
     await log(user, id, "submitted", { approvers: chain.map((s) => s.label) });
-    await emailContractApprovers(id);
+    after(() => emailContractApprovers(id));
     revalidatePath("/contracts"); revalidatePath("/dashboard");
     return go({ tab: "approvals", msg: `Sent for approval: ${[...new Set(chain.map((s) => s.label))].join(" → ")}.` });
   };
@@ -184,17 +185,25 @@ export async function contractAction(fd: FormData) {
       if (r.outcome === "REJECTED") {
         await set({ status: "REJECTED", rejectedReason: comment });
         await log(user, id, "rejected", { reason: comment, step: r.label });
-        await emailContractDecision(id, false, user.name, comment);
+        after(() => emailContractDecision(id, false, user.name, comment));
         return done("Rejected. The owner can change it and submit it again.");
       }
       await log(user, id, "approved", { step: r.label });
       if (r.outcome === "WAITING") {
-        await emailContractApprovers(id);
+        after(() => emailContractApprovers(id));
         return done("Your approval is recorded. The contract moves on to the next approver.");
       }
       await set({ status: "APPROVED", approvedAt: new Date() });
-      await emailContractDecision(id, true, user.name, null);
+      after(() => emailContractDecision(id, true, user.name, null));
       return done("Approved. When it is signed, mark it as active.");
+    }
+    case "remind_approvers": {
+      if (!manage || c.status !== "PENDING_APPROVAL") return fail("Not waiting for approval.");
+      const { users } = await activeDeciders("CONTRACT", id, c.createdById);
+      if (!users.length) return fail("Nobody can approve this step yet. Give a user this role in Settings → Users.");
+      after(() => emailContractApprovers(id));
+      await log(user, id, "approvers_reminded", { to: users.map((u) => u.email) });
+      return done(`Reminder emailed to ${users.map((u) => u.name).join(", ")}.`);
     }
     case "withdraw": {
       if (!manage || c.status !== "PENDING_APPROVAL") return fail("Nothing to withdraw.");

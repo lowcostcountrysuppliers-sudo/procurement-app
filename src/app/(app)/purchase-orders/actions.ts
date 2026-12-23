@@ -1,5 +1,6 @@
 "use server";
 
+import { after } from "next/server";
 import { randomBytes } from "node:crypto";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
@@ -152,7 +153,7 @@ export async function poAction(formData: FormData) {
         await tx.purchaseOrder.update({ where: { id }, data: { status: "PENDING_APPROVAL", submittedAt: new Date(), autoApproved: false, approvedById: null, approvedAt: null } });
       });
       await log("submitted", { approvers: chain.map((c) => c.label) });
-      await emailApprovers(id);
+      after(() => emailApprovers(id));
       return done(amount === null
         ? `Sent for approval (no exchange rate for ${po.currencyCode} → ${company.currencyCode}, so all amount tiers apply).`
         : `Sent for approval: ${[...new Set(chain.map((c) => c.label))].join(" → ")}.`);
@@ -167,18 +168,18 @@ export async function poAction(formData: FormData) {
       if (r.outcome === "REJECTED") {
         await db.purchaseOrder.update({ where: { id }, data: { status: "REJECTED", rejectedReason: comment } });
         await log("rejected", { reason: comment, step: r.label });
-        await emailDecision(id, false, user.name, comment);
+        after(() => emailDecision(id, false, user.name, comment));
         return done("Rejected. The buyer can edit and submit it again.");
       }
       await log("approved", { step: r.label });
       if (r.outcome === "WAITING") {
         // Only email when the PO moves to a new step; in an "all must approve" step the others already have it.
         const next = activeStep(await latestRound("PURCHASE_ORDER", id));
-        if (next[0] && next[0].stepNo !== r.stepNo) await emailApprovers(id);
+        if (next[0] && next[0].stepNo !== r.stepNo) after(() => emailApprovers(id));
         return done("Your approval is recorded. The PO moves on to the next approver.");
       }
       await db.purchaseOrder.update({ where: { id }, data: { status: "APPROVED", approvedAt: new Date(), approvedById: user.id } });
-      await emailDecision(id, true, user.name, null);
+      after(() => emailDecision(id, true, user.name, null));
       return done("Approved. All approvals are complete.");
     }
     case "send":

@@ -1,13 +1,13 @@
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth";
-import { canViewPOs } from "@/lib/po";
+import { canOpenPO } from "@/lib/po";
 import { PoDocument, loadPoDocument } from "@/components/po-document";
 import { PrintButton } from "../print-button";
 
 export default async function PrintPoPage({ params }: { params: Promise<{ id: string }> }) {
   const user = await requireUser();
   const { id } = await params;
-  const doc = canViewPOs(user) ? await loadPoDocument({ id, tenantId: user.tenantId }) : null;
+  const doc = (await canOpenPO(user, id)) ? await loadPoDocument({ id, tenantId: user.tenantId }) : null;
   if (!doc || !user.memberships.some((m) => m.companyId === doc.po.companyId)) notFound();
   return (
     <div className="min-h-screen bg-slate-100 py-6 print:bg-white print:py-0">

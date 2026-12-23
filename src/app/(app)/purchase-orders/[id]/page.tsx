@@ -1,9 +1,10 @@
 import Link from "next/link";
+import { SubmitButton } from "@/components/submit-button";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { requireUser, hasPermission } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { PO_STATUS_LABEL, PO_STATUS_STYLE, canViewPOs, formatDate, formatMoney } from "@/lib/po";
+import { PO_STATUS_LABEL, PO_STATUS_STYLE, canOpenPO, formatDate, formatMoney } from "@/lib/po";
 import { PoDocument, loadPoDocument } from "@/components/po-document";
 import { poAction } from "../actions";
 import { CopyButton } from "./copy-button";
@@ -17,15 +18,15 @@ function Op({ id, op, label, cls = btn, confirm }: { id: string; op: string; lab
   return (
     <form action={poAction} className="inline">
       <input type="hidden" name="id" value={id} /><input type="hidden" name="op" value={op} />
-      <button className={cls} title={confirm}>{label}</button>
+      <SubmitButton className={cls} title={confirm}>{label}</SubmitButton>
     </form>
   );
 }
 
 export default async function PoPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ msg?: string; error?: string }> }) {
   const user = await requireUser();
-  if (!canViewPOs(user)) return <p className="text-slate-600">You do not have access to purchase orders.</p>;
   const { id } = await params;
+  if (!(await canOpenPO(user, id))) return <p className="text-slate-600">You do not have access to purchase orders.</p>;
   const sp = await searchParams;
   const doc = await loadPoDocument({ id, tenantId: user.tenantId });
   if (!doc || !user.memberships.some((m) => m.companyId === doc.po.companyId)) notFound();
@@ -104,8 +105,8 @@ export default async function PoPage({ params, searchParams }: { params: Promise
         <form action={poAction} className="flex flex-wrap gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3">
           <input type="hidden" name="id" value={id} />
           <input name="reason" placeholder="Comment (required to reject)" className="min-w-60 flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm" />
-          <button name="op" value="reject" className="rounded-md border border-red-300 bg-white px-3 py-2 text-sm font-medium text-red-700">Reject</button>
-          <button name="op" value="approve" className="rounded-md bg-green-700 px-3 py-2 text-sm font-medium text-white hover:bg-green-800">Approve with comment</button>
+          <SubmitButton name="op" value="reject" className="rounded-md border border-red-300 bg-white px-3 py-2 text-sm font-medium text-red-700">Reject</SubmitButton>
+          <SubmitButton name="op" value="approve" className="rounded-md bg-green-700 px-3 py-2 text-sm font-medium text-white hover:bg-green-800">Approve with comment</SubmitButton>
         </form>
       )}
 

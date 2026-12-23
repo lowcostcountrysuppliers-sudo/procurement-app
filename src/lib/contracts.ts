@@ -37,6 +37,24 @@ export const SUGGESTED_CATEGORIES = [
 
 export const canViewContracts = (u: CurrentUser) => hasPermission(u, "contract.read") || hasPermission(u, "contract.manage");
 export const canManageContracts = (u: CurrentUser, companyId?: string) => hasPermission(u, "contract.manage", companyId);
+// Contracts still being prepared (draft, negotiation, agreed) are only for the people who manage contracts
+// and the contract's own owners. Approvers and viewers see them once they go for approval.
+export const PREPARING_STATUSES = ["DRAFT", "NEGOTIATION", "AGREED"] as const;
+// Approvers (Manager, Director, Legal) who may not read everything see only the contracts sent to them for approval.
+export async function contractVisibleWhere(u: CurrentUser) {
+  if (canManageContracts(u)) return {};
+  const mine = [{ ownerId: u.id }, { businessOwnerId: u.id }];
+  if (!hasPermission(u, "request.read.all")) {
+    const { db } = await import("@/lib/db");
+    const roleIds = u.memberships.map((m) => m.roleId);
+    const tasks = await db.approvalTask.findMany({
+      where: { tenantId: u.tenantId, docType: "CONTRACT", OR: [{ decidedById: u.id }, { userId: u.id }, { roleId: { in: roleIds } }, { userId: null, roleId: null }] },
+      select: { docId: true },
+    });
+    return { OR: [{ id: { in: [...new Set(tasks.map((t) => t.docId))] }, status: { notIn: [...PREPARING_STATUSES] } }, ...mine] };
+  }
+  return { OR: [{ status: { notIn: [...PREPARING_STATUSES] } }, ...mine] };
+}
 
 // The tenant's contract types; the default list is added the first time.
 export async function getContractTypes(tenantId: string, all = false) {

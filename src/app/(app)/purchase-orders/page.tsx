@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requireUser, hasPermission } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { PO_STATUSES, PO_STATUS_LABEL, PO_STATUS_STYLE, canViewPOs, formatDate, formatMoney, type PoStatusKey } from "@/lib/po";
+import { PO_STATUSES, PO_STATUS_LABEL, PO_STATUS_STYLE, canViewAllPOs, canViewPOs, myApprovalPoIds, formatDate, formatMoney, type PoStatusKey } from "@/lib/po";
 import type { Prisma } from "@/generated/prisma/client";
 
 const PAGE_SIZE = 50;
@@ -13,7 +13,7 @@ export default async function PurchaseOrdersPage({ searchParams }: { searchParam
   const { q = "", status = "", page = "1" } = await searchParams;
   const pageNo = Math.max(1, Number(page) || 1);
   const companyIds = [...new Set(user.memberships.map((m) => m.companyId))];
-  const base: Prisma.PurchaseOrderWhereInput = { tenantId: user.tenantId, companyId: { in: companyIds } };
+  const base: Prisma.PurchaseOrderWhereInput = { tenantId: user.tenantId, companyId: { in: companyIds }, ...(canViewAllPOs(user) ? {} : { id: { in: await myApprovalPoIds(user) } }) };
   const where: Prisma.PurchaseOrderWhereInput = { ...base };
   if ((PO_STATUSES as readonly string[]).includes(status)) where.status = status as PoStatusKey;
   else if (status !== "all") where.status = { notIn: ["CLOSED", "CANCELLED"] };

@@ -29,8 +29,27 @@ export const PO_STATUS_STYLE: Record<PoStatusKey, string> = {
   CANCELLED: "bg-slate-100 text-slate-400 line-through",
 };
 
-export const canViewPOs = (u: CurrentUser) =>
-  hasPermission(u, "po.manage") || hasPermission(u, "approval.decide") || hasPermission(u, "request.read.all");
+// Everyone's purchase orders: buyers and people who may read all orders.
+export const canViewAllPOs = (u: CurrentUser) => hasPermission(u, "po.manage") || hasPermission(u, "request.read.all");
+// The menu and list: approvers (Manager, Director, Legal) see only the orders routed to them.
+// Legal approves contracts only, so Legal users get no purchase order menu.
+const onlyLegal = (u: CurrentUser) => u.memberships.length > 0 && u.memberships.every((m) => m.role.key === "legal");
+export const canViewPOs = (u: CurrentUser) => canViewAllPOs(u) || (hasPermission(u, "approval.decide") && !onlyLegal(u));
+// Orders whose approval workflow has (or had) a step for this user: by name, by role, or "any approver".
+export async function myApprovalPoIds(u: CurrentUser) {
+  const { db } = await import("@/lib/db");
+  const roleIds = u.memberships.map((m) => m.roleId);
+  const tasks = await db.approvalTask.findMany({
+    where: { tenantId: u.tenantId, docType: "PURCHASE_ORDER", OR: [{ decidedById: u.id }, { userId: u.id }, { roleId: { in: roleIds } }, { userId: null, roleId: null }] },
+    select: { docId: true },
+  });
+  return [...new Set(tasks.map((t) => t.docId))];
+}
+export async function canOpenPO(u: CurrentUser, poId: string) {
+  if (canViewAllPOs(u)) return true;
+  if (!hasPermission(u, "approval.decide")) return false;
+  return (await myApprovalPoIds(u)).includes(poId);
+}
 
 const optText = (max = 200) =>
   z.string().trim().max(max).transform((v) => (v === "" ? null : v)).nullable().optional();

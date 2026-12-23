@@ -1,7 +1,7 @@
 import Link from "next/link";
-import { requireUser } from "@/lib/auth";
+import { hasPermission, requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { canViewPOs, formatDate, formatMoney } from "@/lib/po";
+import { canViewAllPOs, formatDate, formatMoney } from "@/lib/po";
 import { latestRoundsFor, myPendingTasks } from "@/lib/approvals";
 import { canManageContracts, canViewContracts } from "@/lib/contracts";
 import { atRisk, renewalItems, weekStart } from "@/lib/renewals";
@@ -21,7 +21,7 @@ export default async function DashboardPage() {
   const user = await requireUser();
   const companyIds = [...new Set(user.memberships.map((m) => m.companyId))];
   const po = { tenantId: user.tenantId, companyId: { in: companyIds } };
-  const showPOs = canViewPOs(user), showContracts = canViewContracts(user);
+  const showPOs = canViewAllPOs(user), showContracts = canViewContracts(user);
   const tasks = await myPendingTasks(user);
   const [poDocs, contractDocs, counts, suppliers, overdueAck, recent, activeContracts] = await Promise.all([
     db.purchaseOrder.findMany({ where: { id: { in: tasks.filter((t) => t.docType === "PURCHASE_ORDER").map((t) => t.docId) }, status: "PENDING_APPROVAL" }, include: { supplier: true, buyer: true }, orderBy: { submittedAt: "asc" }, take: 20 }),
@@ -58,7 +58,7 @@ export default async function DashboardPage() {
           <h1 className="text-3xl font-light text-slate-900">{greet}, {user.name.split(" ")[0]}</h1>
         </div>
         <div className="flex gap-2">
-          {showPOs && <Link href="/purchase-orders/new" className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700">+ Purchase order</Link>}
+          {hasPermission(user, "po.manage") && <Link href="/purchase-orders/new" className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700">+ Purchase order</Link>}
           {showContracts && canManageContracts(user) && <Link href="/contracts/new" className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50">+ Contract</Link>}
         </div>
       </div>

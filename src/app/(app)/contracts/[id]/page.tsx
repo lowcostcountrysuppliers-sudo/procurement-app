@@ -1,11 +1,13 @@
 import { contractTermDefs, getClauses } from "@/lib/clauses";
+import { SubmitButton } from "@/components/submit-button";
+import type { Prisma } from "@/generated/prisma/client";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser, hasPermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { activeDeciders, activeStep, canDecide, latestRound } from "@/lib/approvals";
 import {
-  approvalReadiness, clauseTitles, CLAUSE_STATUS, asTermValues, canManageContracts, canViewContracts, CONTRACT_STAGES, CONTRACT_STATUS_LABEL, CONTRACT_STATUS_STYLE, daysUntil, noticeDeadline, termKey,
+  approvalReadiness, clauseTitles, CLAUSE_STATUS, asTermValues, canManageContracts, canViewContracts, contractVisibleWhere, CONTRACT_STAGES, CONTRACT_STATUS_LABEL, CONTRACT_STATUS_STYLE, daysUntil, noticeDeadline, termKey,
 } from "@/lib/contracts";
 import { APP_URL } from "@/lib/email";
 import { formatDate, formatMoney } from "@/lib/po";
@@ -24,7 +26,7 @@ function Op({ id, op, label, cls = btn, hint }: { id: string; op: string; label:
   return (
     <form action={contractAction} className="inline">
       <input type="hidden" name="id" value={id} /><input type="hidden" name="op" value={op} />
-      <button className={cls} title={hint}>{label}</button>
+      <SubmitButton className={cls} title={hint}>{label}</SubmitButton>
     </form>
   );
 }
@@ -35,7 +37,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
   const { id } = await params;
   const sp = await searchParams;
   const c = await db.contract.findFirst({
-    where: { id, tenantId: user.tenantId },
+    where: { id, tenantId: user.tenantId, AND: [(await contractVisibleWhere(user)) as Prisma.ContractWhereInput] },
     include: {
       supplier: true, type: true, category: true, owner: true, businessOwner: true, department: true, parent: true, template: true, paymentTerm: true, termsTemplate: true,
       children: { select: { id: true, number: true, name: true, status: true } },
@@ -500,15 +502,28 @@ export default async function ContractPage({ params, searchParams }: { params: P
 
       {tab === "approvals" && (
         <div className="space-y-5">
+          {manage && c.status === "PENDING_APPROVAL" && waitingFor.length > 0 && <div className="flex justify-end"><Op id={id} op="remind_approvers" label="Email the approvers again" cls="text-sm text-blue-700 hover:underline" hint="Sends the 'Approval needed' email again to the people who must approve now." /></div>}
           {tasks.length > 0 ? <ApprovalStepper tasks={tasks} names={names} title="Internal approval" waitingFor={c.status === "PENDING_APPROVAL" ? waitingFor : undefined} /> : <p className={`${card} text-sm text-slate-600`}>Not submitted for approval yet. {beforeApproval ? "First both sides agree the final version, then submit it." : ""}</p>}
           {decide && (
             <form action={contractAction} className="space-y-2 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm">
               <input type="hidden" name="id" value={id} />
-              <p className="font-medium text-amber-900">{active[0]?.stepNo === Math.max(...tasks.map((t) => t.stepNo)) ? "You are the last approver: your approval completes it." : "Your approval moves it to the next approver."} Please read the latest version in Documents first.</p>
+              <p className="font-medium text-amber-900">{active[0]?.stepNo === Math.max(...tasks.map((t) => t.stepNo)) ? "You are the last approver: your approval completes it." : "Your approval moves it to the next approver."} Please read the contract below first.</p>
+              {c.versions[0] && (
+                <div className="space-y-2 rounded-xl border border-amber-200 bg-white p-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                    <p className="text-sm font-medium text-slate-900">Contract to approve: version {c.versions[0].versionNo}{c.versions[0].fileName ? ` · ${c.versions[0].fileName}` : ""}</p>
+                    <span className="flex gap-3 text-sm">
+                      <a href={`/contracts/${id}/versions/${c.versions[0].versionNo}?as=pdf&view=1`} target="_blank" rel="noopener" className="text-blue-700 hover:underline">Open in new tab</a>
+                      <a href={`/contracts/${id}/versions/${c.versions[0].versionNo}`} className="text-blue-700 hover:underline">Download</a>
+                    </span>
+                  </div>
+                  <iframe src={`/contracts/${id}/versions/${c.versions[0].versionNo}?as=pdf&view=1`} title="Contract to approve" className="h-[70vh] w-full rounded-lg border border-slate-200" />
+                </div>
+              )}
               <div className="flex flex-wrap gap-2">
                 <input name="reason" placeholder="Comment (required to reject)" aria-label="Comment" className={`${ic} flex-1 bg-white`} />
-                <button name="op" value="reject" className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-red-700 hover:bg-red-50">Reject</button>
-                <button name="op" value="approve" className="rounded-lg bg-green-700 px-4 py-1.5 font-medium text-white hover:bg-green-800">Approve</button>
+                <SubmitButton name="op" value="reject" className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-red-700 hover:bg-red-50">Reject</SubmitButton>
+                <SubmitButton name="op" value="approve" className="rounded-lg bg-green-700 px-4 py-1.5 font-medium text-white hover:bg-green-800">Approve</SubmitButton>
               </div>
             </form>
           )}
