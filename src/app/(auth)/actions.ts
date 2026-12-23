@@ -7,7 +7,7 @@ import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { createSession, destroySession, getCurrentUser, hashPassword, verifyPassword } from "@/lib/auth";
 import { BUILT_IN_ROLES } from "@/lib/permissions";
-import { COUNTRIES, DEFAULT_TAX_CODES } from "@/lib/reference-data";
+import { COUNTRIES, CURRENCIES, DEFAULT_TAX_CODES } from "@/lib/reference-data";
 
 // `values` refills the form after an error, because React clears forms after a submit.
 export type FormState = { error?: string; values?: Record<string, string> } | undefined;
@@ -23,20 +23,21 @@ const signupSchema = z.object({
   password: z.string().min(10, "Password must be at least 10 characters"),
   companyName: z.string().trim().min(2, "Please enter your company name"),
   country: z.enum(COUNTRIES.map((c) => c.code) as [string, ...string[]]),
+  currency: z.string().optional(),
 });
 
 export async function signup(_prev: FormState, formData: FormData): Promise<FormState> {
   const raw = Object.fromEntries(formData) as Record<string, string>;
-  const values = { name: raw.name, email: raw.email, companyName: raw.companyName, country: raw.country };
+  const values = { name: raw.name, email: raw.email, companyName: raw.companyName, country: raw.country, currency: raw.currency };
   const parsed = signupSchema.safeParse(raw);
   if (!parsed.success) return { error: parsed.error.issues[0].message, values };
-  const { name, email, password, companyName, country } = parsed.data;
+  const { name, email, password, companyName, country, currency } = parsed.data;
 
   if (await db.user.findUnique({ where: { email } })) {
     return { error: "An account with this email already exists. Please log in.", values };
   }
 
-  const currencyCode = COUNTRIES.find((c) => c.code === country)!.currency;
+  const currencyCode = currency && CURRENCIES.some((c) => c.code === currency) ? currency : COUNTRIES.find((c) => c.code === country)!.currency;
   const passwordHash = await hashPassword(password);
 
   // One transaction: the customer account, its first company, the built-in roles,

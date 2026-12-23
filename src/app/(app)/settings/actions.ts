@@ -3,6 +3,7 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { CURRENCIES } from "@/lib/reference-data";
 import { requireUser, hasPermission, hashPassword } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
@@ -92,6 +93,7 @@ const companySchema = z.object({
   poPrefix: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{1,8}$/, "PO prefix: 1–8 letters or digits"),
   poApprovalLimit: z.coerce.number({ message: "Approval limit must be a number" }).min(0, "Approval limit cannot be negative"),
   deliveryReminderDays: z.coerce.number({ message: "Reminder days must be a number" }).int("Reminder days must be a whole number").min(0).max(60, "Reminder days: 0 to 60"),
+  currencyCode: z.enum(CURRENCIES.map((c) => c.code) as [string, ...string[]], { message: "Choose the main currency." }),
 });
 
 const LOGO_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif", "image/svg+xml"];
@@ -116,7 +118,7 @@ export async function saveCompany(formData: FormData) {
   }
   if (formData.get("removeLogo") === "on") Object.assign(data, { logo: null, logoMime: null });
   await db.company.update({ where: { id }, data });
-  await audit({ tenantId: user.tenantId, userId: user.id, action: "company.updated", entityType: "Company", entityId: id, details: { name: parsed.data.name, poApprovalLimit: parsed.data.poApprovalLimit } });
+  await audit({ tenantId: user.tenantId, userId: user.id, action: "company.updated", entityType: "Company", entityId: id, details: { name: parsed.data.name, poApprovalLimit: parsed.data.poApprovalLimit, currencyCode: parsed.data.currencyCode } });
   revalidatePath("/", "layout");
   redirect(`${path}&saved=${encodeURIComponent(parsed.data.name)}`);
 }

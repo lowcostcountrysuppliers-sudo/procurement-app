@@ -30,12 +30,14 @@ export function checkContractFile(f: FormDataEntryValue | null): File | string {
 
 // File to download for a version: the uploaded file, or a Word file made from template text.
 // mode: "pdf" gives a PDF; "locked"/"tracked" give a protected Word file.
-export async function versionDownload(v: { contractId?: string; versionNo: number; createdAt?: Date; data: Uint8Array | null; mime: string | null; fileName: string | null; text: string | null }, c: { id?: string; number: string; name: string }, mode: string = "edit") {
+export async function versionDownload(v: { contractId?: string; source?: string; versionNo: number; createdAt?: Date; data: Uint8Array | null; mime: string | null; fileName: string | null; text: string | null }, c: { id?: string; number: string; name: string }, mode: string = "edit") {
   const { fileResponse } = await import("@/lib/files");
   const { textToDocx, textToPdf, protectDocx, DOCX_MIME } = await import("@/lib/contract-files");
   const safe = `${c.number} ${c.name}`.replace(/[^\p{L}\p{N} ._-]/gu, "").slice(0, 80);
   const isPdf = !!v.fileName && /\.pdf$/i.test(v.fileName);
   const isDocx = !!v.fileName && /\.docx$/i.test(v.fileName);
+  const cid = c.id ?? v.contractId;
+  if (cid && v.text && !v.fileName) v = { ...v, text: await filledText(cid, v.text) };
   if (mode === "pdf" || isPdf) {
     if (isPdf && v.data) return fileResponse({ data: v.data, mime: "application/pdf", fileName: v.fileName! });
     return fileResponse({ data: await textToPdf(c.name, v.text ?? "", { subtitle: `${c.number} · version ${v.versionNo}`, head: (c.id ?? v.contractId) ? await contractPdfDetails((c.id ?? v.contractId)!, v.versionNo, v.createdAt) : undefined }), mime: "application/pdf", fileName: `${safe} v${v.versionNo}.pdf` });
@@ -82,4 +84,15 @@ export async function contractPdfDetails(contractId: string, versionNo: number, 
     details: details.filter(([, v]) => v),
     signSides: [{ label: "Buyer", name: buyerName }, { label: "Supplier", name: su.name }],
   };
+}
+
+// Our own generated text (template or library clauses) keeps {Terms} until output: fill them with the current answers.
+export async function filledText(contractId: string, text: string) {
+  if (!/\{[^{}]+\}/.test(text)) return text;
+  const { builtInValues, termValuesForText, fillTemplate, asTermValues } = await import("@/lib/contracts");
+  const { contractTermDefs } = await import("@/lib/clauses");
+  const c = await db.contract.findUnique({ where: { id: contractId }, include: { supplier: true, company: true, owner: true, template: true, type: true, category: true, paymentTerm: true } });
+  if (!c) return text;
+  const norm = text.replace(/\{([^{}]{1,120})\}/g, (_m, k: string) => `{${k.replace(/\s+/g, " ").trim()}}`);
+  return fillTemplate(norm, { ...termValuesForText(await contractTermDefs(c, norm), asTermValues(c.terms)), ...builtInValues(c) });
 }

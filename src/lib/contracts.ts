@@ -181,7 +181,9 @@ export async function contractReadiness(id: string) {
   const latest = await db.contractVersion.findFirst({ where: { contractId: id }, orderBy: { versionNo: "desc" }, select: { versionNo: true } });
   const versions = await db.contractVersion.count({ where: { contractId: id } });
   const open = await db.contractClauseReview.findMany({ where: { contractId: id, status: { in: ["ours", "theirs"] } }, select: { title: true } });
-  return approvalReadiness(c, { versions, latestVersion: latest?.versionNo ?? null, terms: asTermDefs(c.template?.terms), values: asTermValues(c.terms), openClauses: open.map((x) => x.title) });
+  const latestText = (await db.contractVersion.findFirst({ where: { contractId: id }, orderBy: { versionNo: "desc" }, select: { text: true } }))?.text;
+  const { contractTermDefs } = await import("@/lib/clauses");
+  return approvalReadiness(c, { versions, latestVersion: latest?.versionNo ?? null, terms: await contractTermDefs(c, latestText), values: asTermValues(c.terms), openClauses: open.map((x) => x.title) });
 }
 
 
@@ -210,6 +212,21 @@ export function builtInValues(c: FullContract) {
 
 
 // Clause headings ("# 1. Scope") of a contract text.
+// Split contract text into the part before the first heading and its "# " sections, and join it back (renumbering "N. ").
+export function splitSections(text: string) {
+  const lines = text.split("\n"); const pre: string[] = []; const sections: { title: string; body: string }[] = [];
+  for (const l of lines) {
+    if (/^#{1,3} /.test(l)) sections.push({ title: l.replace(/^#+ /, "").trim(), body: "" });
+    else if (sections.length) sections[sections.length - 1].body += (sections[sections.length - 1].body ? "\n" : "") + l;
+    else pre.push(l);
+  }
+  return { pre: pre.join("\n").trim(), sections: sections.map((x) => ({ ...x, body: x.body.trim() })) };
+}
+export function joinSections(pre: string, sections: { title: string; body: string }[]) {
+  const numbered = sections.every((x) => /^\d+\.\s/.test(x.title));
+  const parts = sections.map((x, i) => `# ${numbered ? x.title.replace(/^\d+\.\s*/, `${i + 1}. `) : x.title}\n${x.body}`);
+  return [pre, ...parts].filter((x) => x.trim()).join("\n\n");
+}
 export const clauseTitles = (text: string | null | undefined) => (text ?? "").split("\n").filter((l) => /^#{1,3} /.test(l)).map((l) => l.replace(/^#+ /, "").trim());
 export const CLAUSE_STATUS: Record<string, { label: string; cls: string }> = {
   open: { label: "Not reviewed", cls: "bg-slate-100 text-slate-600" },

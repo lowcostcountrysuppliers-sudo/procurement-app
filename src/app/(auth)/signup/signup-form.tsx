@@ -3,7 +3,7 @@
 import { useActionState } from "react";
 import { signup } from "../actions";
 import { Field, buttonClass } from "../ui";
-import { COUNTRIES } from "@/lib/reference-data";
+import { COUNTRIES, CURRENCIES } from "@/lib/reference-data";
 
 export function SignupForm() {
   const [state, action, pending] = useActionState(signup, undefined);
@@ -19,6 +19,14 @@ export function SignupForm() {
         <select name="country" defaultValue={v?.country ?? "GB"} className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 text-slate-900">
           {COUNTRIES.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
         </select>
+      </label>
+      <label className="block">
+        <span className="text-sm font-medium text-slate-700">Main currency</span>
+        <select name="currency" defaultValue={v?.currency ?? ""} className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 text-slate-900">
+          <option value="">Same as the country (e.g. TRY for Türkiye)</option>
+          {CURRENCIES.map((c) => <option key={c.code} value={c.code}>{c.code} – {c.name}</option>)}
+        </select>
+        <span className="mt-1 block text-xs text-slate-500">You can change it later in Settings → Company.</span>
       </label>
       {state?.error && <p className="text-sm text-red-700" role="alert">{state.error}</p>}
       <button className={buttonClass} disabled={pending}>{pending ? "Creating account…" : "Create account"}</button>

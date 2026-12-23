@@ -2,8 +2,9 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { asTermDefs, asTermValues, builtInValues, canManageContracts, termKey, TERM_TYPES } from "@/lib/contracts";
+import { asTermValues, builtInValues, canManageContracts, termKey, TERM_TYPES } from "@/lib/contracts";
 import { saveTerms } from "../../actions";
+import { contractTermDefs } from "@/lib/clauses";
 import { ContractPreview } from "../../contract-preview";
 
 const ic = "block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600";
@@ -14,7 +15,8 @@ export default async function TermsPage({ params, searchParams }: { params: Prom
   const sp = await searchParams;
   const c = await db.contract.findFirst({ where: { id, tenantId: user.tenantId }, include: { template: true, supplier: true, company: true, owner: true, type: true, category: true, paymentTerm: true } });
   if (!c) notFound();
-  const defs = asTermDefs(c.template?.terms);
+  const latest = await db.contractVersion.findFirst({ where: { contractId: id }, orderBy: { versionNo: "desc" }, select: { text: true } });
+  const defs = await contractTermDefs(c, latest?.text);
   const vals = asTermValues(c.terms);
   const canEdit = canManageContracts(user, c.companyId) && ["DRAFT", "NEGOTIATION", "AGREED", "REJECTED", "APPROVED"].includes(c.status);
   const filled = defs.filter((d) => vals[termKey(d.label)]?.trim()).length;

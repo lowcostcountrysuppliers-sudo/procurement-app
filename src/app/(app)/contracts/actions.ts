@@ -9,7 +9,7 @@ import { audit } from "@/lib/audit";
 import { buildChain, cancelOpenTasks, decide, startApproval } from "@/lib/approvals";
 import { contractReadiness, asTermDefs, asTermValues, builtInValues, termValuesForText, canManageContracts, contractSchema, fillTemplate, nextContractNumber, termKey } from "@/lib/contracts";
 import { INCOTERMS } from "@/lib/suppliers";
-import { composeBody } from "@/lib/clauses";
+import { composeBody, contractTermDefs } from "@/lib/clauses";
 import { addVersion, checkContractFile } from "@/lib/contract-versions";
 import { emailContractApprovers, emailContractDecision, emailShareLink } from "@/lib/contract-mail";
 import { toCompanyCurrency } from "@/lib/po";
@@ -377,7 +377,8 @@ export async function saveTerms(fd: FormData) {
   if (!c) redirect("/contracts");
   if (!canManageContracts(user, c.companyId)) redirect(`/contracts/${id}?error=${encodeURIComponent("You cannot change this contract.")}`);
   if (!["DRAFT", "NEGOTIATION", "AGREED", "REJECTED", "APPROVED"].includes(c.status)) redirect(`/contracts/${id}?error=${encodeURIComponent("The terms cannot be changed now.")}`);
-  const defs = asTermDefs(c.template?.terms);
+  const latestV = await db.contractVersion.findFirst({ where: { contractId: id }, orderBy: { versionNo: "desc" }, select: { text: true } });
+  const defs = await contractTermDefs(c, latestV?.text);
   const vals = asTermValues(c.terms);
   const before = JSON.stringify(vals);
   let bad: string | null = null;
@@ -526,4 +527,37 @@ export async function saveRenewal(fd: FormData) {
   await log(user, id, "renewal_decided", { decision, ...answers, extendedTo: extended?.toISOString().slice(0, 10) });
   revalidatePath("/contracts"); revalidatePath("/contracts/renewals"); revalidatePath("/dashboard");
   back({ msg: decision === "end" ? "Saved: let it end. Automatic renewal is switched off. Remember to send the written notice in time." : decision === "renew" ? `Saved: renew.${extended ? ` New end date: ${extended.toISOString().slice(0, 10)}.` : ""}` : "Saved: renegotiate. Start the new contract when ready." });
+}
+
+// Edit or remove one clause (section) of the latest version: saved as a new version.
+export async function editClause(fd: FormData) {
+  const user = await requireUser();
+  const id = String(fd.get("id") ?? "");
+  const n = Number(fd.get("n") ?? -1);
+  const c = await db.contract.findFirst({ where: { id, tenantId: user.tenantId } });
+  if (!c) redirect("/contracts");
+  const back = (e: string) => redirect(`/contracts/${id}/clause?n=${n}&error=${encodeURIComponent(e)}`);
+  if (!canManageContracts(user, c.companyId)) return back("You cannot change this contract.");
+  if (!["DRAFT", "NEGOTIATION", "AGREED", "REJECTED", "APPROVED"].includes(c.status)) return back("Clauses cannot be changed now.");
+  const latest = await db.contractVersion.findFirst({ where: { contractId: id }, orderBy: { versionNo: "desc" } });
+  if (!latest?.text || latest.fileName) return back("The latest version is an uploaded file. Edit the file and upload it again.");
+  if (Number(fd.get("versionNo")) !== latest.versionNo) return back("A newer version was added meanwhile. Please check the clause again.");
+  const { splitSections, joinSections } = await import("@/lib/contracts");
+  const { pre, sections } = splitSections(latest.text);
+  if (!sections[n]) return back("Clause not found.");
+  const old = sections[n].title;
+  let note: string;
+  if (fd.get("op") === "remove") {
+    sections.splice(n, 1); note = `Clause removed: ${old}`;
+  } else {
+    const title = String(fd.get("title") ?? "").trim().slice(0, 150), body = String(fd.get("body") ?? "").replace(/\r/g, "").trim().slice(0, 20_000);
+    if (!title || !body) return back("A clause needs a title and its text.");
+    if (title === old && body === sections[n].body) redirect(`/contracts/${id}?tab=items&msg=${encodeURIComponent("No changes.")}`);
+    sections[n] = { title, body }; note = `Clause edited: ${title}`;
+  }
+  const v = await addVersion(id, { source: "clause", byName: user.name, byUserId: user.id, text: joinSections(pre, sections), note });
+  await clearAgreement(c);
+  await log(user, id, "clause_edited", { title: old, version: v.versionNo, removed: fd.get("op") === "remove" });
+  revalidatePath(`/contracts/${id}`);
+  redirect(`/contracts/${id}?tab=items&msg=${encodeURIComponent(`${note} (version ${v.versionNo}).`)}`);
 }

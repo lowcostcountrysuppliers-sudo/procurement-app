@@ -1,11 +1,11 @@
-import { getClauses } from "@/lib/clauses";
+import { contractTermDefs, getClauses } from "@/lib/clauses";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser, hasPermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { activeStep, canDecide, latestRound } from "@/lib/approvals";
 import {
-  approvalReadiness, asTermDefs, clauseTitles, CLAUSE_STATUS, asTermValues, canManageContracts, canViewContracts, CONTRACT_STAGES, CONTRACT_STATUS_LABEL, CONTRACT_STATUS_STYLE, daysUntil, noticeDeadline, termKey,
+  approvalReadiness, clauseTitles, CLAUSE_STATUS, asTermValues, canManageContracts, canViewContracts, CONTRACT_STAGES, CONTRACT_STATUS_LABEL, CONTRACT_STATUS_STYLE, daysUntil, noticeDeadline, termKey,
 } from "@/lib/contracts";
 import { APP_URL } from "@/lib/email";
 import { formatDate, formatMoney } from "@/lib/po";
@@ -63,7 +63,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
   const open = !["ENDED", "TERMINATED"].includes(c.status);
   const editable = ["DRAFT", "REJECTED", "NEGOTIATION", "AGREED", "APPROVED", "ACTIVE"].includes(c.status);
   const latest = c.versions[0];
-  const termDefs = asTermDefs(c.template?.terms);
+  const termDefs = await contractTermDefs(c, latest?.text);
   const termVals = asTermValues(c.terms);
   const termsFilled = termDefs.filter((d) => termVals[termKey(d.label)]?.trim()).length;
   const titles = clauseTitles(c.versions.find((v) => v.text)?.text ?? c.template?.body);
@@ -260,7 +260,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
                       const r = review.get(t);
                       return (
                         <tr key={t} className="border-b border-slate-100 last:border-0">
-                          <td className="py-1.5 pr-3 font-medium text-slate-800"><input type="hidden" name="title" value={t} />{t}</td>
+                          <td className="py-1.5 pr-3 font-medium text-slate-800"><input type="hidden" name="title" value={t} />{t}{clauseEditable && latest?.text && !latest.fileName && <Link href={`/contracts/${id}/clause?n=${titles.indexOf(t)}`} className="ml-2 text-xs font-normal text-blue-700 hover:underline">Edit</Link>}</td>
                           <td className="py-1.5 pr-3">{clauseEditable ? <select name="status" defaultValue={r?.status ?? "open"} aria-label={`Status of ${t}`} className={ic}>{Object.entries(CLAUSE_STATUS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select> : <span className={`rounded-full px-2 py-0.5 text-xs ${CLAUSE_STATUS[r?.status ?? "open"].cls}`}>{CLAUSE_STATUS[r?.status ?? "open"].label}</span>}</td>
                           <td className="py-1.5">{clauseEditable ? <input name="comment" defaultValue={r?.comment ?? ""} aria-label={`Comment on ${t}`} className={`${ic} w-full`} /> : <span className="text-slate-600">{r?.comment}</span>}</td>
                         </tr>
@@ -293,7 +293,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="font-semibold text-slate-900">Contract terms</h2>
-                <p className="text-slate-600">{termDefs.length ? `${termsFilled} of ${termDefs.length} filled in, from template “${c.template?.name}”.` : "No terms: create the document from a template with {terms} to get them."}</p>
+                <p className="text-slate-600">{termDefs.length ? `${termsFilled} of ${termDefs.length} filled in${c.template ? `, from template “${c.template.name}”` : ""}.` : "No terms: create the document from a template with {terms} to get them."}</p>
               </div>
               {termDefs.length > 0 && <Link href={`/contracts/${id}/terms`} className={manage ? primary : btn}>{manage ? "Fill in / change terms" : "View terms"}</Link>}
             </div>

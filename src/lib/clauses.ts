@@ -1,6 +1,6 @@
 import "server-only";
 import { db } from "@/lib/db";
-import { asTermDefs, termsFromBody, type TermDef } from "@/lib/contracts";
+import { asTermDefs, asTermValues, termKey, termsFromBody, type TermDef } from "@/lib/contracts";
 
 type Def = { title: string; body: string; terms?: Partial<TermDef & { label: string }>[] };
 
@@ -56,4 +56,19 @@ export async function recomposeTemplates(tenantId: string, onlyTemplateId?: stri
     const defaults = [...asTermDefs(t.terms), ...used.flatMap((c) => asTermDefs(c.terms))];
     await db.contractTemplate.update({ where: { id: t.id }, data: { body: body || "(no clauses yet)", terms: termsFromBody(body, defaults) } });
   }
+}
+
+// The terms of one contract: its template's terms, plus any {Terms} in the latest text (e.g. from clauses added
+// from the library), plus terms already answered. Library clause settings (type, help) are reused.
+export async function contractTermDefs(c: { tenantId: string; terms: unknown; template: { terms: unknown } | null }, latestText: string | null | undefined): Promise<TermDef[]> {
+  const base = asTermDefs(c.template?.terms);
+  const keys = new Set(base.map((d) => termKey(d.label)));
+  const lib = (await db.contractClause.findMany({ where: { tenantId: c.tenantId }, select: { terms: true } })).flatMap((x) => asTermDefs(x.terms));
+  const libByKey = new Map(lib.map((d) => [termKey(d.label), d]));
+  const text = (latestText ?? "").replace(/\{([^{}]{1,120})\}/g, (_m, k: string) => `{${k.replace(/\s+/g, " ").trim()}}`);
+  const extra = termsFromBody(text, lib).filter((d) => !keys.has(termKey(d.label)));
+  extra.forEach((d) => keys.add(termKey(d.label)));
+  // Answered earlier but no longer in the text (e.g. its clause was removed): kept visible, never required.
+  const answered = Object.entries(asTermValues(c.terms)).filter(([k, v]) => !keys.has(k) && v.trim()).map(([k]) => ({ ...(libByKey.get(k) ?? { label: k.charAt(0).toUpperCase() + k.slice(1), type: "text" as const }), required: false }));
+  return [...base, ...extra, ...answered];
 }
