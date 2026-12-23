@@ -32,6 +32,7 @@ export function RuleForm({ action, value, companyId, docType, currency, roles, u
         <span>{currency}, up to</span>
         <input name="maxAmount" type="number" min={0} step="0.01" defaultValue={value.maxAmount} placeholder="no limit" aria-label="Up to amount" className={`${ic} w-28`} />
         <span>{currency}</span>
+        {docType === "CONTRACT" && <span className="w-full text-xs text-slate-400">Every contract needs approval, so you can leave the amounts empty to cover all contracts.</span>}
       </div>
       <div className="flex flex-wrap items-center gap-2 text-slate-700">
         <span>Only for category</span>
