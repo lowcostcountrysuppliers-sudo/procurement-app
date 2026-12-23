@@ -43,34 +43,33 @@ export function SignaturePanel({ contract: c, manage, signedVersionNo }: { contr
       )}
 
       {!manage && c.status === "APPROVED" && <p className="text-slate-600">The contract owner sends it for signature.</p>}
-      {!manage && !live.length && !["APPROVED", "SIGNING", "ACTIVE"].includes(c.status) && <p className="text-slate-500">After approval, the contract owner sends it for signature.</p>}
 
       {manage && c.status === "APPROVED" && (
-        <div className="grid gap-4 lg:grid-cols-2">
-          <form action={contractAction} className="space-y-2 rounded-xl border border-indigo-200 bg-indigo-50/50 p-4">
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+          <form action={contractAction} className="min-w-0 space-y-2 rounded-xl border border-indigo-200 bg-indigo-50/50 p-4">
             <input type="hidden" name="id" value={c.id} /><input type="hidden" name="op" value="send_signature" />
             <p className="font-medium text-indigo-900">✍ Send for e-signature</p>
             <p className="text-xs text-slate-600">Signers sign one after another, in this order. Each gets an email link and confirms with a code sent to their email.</p>
             {[0, 1, 2, 3].map((i) => (
-              <div key={i} className="grid grid-cols-[6.5rem_1fr_1fr_1fr] gap-1">
-                <select name={`s_side_${i}`} defaultValue={i === 1 || i === 3 ? "company" : "supplier"} aria-label={`Signer ${i + 1} side`} className={ic}><option value="supplier">Supplier</option><option value="company">Our company</option></select>
-                <input name={`s_name_${i}`} placeholder={i < 2 ? "Name" : "Name (optional)"} defaultValue={i === 1 ? c.owner.name : ""} aria-label={`Signer ${i + 1} name`} className={ic} />
-                <input name={`s_email_${i}`} type="email" placeholder="Email" defaultValue={i === 0 ? c.supplier.email ?? "" : i === 1 ? c.owner.email : ""} aria-label={`Signer ${i + 1} email`} className={ic} />
-                <input name={`s_title_${i}`} placeholder="Title, e.g. Director" aria-label={`Signer ${i + 1} title`} className={ic} />
+              <div key={i} className="grid grid-cols-2 gap-1 sm:grid-cols-[8.75rem_minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1fr)]">
+                <select name={`s_side_${i}`} defaultValue={i === 1 || i === 3 ? "company" : "supplier"} aria-label={`Signer ${i + 1} side`} className={`${ic} w-full min-w-0`}><option value="supplier">Supplier</option><option value="company">Our company</option></select>
+                <input name={`s_name_${i}`} placeholder={i < 2 ? "Name" : "Name (optional)"} defaultValue={i === 1 ? c.owner.name : ""} aria-label={`Signer ${i + 1} name`} className={`${ic} w-full min-w-0`} />
+                <input name={`s_email_${i}`} type="email" placeholder="Email" defaultValue={i === 0 ? c.supplier.email ?? "" : i === 1 ? c.owner.email : ""} aria-label={`Signer ${i + 1} email`} className={`${ic} w-full min-w-0`} />
+                <input name={`s_title_${i}`} placeholder="Title, e.g. Director" aria-label={`Signer ${i + 1} title`} className={`${ic} w-full min-w-0`} />
               </div>
             ))}
             <button className="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-700">Send for signature</button>
           </form>
-          <form action={contractAction} className="space-y-2 rounded-xl border border-slate-200 p-4">
+          <form action={contractAction} className="min-w-0 space-y-2 rounded-xl border border-slate-200 p-4">
             <input type="hidden" name="id" value={c.id} /><input type="hidden" name="op" value="activate" />
             <p className="font-medium text-slate-900">Or: signed on paper / another tool</p>
             <label className="block text-xs text-slate-600">Signed on<input type="date" name="signedAt" defaultValue={formatDate(new Date())} className={`${ic} mt-1 block`} /></label>
-            <label className="block text-xs text-slate-600">Signed copy (optional)<input type="file" name="file" accept=".pdf,.docx" className="mt-1 block text-sm" /></label>
+            <label className="block text-xs text-slate-600">Signed copy (optional)<input type="file" name="file" accept=".pdf,.docx" className="mt-1 block w-full max-w-full text-sm" /></label>
             <button className="rounded-lg border border-slate-300 px-3 py-2">Mark as signed and active</button>
           </form>
         </div>
       )}
-      {!live.length && !["APPROVED", "SIGNING", "ACTIVE"].includes(c.status) && <p className="text-slate-500">After approval you can send it for e-signature here.</p>}
+      {!live.length && !["APPROVED", "SIGNING", "ACTIVE"].includes(c.status) && <p className="text-slate-500">{manage ? "After approval you can send it for e-signature here." : "After approval, the contract owner sends it for signature."}</p>}
     </section>
   );
 }
