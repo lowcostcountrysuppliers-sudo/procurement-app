@@ -45,6 +45,26 @@ model Tenant {
   contractTemplates ContractTemplate[]
   contractClauses   ContractClause[]
   notices           SubscriptionNotice[]
+  invitation        CustomerInvitation?
+}
+
+// The platform owner invites a possible customer: trial length and modules are applied when they sign up.
+model CustomerInvitation {
+  id          String    @id @default(cuid())
+  companyName String
+  email       String
+  trialDays   Int
+  modulesOff  String[]  @default([])
+  token       String    @unique
+  expiresAt   DateTime
+  createdAt   DateTime  @default(now())
+  cancelledAt DateTime?
+  acceptedAt  DateTime?
+  tenantId    String?   @unique // the customer account created from it
+
+  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+
+  @@index([email])
 }
 
 // Emails sent about the end of a trial or paid period: each kind once per end date.

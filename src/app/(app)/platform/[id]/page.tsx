@@ -35,6 +35,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
     include: {
       companies: { orderBy: { createdAt: "asc" }, select: { id: true, name: true, countryCode: true, currencyCode: true } },
       users: { orderBy: { name: "asc" }, select: { id: true, name: true, email: true, isActive: true, lastLoginAt: true, memberships: { select: { role: { select: { name: true } } } } } },
+      invitation: { select: { createdAt: true } },
       _count: { select: { purchaseOrders: true, contracts: true, suppliers: true } },
     },
   });
@@ -56,7 +57,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
         {sub.endsAt && <span className="text-sm text-slate-600">{sub.daysLeft! < 0 ? `ended on ${formatDate(sub.endsAt)}` : `until ${formatDate(sub.endsAt)} (${sub.daysLeft} days left)`}</span>}
       </div>
       <p className="text-sm text-slate-600">
-        Joined {formatDate(t.createdAt)} · {t.companies.map((c) => `${c.name} (${c.countryCode}, ${c.currencyCode})`).join(", ")} · {t._count.purchaseOrders} POs, {t._count.contracts} contracts, {t._count.suppliers} suppliers · uploaded files: {formatMb(storage.get(id) ?? 0)}
+        Joined {formatDate(t.createdAt)}{t.invitation && " after your invitation"} · {t.companies.map((c) => `${c.name} (${c.countryCode}, ${c.currencyCode})`).join(", ")} · {t._count.purchaseOrders} POs, {t._count.contracts} contracts, {t._count.suppliers} suppliers · uploaded files: {formatMb(storage.get(id) ?? 0)}
       </p>
       {sub.state === "EXPIRED" && sub.endsAt && <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">This company is locked automatically on {formatDate(lockDate(sub.endsAt))}. To prevent that, extend the trial or enter a new paid period.</p>}
       {sub.state === "LOCKED" && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">Locked: nobody can sign in, because the period ended {LOCK_AFTER_DAYS} or more days ago. Extend the trial or enter a new paid period to open it again at once. All data is kept.</p>}

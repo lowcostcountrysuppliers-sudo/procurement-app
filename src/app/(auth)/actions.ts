@@ -6,7 +6,8 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { createSession, destroySession, getCurrentUser, hashPassword, verifyPassword } from "@/lib/auth";
-import { accessBlock, addMonths } from "@/lib/subscription";
+import { findInvitation } from "@/lib/invitations";
+import { accessBlock, addMonths, today } from "@/lib/subscription";
 import { BUILT_IN_ROLES } from "@/lib/permissions";
 import { COUNTRIES, CURRENCIES, DEFAULT_TAX_CODES } from "@/lib/reference-data";
 
@@ -30,6 +31,11 @@ const signupSchema = z.object({
 export async function signup(_prev: FormState, formData: FormData): Promise<FormState> {
   const raw = Object.fromEntries(formData) as Record<string, string>;
   const values = { name: raw.name, email: raw.email, companyName: raw.companyName, country: raw.country, currency: raw.currency };
+  // An invitation sets the email, the trial length and the modules; the visitor cannot change them.
+  const token = String(formData.get("invite") ?? "");
+  const invitation = await findInvitation(token ? { token } : { email: String(raw.email ?? "").trim().toLowerCase() });
+  if (token && !invitation) return { error: "This invitation is no longer valid. Please ask for a new one, or sign up without it.", values };
+  if (invitation) raw.email = values.email = invitation.email;
   const parsed = signupSchema.safeParse(raw);
   if (!parsed.success) return { error: parsed.error.issues[0].message, values };
   const { name, email, password, companyName, country, currency } = parsed.data;
@@ -44,7 +50,13 @@ export async function signup(_prev: FormState, formData: FormData): Promise<Form
   // One transaction: the customer account, its first company, the built-in roles,
   // default tax codes and the first admin user.
   const user = await db.$transaction(async (tx) => {
-    const tenant = await tx.tenant.create({ data: { name: companyName, trialEndsAt: addMonths(new Date(), 1) } });
+    const tenant = await tx.tenant.create({
+      data: {
+        name: companyName, modulesOff: invitation?.modulesOff ?? [],
+        trialEndsAt: invitation ? new Date(today().getTime() + invitation.trialDays * 86_400_000) : addMonths(new Date(), 1),
+      },
+    });
+    if (invitation) await tx.customerInvitation.update({ where: { id: invitation.id, acceptedAt: null }, data: { acceptedAt: new Date(), tenantId: tenant.id } });
     const company = await tx.company.create({
       data: { tenantId: tenant.id, name: companyName, countryCode: country, currencyCode },
     });

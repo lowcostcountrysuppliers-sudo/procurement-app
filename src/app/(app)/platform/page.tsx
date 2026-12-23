@@ -62,7 +62,10 @@ export default async function PlatformPage({ searchParams }: { searchParams: Pro
   return (
     <div className="max-w-6xl space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold text-slate-900">Platform</h1>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-2xl font-semibold text-slate-900">Platform</h1>
+          <Link href="/platform/invite" className="rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800">Invite a customer</Link>
+        </div>
         <p className="text-sm text-slate-600">All customers of your software. Only you can see this page. You see counts here, never a customer&apos;s orders or contracts.</p>
       </div>
 

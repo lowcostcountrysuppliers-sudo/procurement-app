@@ -5,15 +5,16 @@ import { signup } from "../actions";
 import { Field, buttonClass } from "../ui";
 import { COUNTRIES, CURRENCIES } from "@/lib/reference-data";
 
-export function SignupForm() {
+export function SignupForm({ invitation }: { invitation?: { token: string; email: string; companyName: string } }) {
   const [state, action, pending] = useActionState(signup, undefined);
   const v = state?.values;
   return (
     <form action={action} className="space-y-4" key={JSON.stringify(state?.values ?? {})}>
+      {invitation && <input type="hidden" name="invite" value={invitation.token} />}
       <Field label="Your name" name="name" defaultValue={v?.name} autoComplete="name" required />
-      <Field label="Work email" name="email" defaultValue={v?.email} type="email" autoComplete="email" required />
+      <Field label="Work email" name="email" defaultValue={v?.email ?? invitation?.email} readOnly={!!invitation} type="email" autoComplete="email" required />
       <Field label="Password (at least 10 characters)" name="password" type="password" autoComplete="new-password" minLength={10} required />
-      <Field label="Company name" name="companyName" defaultValue={v?.companyName} autoComplete="organization" required />
+      <Field label="Company name" name="companyName" defaultValue={v?.companyName ?? invitation?.companyName} autoComplete="organization" required />
       <label className="block">
         <span className="text-sm font-medium text-slate-700">Country</span>
         <select name="country" defaultValue={v?.country ?? "GB"} className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 text-slate-900">
