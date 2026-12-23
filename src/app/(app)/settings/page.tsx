@@ -13,6 +13,8 @@ const ITEMS: { href: string; title: string; text: string; module?: ModuleKey }[]
   { href: "/settings/tax-codes", title: "Tax codes", text: "VAT / KDV / sales tax rates used on purchase order lines.", module: "purchase_orders" },
   { href: "/settings/contract-types", title: "Contract types & templates", text: "NDA, supply agreements, SLA… and the templates that create first drafts.", module: "contracts" },
   { href: "/settings/clauses", title: "Clause library", text: "Standard contract clauses, written once and reused in templates. Add any missing clause.", module: "contracts" },
+  { href: "/settings/evaluation", title: "Vendor evaluation", text: "Criteria and weights, who scores them, colour limits and reminders.", module: "evaluations" },
+  { href: "/settings/questionnaires", title: "Supplier questionnaires", text: "Yes/No questions suppliers answer through an emailed link.", module: "evaluations" },
   { href: "/settings/categories", title: "Categories", text: "Purchasing categories with codes, used on suppliers and purchase orders." },
   { href: "/settings/payment-terms", title: "Payment terms", text: "Payment terms you can choose on suppliers and purchase orders." },
 ];

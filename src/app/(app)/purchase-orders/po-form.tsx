@@ -6,7 +6,7 @@ import { savePo, type PoFormState } from "./actions";
 type Opt = { value: string; label: string };
 export type PoFormData = {
   companies: { id: string; name: string; currencyCode: string; defaultShipTo: string; taxCodes: { id: string; label: string; rate: number }[] }[];
-  suppliers: { id: string; label: string; currencyCode: string; paymentTermId: string; incoterm: string; incotermPlace: string; termsTemplateId: string }[];
+  suppliers: { id: string; label: string; currencyCode: string; paymentTermId: string; incoterm: string; incotermPlace: string; termsTemplateId: string; warning?: string }[];
   currencies: Opt[];
   paymentTerms: Opt[];
   termsTemplates: { id: string; name: string; companyId: string; isDefault: boolean; body: string }[];
@@ -40,6 +40,7 @@ export function PoForm(p: PoFormData) {
   const [termsMode, setTermsMode] = useState(p.header.termsTemplateId ? p.header.termsTemplateId : p.header.termsText ? "custom" : "none");
   const set = (k: string, v: string) => setH((x) => ({ ...x, [k]: v }));
   const company = p.companies.find((c) => c.id === h.companyId) ?? p.companies[0];
+  const supplierWarning = p.suppliers.find((s) => s.id === h.supplierId)?.warning;
   const taxRate = (id: string) => company?.taxCodes.find((t) => t.id === id)?.rate ?? 0;
   const templates = p.termsTemplates.filter((t) => t.companyId === company?.id);
 
@@ -112,6 +113,7 @@ export function PoForm(p: PoFormData) {
         {inp("projectNo", "Project / sales order no.")}
         {inp("buyerPhone", "Buyer phone (printed)")}
         {sel("departmentId", "Department", p.departments.filter((d) => d.companyId === company?.id).map((d) => ({ value: d.id, label: d.name })), "—")}
+        {supplierWarning && <p role="status" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800 sm:col-span-3">⚠ {supplierWarning}</p>}
       </section>
 
       <section className="grid gap-4 rounded-xl border border-slate-200 bg-white p-5 sm:grid-cols-3">

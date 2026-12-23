@@ -7,13 +7,16 @@ import { canManageContracts, canViewContracts } from "@/lib/contracts";
 import { atRisk, renewalItems, weekStart } from "@/lib/renewals";
 import { contractValueSummary, valueByCategory } from "@/lib/contract-stats";
 import { ApprovalMini } from "@/components/approval-stepper";
+import { EvaluationTasks } from "./evaluation-tasks";
 import { AT_RISK_NOTE, AtRiskList, CategoryDonut, RenewalCalendar } from "@/components/renewal-calendar";
 
 const ACTION_LABEL: Record<string, string> = {
   "po.created": "Purchase order created", "po.submitted": "Purchase order sent for approval", "po.approved": "Purchase order approved", "po.rejected": "Purchase order rejected",
   "po.sent": "Purchase order sent to supplier", "po.acknowledged": "Supplier confirmed an order", "contract.created": "Contract created", "contract.submitted": "Contract sent for approval",
   "contract.approved": "Contract approved", "contract.agreed": "Contract agreed", "contract.supplier_agreed": "Supplier agreed a contract", "contract.signed": "Contract signed",
-  "contract.version_received": "New contract version from supplier", "contract.renewal_decided": "Renewal decided", "supplier.created": "Supplier added", "user.login": "Signed in", "contract.signer_signed": "A signer signed a contract", "contract.sent_for_signature": "Contract sent for signature",
+  "contract.version_received": "New contract version from supplier", "contract.renewal_decided": "Renewal decided", "supplier.created": "Supplier added", "supplier.audit_dates_changed": "Supplier audit dates changed", "supplier.audits_planned": "Supplier audits planned",
+  "evaluation.started": "Supplier evaluations started", "evaluation.scored": "Supplier scores submitted", "evaluation.finished": "Supplier evaluation finished", "evaluation.sent_to_supplier": "Evaluation result sent to supplier",
+  "questionnaire.sent": "Questionnaire sent to supplier", "questionnaire.answered": "Supplier answered a questionnaire", "improvement.created": "Improvement action added", "improvement.done": "Improvement action done", "user.login": "Signed in", "contract.signer_signed": "A signer signed a contract", "contract.sent_for_signature": "Contract sent for signature",
   "contract.shared": "Contract sent for review", "contract.terms_updated": "Contract variables updated", "contract.version_added": "New contract version", "contract.items_imported": "Contract items imported",
 };
 
@@ -101,6 +104,8 @@ export default async function DashboardPage() {
           ) : <p className="rounded-xl bg-green-50 px-3 py-3 text-sm text-green-700">✓ Nothing to approve right now.</p>}
         </section>
       )}
+
+      <EvaluationTasks user={user} />
 
       {renewals && <RenewalCalendar items={renewals.items} monday={monday} allHref="/contracts/renewals" nextRenewal={renewals.items.find((i) => i.keyDate >= monday)} />}
 

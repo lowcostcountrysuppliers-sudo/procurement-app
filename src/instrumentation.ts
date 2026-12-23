@@ -3,6 +3,7 @@
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs" || process.env.NEXT_PHASE === "phase-production-build") return;
   const { runDeliveryReminders, runContractReminders } = await import("@/lib/reminders");
+  const { runEvaluationReminders } = await import("@/lib/evaluation-mail");
   const { runSubscriptionNotices } = await import("@/lib/subscription-mail");
   const tick = async () => {
     const h = new Date().getUTCHours();
@@ -14,6 +15,12 @@ export async function register() {
       if (contracts.sent) console.log(`Contract reminders sent: ${contracts.sent}`);
     } catch (e) {
       console.error("Delivery reminders failed:", e instanceof Error ? e.message : e);
+    }
+    try {
+      const { sent } = await runEvaluationReminders();
+      if (sent) console.log(`Evaluation reminders sent: ${sent}`);
+    } catch (e) {
+      console.error("Evaluation reminders failed:", e instanceof Error ? e.message : e);
     }
     try {
       const { sent } = await runSubscriptionNotices();

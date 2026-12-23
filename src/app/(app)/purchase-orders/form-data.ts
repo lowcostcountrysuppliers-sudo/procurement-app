@@ -3,6 +3,7 @@ import "server-only";
 import { db } from "@/lib/db";
 import { hasPermission, type CurrentUser } from "@/lib/auth";
 import { INCOTERMS, getCategoryOptions, getPaymentTermOptions } from "@/lib/suppliers";
+import { redSupplierWarnings } from "@/lib/evaluations";
 import type { PoFormData } from "./po-form";
 
 export async function poFormData(user: CurrentUser, keep: { paymentTermId?: string | null } = {}): Promise<Omit<PoFormData, "header" | "lines">> {
@@ -17,6 +18,7 @@ export async function poFormData(user: CurrentUser, keep: { paymentTermId?: stri
     getCategoryOptions(user.tenantId),
     db.department.findMany({ where: { companyId: { in: companyIds } }, orderBy: { name: "asc" } }),
   ]);
+  const warnings = await redSupplierWarnings(user);
   return {
     companies: companies.map((c) => ({
       id: c.id, name: c.name, currencyCode: c.currencyCode, defaultShipTo: c.defaultShipTo ?? "",
@@ -27,7 +29,7 @@ export async function poFormData(user: CurrentUser, keep: { paymentTermId?: stri
     })),
     suppliers: suppliers.map((s) => ({
       id: s.id, label: `${s.name} (${s.number})`, currencyCode: s.currencyCode ?? "", paymentTermId: s.paymentTermId ?? "",
-      incoterm: s.incoterm ?? "", incotermPlace: s.incotermPlace ?? "", termsTemplateId: s.termsTemplateId ?? "",
+      incoterm: s.incoterm ?? "", incotermPlace: s.incotermPlace ?? "", termsTemplateId: s.termsTemplateId ?? "", warning: warnings.get(s.id),
     })),
     currencies: currencies.map((c) => ({ value: c.code, label: c.code })),
     paymentTerms: terms.map((t) => ({ value: t.id, label: t.name })),

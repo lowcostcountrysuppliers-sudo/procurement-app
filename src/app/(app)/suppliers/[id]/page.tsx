@@ -6,6 +6,8 @@ import { STATUS_STYLE } from "@/lib/suppliers";
 import { SupplierForm } from "../supplier-form";
 import { formOptions } from "../form-options";
 import { changeSupplierStatus } from "../actions";
+import { canManageEvaluations } from "@/lib/evaluations";
+import { SupplierEvaluations } from "./evaluations";
 
 export default async function SupplierPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ saved?: string; msg?: string; error?: string }> }) {
   const user = await requireUser();
@@ -49,6 +51,7 @@ export default async function SupplierPage({ params, searchParams }: { params: P
       {saved && <p className="rounded-md bg-green-50 px-3 py-2 text-sm text-green-700">Supplier saved.</p>}
       {msg && <p className="rounded-md bg-green-50 px-3 py-2 text-sm text-green-700">{msg}</p>}
       {error && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+      {canManageEvaluations(user) && <SupplierEvaluations user={user} supplier={s} />}
       <SupplierForm
         key={updatedAt.toISOString()}
         {...await formOptions(user.tenantId, { paymentTermId: s.paymentTermId, categoryId: s.categoryId })}

@@ -46,6 +46,18 @@ model Tenant {
   contractClauses   ContractClause[]
   notices           SubscriptionNotice[]
   invitation        CustomerInvitation?
+
+  // Vendor evaluation settings
+  evalGreenFrom     Decimal @default(7.5) @db.Decimal(3, 1) // total score from which a supplier is green
+  evalAmberFrom     Decimal @default(5) @db.Decimal(3, 1) // below this a supplier is red
+  evalReminderDays  Int     @default(3) // reminder this many days before an evaluation, questionnaire or action is due (0 = off)
+  auditReminderDays Int     @default(30) // reminder this many days before a planned supplier audit (0 = off)
+
+  evalCriteria          EvalCriterion[]
+  supplierEvaluations   SupplierEvaluation[]
+  improvementActions    ImprovementAction[]
+  questionnaires        Questionnaire[]
+  questionnaireRequests QuestionnaireRequest[]
 }
 
 // The platform owner invites a possible customer: trial length and modules are applied when they sign up.
@@ -136,13 +148,14 @@ model User {
   lastLoginAt  DateTime?
   createdAt    DateTime  @default(now())
 
-  tenant            Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  memberships       Membership[]
-  sessions          Session[]
-  posAsBuyer        PurchaseOrder[] @relation("poBuyer")
-  posApproved       PurchaseOrder[] @relation("poApprover")
-  contractsOwned    Contract[]      @relation("contractOwner")
-  contractsBusiness Contract[]      @relation("contractBusinessOwner")
+  tenant             Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  memberships        Membership[]
+  sessions           Session[]
+  posAsBuyer         PurchaseOrder[]     @relation("poBuyer")
+  posApproved        PurchaseOrder[]     @relation("poApprover")
+  contractsOwned     Contract[]          @relation("contractOwner")
+  contractsBusiness  Contract[]          @relation("contractBusinessOwner")
+  improvementActions ImprovementAction[]
 
   @@index([tenantId])
 }
@@ -348,45 +361,52 @@ enum SupplierStatus {
 
 // Supplier Master: one supplier list shared by all companies of a customer.
 model Supplier {
-  id              String         @id @default(cuid())
-  tenantId        String
-  number          String // e.g. "SUP-00001", unique per customer
-  name            String // legal name
-  tradingName     String?
-  status          SupplierStatus @default(ACTIVE)
-  erpNumber       String? // supplier number in the customer's ERP
-  categoryId      String?
-  termsTemplateId String? // T&C used on POs to this supplier, instead of the company default
-  vatNumber       String?
-  companyRegNo    String?
-  website         String?
-  email           String?
-  phone           String?
-  addressLine1    String?
-  addressLine2    String?
-  city            String?
-  postalCode      String?
-  countryCode     String?        @db.Char(2)
-  currencyCode    String?        @db.Char(3)
-  paymentTermId   String?
-  incoterm        String? // Incoterms 2020 code, e.g. "FCA"
-  incotermPlace   String?
-  bankName        String?
-  iban            String?
-  swiftBic        String?
-  bankAccountNo   String?
-  notes           String?
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
+  id               String         @id @default(cuid())
+  tenantId         String
+  number           String // e.g. "SUP-00001", unique per customer
+  name             String // legal name
+  tradingName      String?
+  status           SupplierStatus @default(ACTIVE)
+  erpNumber        String? // supplier number in the customer's ERP
+  categoryId       String?
+  termsTemplateId  String? // T&C used on POs to this supplier, instead of the company default
+  vatNumber        String?
+  companyRegNo     String?
+  website          String?
+  email            String?
+  phone            String?
+  addressLine1     String?
+  addressLine2     String?
+  city             String?
+  postalCode       String?
+  countryCode      String?        @db.Char(2)
+  currencyCode     String?        @db.Char(3)
+  paymentTermId    String?
+  incoterm         String? // Incoterms 2020 code, e.g. "FCA"
+  incotermPlace    String?
+  bankName         String?
+  iban             String?
+  swiftBic         String?
+  bankAccountNo    String?
+  notes            String?
+  lastAuditDate    DateTime?      @db.Date
+  plannedAuditDate DateTime?      @db.Date // yearly by default; null = not planned or not needed
+  auditExempt      Boolean        @default(false) // the planned audit was removed on purpose
+  auditRemindedFor DateTime?      @db.Date // planned date the reminder email was sent for
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
 
-  tenant         Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  currency       Currency?         @relation(fields: [currencyCode], references: [code])
-  paymentTerm    PaymentTerm?      @relation(fields: [paymentTermId], references: [id])
-  category       Category?         @relation(fields: [categoryId], references: [id])
-  termsTemplate  TermsTemplate?    @relation(fields: [termsTemplateId], references: [id])
-  purchaseOrders PurchaseOrder[]
-  contracts      Contract[]
-  contacts       SupplierContact[]
+  tenant                Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  currency              Currency?              @relation(fields: [currencyCode], references: [code])
+  paymentTerm           PaymentTerm?           @relation(fields: [paymentTermId], references: [id])
+  category              Category?              @relation(fields: [categoryId], references: [id])
+  termsTemplate         TermsTemplate?         @relation(fields: [termsTemplateId], references: [id])
+  purchaseOrders        PurchaseOrder[]
+  contracts             Contract[]
+  contacts              SupplierContact[]
+  evaluations           SupplierEvaluation[]
+  improvementActions    ImprovementAction[]
+  questionnaireRequests QuestionnaireRequest[]
 
   @@unique([tenantId, number])
   @@index([tenantId, name])
@@ -931,4 +951,146 @@ model ContractClauseReview {
   contract Contract @relation(fields: [contractId], references: [id], onDelete: Cascade)
 
   @@unique([contractId, title])
+}
+
+// ---------- Vendor evaluation ----------
+
+// What suppliers are scored on, with weights that add up to 100. Copied to each evaluation when it starts.
+model EvalCriterion {
+  id             String  @id @default(cuid())
+  tenantId       String
+  name           String
+  help           String?
+  weight         Int
+  departmentName String? // scored by anyone in this department...
+  userId         String? // ...or by this person; neither = the person who starts the evaluation
+  sortOrder      Int     @default(0)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, name])
+}
+
+enum EvaluationStatus {
+  PENDING
+  SUBMITTED
+}
+
+// One supplier, one period ("2026" or "Q4 2026").
+model SupplierEvaluation {
+  id          String           @id @default(cuid())
+  tenantId    String
+  supplierId  String
+  period      String
+  periodFrom  DateTime         @db.Date
+  periodTo    DateTime         @db.Date
+  deadline    DateTime         @db.Date
+  status      EvaluationStatus @default(PENDING)
+  greenFrom   Decimal          @db.Decimal(3, 1) // colour limits when it was started
+  amberFrom   Decimal          @db.Decimal(3, 1)
+  total       Decimal?         @db.Decimal(3, 1)
+  submittedAt DateTime?
+  createdById String
+  createdAt   DateTime         @default(now())
+  remindedAt  DateTime?
+  sentAt      DateTime? // result sent to the supplier
+  sentTo      String?
+
+  tenant   Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  supplier Supplier            @relation(fields: [supplierId], references: [id])
+  scores   EvaluationScore[]
+  actions  ImprovementAction[]
+
+  @@unique([supplierId, period])
+  @@index([tenantId, status])
+}
+
+model EvaluationScore {
+  id             String    @id @default(cuid())
+  evaluationId   String
+  name           String
+  help           String?
+  weight         Int
+  sortOrder      Int       @default(0)
+  departmentName String?
+  userId         String?
+  score          Int? // 1 to 10
+  comment        String? // internal, never sent to the supplier
+  fileName       String?
+  fileMime       String?
+  fileSize       Int?
+  fileData       Bytes?
+  scoredById     String?
+  submittedAt    DateTime? // null while it is only a draft
+
+  evaluation SupplierEvaluation @relation(fields: [evaluationId], references: [id], onDelete: Cascade)
+
+  @@index([evaluationId])
+}
+
+// What a supplier must improve, who follows it up and by when.
+model ImprovementAction {
+  id           String    @id @default(cuid())
+  tenantId     String
+  supplierId   String
+  evaluationId String?
+  description  String
+  ownerId      String
+  dueDate      DateTime  @db.Date
+  doneAt       DateTime?
+  doneNote     String?
+  remindedAt   DateTime?
+  createdById  String
+  createdAt    DateTime  @default(now())
+
+  tenant     Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  supplier   Supplier            @relation(fields: [supplierId], references: [id])
+  evaluation SupplierEvaluation? @relation(fields: [evaluationId], references: [id], onDelete: SetNull)
+  owner      User                @relation(fields: [ownerId], references: [id])
+
+  @@index([tenantId, doneAt])
+}
+
+// Questions a supplier answers through an emailed link.
+model Questionnaire {
+  id        String   @id @default(cuid())
+  tenantId  String
+  name      String
+  intro     String?
+  questions Json     @default("[]") // [{section, text, good: "yes" | "no"}]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant   Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  requests QuestionnaireRequest[]
+
+  @@unique([tenantId, name])
+}
+
+// One questionnaire sent to one supplier. Holds its own copy of the questions.
+model QuestionnaireRequest {
+  id              String    @id @default(cuid())
+  tenantId        String
+  supplierId      String
+  questionnaireId String?
+  name            String
+  intro           String?
+  questions       Json
+  answers         Json? // [{a: "yes" | "no" | "na", comment}] in question order
+  token           String    @unique
+  recipientName   String?
+  recipientEmail  String
+  deadline        DateTime  @db.Date
+  score           Int? // percent
+  submittedAt     DateTime?
+  submittedBy     String?
+  remindedAt      DateTime?
+  createdById     String
+  createdAt       DateTime  @default(now())
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  supplier      Supplier       @relation(fields: [supplierId], references: [id])
+  questionnaire Questionnaire? @relation(fields: [questionnaireId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId])
 }
