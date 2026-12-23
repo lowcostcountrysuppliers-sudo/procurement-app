@@ -288,7 +288,7 @@ const ruleSchema = z.object({
   companyId: z.string().min(1),
   docType: z.enum(["PURCHASE_ORDER", "CONTRACT", "EXPENSE"]),
   name: z.string().trim().min(2, "Give the rule a name").max(100),
-  minAmount: z.coerce.number({ message: "Amount must be a number" }).min(0),
+  minAmount: z.union([z.literal(""), z.coerce.number({ message: "Amount must be a number" }).min(0)]).transform((v) => (v === "" ? 0 : v)),
   maxAmount: z.union([z.literal(""), z.coerce.number().min(0)]).transform((v) => (v === "" ? null : v)),
   categoryId: z.string().transform((v) => v || null),
   departmentId: z.string().transform((v) => v || null),

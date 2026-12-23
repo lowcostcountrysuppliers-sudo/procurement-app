@@ -28,7 +28,7 @@ export function RuleForm({ action, value, companyId, docType, currency, roles, u
       </div>
       <div className="flex flex-wrap items-center gap-2 text-slate-700">
         <span>Applies when the net amount is above</span>
-        <input name="minAmount" type="number" min={0} step="0.01" defaultValue={value.minAmount} required aria-label="Above amount" className={`${ic} w-28`} />
+        <input name="minAmount" type="number" min={0} step="0.01" defaultValue={value.minAmount === "0" ? "" : value.minAmount} placeholder="0" aria-label="Above amount" className={`${ic} w-28`} />
         <span>{currency}, up to</span>
         <input name="maxAmount" type="number" min={0} step="0.01" defaultValue={value.maxAmount} placeholder="no limit" aria-label="Up to amount" className={`${ic} w-28`} />
         <span>{currency}</span>
@@ -60,6 +60,8 @@ export function RuleForm({ action, value, companyId, docType, currency, roles, u
                 <option value="">Choose person…</option>{users.map((u) => <option key={u.value} value={u.value}>{u.label}</option>)}
               </select>
             )}
+            {i > 0 && <button type="button" title="Move up" aria-label={`Move step ${i + 1} up`} onClick={() => setSteps((x) => { const y = [...x]; [y[i - 1], y[i]] = [y[i], y[i - 1]]; return y; })} className="rounded border border-slate-300 px-1.5 text-xs text-slate-600 hover:bg-slate-50">↑</button>}
+            {i < steps.length - 1 && <button type="button" title="Move down" aria-label={`Move step ${i + 1} down`} onClick={() => setSteps((x) => { const y = [...x]; [y[i], y[i + 1]] = [y[i + 1], y[i]]; return y; })} className="rounded border border-slate-300 px-1.5 text-xs text-slate-600 hover:bg-slate-50">↓</button>}
             {steps.length > 1 && <button type="button" onClick={() => setSteps((x) => x.filter((_, j) => j !== i))} className="text-xs text-red-600 hover:underline">Remove</button>}
           </li>
         ))}
