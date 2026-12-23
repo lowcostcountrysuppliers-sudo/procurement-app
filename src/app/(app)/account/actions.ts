@@ -15,3 +15,12 @@ export async function changePassword(formData: FormData) {
   await audit({ tenantId: user.tenantId, userId: user.id, action: "user.password_changed", entityType: "User", entityId: user.id });
   redirect("/account?saved=1");
 }
+
+export async function changeName(formData: FormData) {
+  const user = await requireUser();
+  const name = String(formData.get("name") ?? "").trim().replace(/\s+/g, " ").slice(0, 100);
+  if (name.length < 2) redirect("/account?error=" + encodeURIComponent("Please enter your full name."));
+  await db.user.update({ where: { id: user.id }, data: { name } });
+  await audit({ tenantId: user.tenantId, userId: user.id, action: "user.name_changed", entityType: "User", entityId: user.id, details: { name } });
+  redirect("/account?named=1");
+}
