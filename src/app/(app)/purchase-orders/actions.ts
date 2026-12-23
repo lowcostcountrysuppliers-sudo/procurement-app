@@ -7,7 +7,7 @@ import { revalidatePath } from "next/cache";
 import { requireUser, hasPermission, type CurrentUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
-import { activeStep, buildChain, cancelOpenTasks, decide, latestRound, startApproval } from "@/lib/approvals";
+import { activeDeciders, activeStep, buildChain, cancelOpenTasks, decide, latestRound, startApproval } from "@/lib/approvals";
 import { emailApprovers, emailDecision, emailSupplier } from "@/lib/po-mail";
 import { headerSchema, lineSchema, lineTotals, nextPoNumber, snapshotLine, toCompanyCurrency } from "@/lib/po";
 
@@ -157,6 +157,14 @@ export async function poAction(formData: FormData) {
       return done(amount === null
         ? `Sent for approval (no exchange rate for ${po.currencyCode} → ${company.currencyCode}, so all amount tiers apply).`
         : `Sent for approval: ${[...new Set(chain.map((c) => c.label))].join(" → ")}.`);
+    }
+    case "remind_approvers": {
+      if (!can("po.manage") || po.status !== "PENDING_APPROVAL") return fail("Not waiting for approval.");
+      const { users } = await activeDeciders("PURCHASE_ORDER", id, po.createdById);
+      if (!users.length) return fail("Nobody can approve this step yet. Give a user this role in Settings → Users.");
+      after(() => emailApprovers(id));
+      await log("approvers_reminded", { to: users.map((u) => u.email) });
+      return done(`Reminder emailed to ${users.map((u) => u.name).join(", ")}.`);
     }
     case "approve":
     case "reject": {

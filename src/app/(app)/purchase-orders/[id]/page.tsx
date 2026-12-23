@@ -130,6 +130,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
           <h2 className="font-semibold text-slate-900">Approval steps</h2>
           {decide && <p className="text-xs font-medium text-amber-700">{active[0]?.stepNo === Math.max(...tasks.map((t) => t.stepNo)) ? "You are the last approver: your approval completes it." : `Your approval moves it to step ${(active[0]?.stepNo ?? 0) + 1}.`}</p>}
           <div className="mt-3"><ApprovalStepper tasks={tasks} names={Object.fromEntries(deciders.map((d) => [d.id, d.name]))} title="" bare waitingFor={waitingFor} /></div>
+          {manage && po.status === "PENDING_APPROVAL" && !!waitingFor?.length && <div className="mt-2 flex justify-end"><Op id={id} op="remind_approvers" label="Email the approvers again" cls="text-sm text-blue-700 hover:underline" /></div>}
           {tasks.some((t) => t.label.startsWith("Any approver")) && (
             <p className="mt-2 text-xs text-slate-500">
               &quot;Any approver&quot; means no approval rule matched this PO, so any user who may approve (Company admin, Manager, Director, Approver) can decide.
