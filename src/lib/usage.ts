@@ -1,0 +1,62 @@
+import "server-only";
+import { db } from "@/lib/db";
+import { Prisma } from "@/generated/prisma/client";
+import { addMonths, today } from "@/lib/subscription";
+
+// Usage figures for the platform owner: counts only, never the content of a customer's documents.
+export const USAGE_METRICS = [
+  { key: "users", name: "People who used the app" },
+  { key: "logins", name: "Sign-ins" },
+  { key: "suppliers", name: "Suppliers added" },
+  { key: "pos", name: "Purchase orders created" },
+  { key: "contracts", name: "Contracts created" },
+  { key: "approvals", name: "Approval decisions" },
+] as const;
+type Metric = (typeof USAGE_METRICS)[number]["key"];
+
+// Audit entries that mean a person really used the app (not a failed sign-in, not the owner's work in this panel).
+const REAL_USE = Prisma.sql`"userId" IS NOT NULL AND action <> 'user.login_failed' AND action NOT LIKE 'platform.%'`;
+
+// Counts per month for the last n months (this month last), for one customer or for all together.
+export async function monthlyUsage(tenantId?: string, n = 6) {
+  const now = today();
+  const from = addMonths(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)), 1 - n);
+  const only = tenantId ? Prisma.sql`AND "tenantId" = ${tenantId}` : Prisma.empty;
+  const rows = await db.$queryRaw<{ metric: Metric; month: string; n: number }[]>`
+    SELECT 'users' AS metric, to_char("createdAt", 'YYYY-MM') AS month, count(DISTINCT "userId")::int AS n FROM "AuditLog" WHERE "createdAt" >= ${from} AND ${REAL_USE} ${only} GROUP BY 2
+    UNION ALL SELECT 'logins', to_char("createdAt", 'YYYY-MM'), count(*)::int FROM "AuditLog" WHERE "createdAt" >= ${from} AND action IN ('user.login', 'tenant.signup') ${only} GROUP BY 2
+    UNION ALL SELECT 'suppliers', to_char("createdAt", 'YYYY-MM'), count(*)::int FROM "Supplier" WHERE "createdAt" >= ${from} ${only} GROUP BY 2
+    UNION ALL SELECT 'pos', to_char("createdAt", 'YYYY-MM'), count(*)::int FROM "PurchaseOrder" WHERE "createdAt" >= ${from} ${only} GROUP BY 2
+    UNION ALL SELECT 'contracts', to_char("createdAt", 'YYYY-MM'), count(*)::int FROM "Contract" WHERE "createdAt" >= ${from} ${only} GROUP BY 2
+    UNION ALL SELECT 'approvals', to_char("decidedAt", 'YYYY-MM'), count(*)::int FROM "ApprovalTask" WHERE "decidedAt" >= ${from} AND "decidedById" IS NOT NULL ${only} GROUP BY 2`;
+  const months = Array.from({ length: n }, (_, i) => addMonths(from, i).toISOString().slice(0, 7));
+  return { months, get: (metric: Metric, month: string) => rows.find((r) => r.metric === metric && r.month === month)?.n ?? 0 };
+}
+
+// People who used the app in the last 30 days.
+export async function recentUserIds(tenantId?: string) {
+  const since = new Date(Date.now() - 30 * 86_400_000);
+  const rows = await db.$queryRaw<{ userId: string }[]>`SELECT DISTINCT "userId" FROM "AuditLog" WHERE "createdAt" >= ${since} AND ${REAL_USE} ${tenantId ? Prisma.sql`AND "tenantId" = ${tenantId}` : Prisma.empty}`;
+  return new Set(rows.map((r) => r.userId));
+}
+
+// Bytes of uploaded files (PO attachments and contract versions) per customer.
+export async function storageByTenant() {
+  const rows = await db.$queryRaw<{ tenantId: string; bytes: number }[]>`
+    SELECT "tenantId", sum(size)::float8 AS bytes FROM (
+      SELECT p."tenantId", a.size FROM "PoAttachment" a JOIN "PurchaseOrder" p ON p.id = a."poId"
+      UNION ALL SELECT c."tenantId", coalesce(v.size, 0) FROM "ContractVersion" v JOIN "Contract" c ON c.id = v."contractId"
+    ) f GROUP BY 1`;
+  return new Map(rows.map((r) => [r.tenantId, r.bytes]));
+}
+export const formatMb = (bytes: number) => (bytes ? `${Math.max(0.1, bytes / 1_048_576).toFixed(1)} MB` : "–");
+
+// How many customers used each module in the last 30 days.
+export async function moduleUse() {
+  const createdAt = { gte: new Date(Date.now() - 30 * 86_400_000) };
+  const [pos, contracts] = await Promise.all([
+    db.purchaseOrder.groupBy({ by: ["tenantId"], where: { createdAt } }),
+    db.contract.groupBy({ by: ["tenantId"], where: { createdAt } }),
+  ]);
+  return { purchase_orders: pos.length, contracts: contracts.length };
+}

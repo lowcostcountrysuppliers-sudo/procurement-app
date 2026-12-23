@@ -7,7 +7,9 @@ import { isPlatformAdmin, requirePlatformAdmin } from "@/lib/platform";
 import { formatDate } from "@/lib/po";
 import { CURRENCIES } from "@/lib/reference-data";
 import { LOCK_AFTER_DAYS, lockDate, subscriptionState } from "@/lib/subscription";
+import { formatMb, recentUserIds, storageByTenant } from "@/lib/usage";
 import { customerAction, saveCustomer } from "../actions";
+import { UsageTable } from "../usage-table";
 import { StateBadge } from "../state-badge";
 
 const input = "mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 text-sm";
@@ -37,6 +39,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
     },
   });
   if (!t) notFound();
+  const [recent, storage] = await Promise.all([recentUserIds(id), storageByTenant()]);
   const history = await db.auditLog.findMany({ where: { tenantId: id, entityType: "Tenant", action: { startsWith: "platform." } }, orderBy: { createdAt: "desc" }, take: 20 });
   const own = t.users.some(isPlatformAdmin);
   const sub = subscriptionState(t, own);
@@ -53,7 +56,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
         {sub.endsAt && <span className="text-sm text-slate-600">{sub.daysLeft! < 0 ? `ended on ${formatDate(sub.endsAt)}` : `until ${formatDate(sub.endsAt)} (${sub.daysLeft} days left)`}</span>}
       </div>
       <p className="text-sm text-slate-600">
-        Joined {formatDate(t.createdAt)} · {t.companies.map((c) => `${c.name} (${c.countryCode}, ${c.currencyCode})`).join(", ")} · {t._count.purchaseOrders} POs, {t._count.contracts} contracts, {t._count.suppliers} suppliers
+        Joined {formatDate(t.createdAt)} · {t.companies.map((c) => `${c.name} (${c.countryCode}, ${c.currencyCode})`).join(", ")} · {t._count.purchaseOrders} POs, {t._count.contracts} contracts, {t._count.suppliers} suppliers · uploaded files: {formatMb(storage.get(id) ?? 0)}
       </p>
       {sub.state === "EXPIRED" && sub.endsAt && <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">This company is locked automatically on {formatDate(lockDate(sub.endsAt))}. To prevent that, extend the trial or enter a new paid period.</p>}
       {sub.state === "LOCKED" && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">Locked: nobody can sign in, because the period ended {LOCK_AFTER_DAYS} or more days ago. Extend the trial or enter a new paid period to open it again at once. All data is kept.</p>}
@@ -101,8 +104,10 @@ export default async function CustomerPage({ params, searchParams }: { params: P
         <SubmitButton className="rounded-md bg-blue-700 px-4 py-2 font-medium text-white hover:bg-blue-800">Save</SubmitButton>
       </form>
 
+      <UsageTable tenantId={t.id} />
+
       <section className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-        <h2 className="px-4 pt-4 font-semibold text-slate-900">Users: {active} active{t.seats !== null && ` of ${t.seats} seats`}</h2>
+        <h2 className="px-4 pt-4 font-semibold text-slate-900">Users: {active} can sign in{t.seats !== null && ` of ${t.seats} seats`}, {t.users.filter((u) => u.isActive && recent.has(u.id)).length} used the app in the last 30 days</h2>
         <p className="px-4 pb-3 text-xs text-slate-500">{[...byRole].sort((a, b) => b[1] - a[1]).map(([r, n]) => `${n} ${r}`).join(" · ")}</p>
         <table className="w-full text-left text-sm">
           <thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr>{["Name", "Email", "Role", "Status", "Last sign-in"].map((h) => <th key={h} className="px-4 py-2 font-medium">{h}</th>)}</tr></thead>
@@ -112,7 +117,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
                 <td className="px-4 py-2 font-medium text-slate-900">{u.name}</td>
                 <td className="px-4 py-2">{u.email}</td>
                 <td className="px-4 py-2">{[...new Set(u.memberships.map((m) => m.role.name))].join(", ")}</td>
-                <td className="px-4 py-2">{u.isActive ? "Active" : "Switched off"}</td>
+                <td className="px-4 py-2">{!u.isActive ? "Switched off" : recent.has(u.id) ? "Active" : "Inactive"}</td>
                 <td className="px-4 py-2">{formatDate(u.lastLoginAt) || "Never"}</td>
               </tr>
             ))}
