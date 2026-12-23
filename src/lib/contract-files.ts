@@ -13,6 +13,8 @@ export async function textFromFile(name: string, data: Buffer): Promise<string |
     // Our own signature block (added to Word files we generate) is not part of the contract text.
     const sig = t.search(/\nSignatures\s*\n+For and on behalf of /);
     if (sig >= 0) t = t.slice(0, sig);
+    const app = t.search(/\nAppendix: Terms and Conditions\s*\n/);
+    if (app >= 0) t = t.slice(0, app);
     return t.replace(/\n{3,}/g, "\n\n").trim();
   }
   if (/\.txt$/i.test(name)) return data.toString("utf8").replace(/\r/g, "").trim();
@@ -81,7 +83,10 @@ export async function textToDocx(title: string, text: string, head?: PdfHead): P
       properties: { titlePage: true },
       headers: { first: new Header({ children: cover }), default: new Header({ children: letterhead() }) },
       footers: { default: new Footer({ children: [] }) },
-      children: [...paras, ...signature],
+      children: [...paras, ...signature, ...(head.appendix ? [
+        new Paragraph({ pageBreakBefore: true, heading: HeadingLevel.HEADING_2, children: [new TextRun(head.appendix.title)] }),
+        ...head.appendix.body.split(/\n/).map((l) => new Paragraph({ spacing: { after: 80 }, children: [new TextRun({ text: l, size: 18 })] })),
+      ] : [])],
     }],
   });
   return Buffer.from(await Packer.toBuffer(doc));
@@ -149,6 +154,7 @@ export type PdfHead = {
   parties: { label: string; lines: string[] }[];
   details: [string, string][];
   signSides?: { label: string; name: string }[];
+  appendix?: { title: string; body: string };
 };
 
 export async function textToPdf(title: string, text: string, opts: { subtitle?: string; signatures?: PdfSignature[]; audit?: string[]; basePdf?: Uint8Array; head?: PdfHead } = {}): Promise<Buffer> {
@@ -270,6 +276,11 @@ export async function textToPdf(title: string, text: string, opts: { subtitle?: 
         for (const k of ["Signature", "Name", "Title", "Date"]) { page.drawLine({ start: { x, y: yy }, end: { x: x + w, y: yy }, thickness: 0.5, color: grey }); page.drawText(k, { x, y: yy - 9, size: 7.5, font, color: grey }); yy -= 30; }
       });
       y = top - 160;
+    }
+    if (head.appendix) {
+      newPage();
+      col(head.appendix.title, M, maxW, 13, bold); y -= 6;
+      col(head.appendix.body, M, maxW, 9, font, ink, 3);
     }
   } else if (!opts.basePdf) {
     write(title, 17, bold, rgb(0.05, 0.05, 0.1), 6);

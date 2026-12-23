@@ -45,7 +45,7 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
         <label>Role<select name="roleId" required defaultValue={roles.find((r) => r.key === "buyer")?.id} className={`${cell} mt-1 block w-full`}>{roleOptions}</select></label>
         <label>Department<DepartmentSelect names={deptNames} className={`${cell} block w-full`} /></label>
         <label>Temporary password<input name="password" defaultValue={suggested} required minLength={10} className={`${cell} mt-1 block w-full font-mono`} /></label>
-        <p className="text-xs text-slate-500 sm:col-span-2">Emails are not sent yet. After you click Add user, the temporary password is shown once so you can copy it and send it to the person. Forgot it? Use <b>Reset password</b> below.</p>
+        <p className="text-xs text-slate-500 sm:col-span-2">We email the new user their login link and temporary password (if email is set up in Settings). It is also shown once after you click Add user, so you can send it yourself. Forgot it? Use <b>Reset password</b> below.</p>
         <button className={saveBtn}>Add user</button>
       </ActionForm>
 

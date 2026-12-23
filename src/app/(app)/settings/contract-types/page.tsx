@@ -66,7 +66,7 @@ export default async function ContractTypesPage({ searchParams }: { searchParams
       <section className="space-y-3">
         <h2 className="font-semibold text-slate-900">Templates</h2>
         <p className="text-sm text-slate-600">Filled in automatically from the contract: {PLACEHOLDERS.map((p) => <code key={p} className="mr-1 rounded bg-slate-100 px-1 text-xs">{`{${p}}`}</code>)}</p>
-        <p className="text-sm text-slate-600"><b>Your own contract terms:</b> write any other name in curly brackets in the text, for example <code className="rounded bg-slate-100 px-1 text-xs">{"{Contract day}"}</code> or <code className="rounded bg-slate-100 px-1 text-xs">{"{Volume incentive}"}</code>. Each one becomes a field the buyer must fill in before approval. Use a heading line starting with <code className="rounded bg-slate-100 px-1 text-xs"># </code> for each clause, for example <code className="rounded bg-slate-100 px-1 text-xs"># 3. Price</code>.</p>
+        <p className="text-sm text-slate-600"><b>Your own contract variables:</b> write any other name in curly brackets in the text, for example <code className="rounded bg-slate-100 px-1 text-xs">{"{Contract day}"}</code> or <code className="rounded bg-slate-100 px-1 text-xs">{"{Volume incentive}"}</code>. Each one becomes a field the buyer must fill in before approval. Use a heading line starting with <code className="rounded bg-slate-100 px-1 text-xs"># </code> for each clause, for example <code className="rounded bg-slate-100 px-1 text-xs"># 3. Price</code>.</p>
         <details className="rounded-xl border-2 border-blue-200 bg-white p-4" open={!templates.length}>
           <summary className="cursor-pointer font-medium text-blue-700">Build a template from the clause library (recommended)</summary>
           <form action={saveClauseTemplate} className="mt-3 space-y-3">
@@ -94,11 +94,11 @@ export default async function ContractTypesPage({ searchParams }: { searchParams
         </details>
         {templates.map((t) => (
           <details key={t.id} className="rounded-xl border border-slate-200 bg-white p-4">
-            <summary className="cursor-pointer text-sm"><b>{t.name}</b> <span className="text-slate-500">· {types.find((x) => x.id === t.typeId)?.name ?? "Any type"} · {asTermDefs(t.terms).length} contract terms · {t.body.length.toLocaleString("en-GB")} characters</span></summary>
+            <summary className="cursor-pointer text-sm"><b>{t.name}</b> <span className="text-slate-500">· {types.find((x) => x.id === t.typeId)?.name ?? "Any type"} · {asTermDefs(t.terms).length} contract variables · {t.body.length.toLocaleString("en-GB")} characters</span></summary>
             {asTermDefs(t.terms).length > 0 && (
               <form action={saveTemplateTerms} className="mt-3 rounded-lg bg-slate-50 p-3">
                 <input type="hidden" name="id" value={t.id} />
-                <p className="mb-2 text-sm font-medium text-slate-800">Contract terms in this template</p>
+                <p className="mb-2 text-sm font-medium text-slate-800">Contract variables in this template</p>
                 <table className="w-full text-sm">
                   <thead><tr className="text-left text-xs text-slate-500"><th className="pb-1">Term</th><th className="pb-1">Type</th><th className="pb-1">Choices (for a choice list)</th><th className="pb-1">Help text for the buyer</th><th className="pb-1">Required</th></tr></thead>
                   <tbody>
@@ -113,7 +113,7 @@ export default async function ContractTypesPage({ searchParams }: { searchParams
                     ))}
                   </tbody>
                 </table>
-                <button className={`${saveBtn} mt-2`}>Save terms</button>
+                <button className={`${saveBtn} mt-2`}>Save variables</button>
               </form>
             )}
             {Array.isArray(t.clauseIds) ? (

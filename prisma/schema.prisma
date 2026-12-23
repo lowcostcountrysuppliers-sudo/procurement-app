@@ -16,21 +16,21 @@ model Tenant {
   name      String
   createdAt DateTime @default(now())
 
-  companies      Company[]
-  users          User[]
-  roles          Role[]
-  memberships    Membership[]
-  departments    Department[]
-  costCentres    CostCentre[]
-  taxCodes       TaxCode[]
-  auditLogs      AuditLog[]
-  paymentTerms   PaymentTerm[]
-  suppliers      Supplier[]
-  categories     Category[]
-  purchaseOrders PurchaseOrder[]
-  termsTemplates TermsTemplate[]
-  contracts      Contract[]
-  contractTypes  ContractType[]
+  companies         Company[]
+  users             User[]
+  roles             Role[]
+  memberships       Membership[]
+  departments       Department[]
+  costCentres       CostCentre[]
+  taxCodes          TaxCode[]
+  auditLogs         AuditLog[]
+  paymentTerms      PaymentTerm[]
+  suppliers         Supplier[]
+  categories        Category[]
+  purchaseOrders    PurchaseOrder[]
+  contracts         Contract[]
+  termsTemplates    TermsTemplate[]
+  contractTypes     ContractType[]
   contractTemplates ContractTemplate[]
   contractClauses   ContractClause[]
 }
@@ -47,24 +47,24 @@ model Company {
   createdAt    DateTime @default(now())
 
   // Shown on purchase orders
-  legalName       String?
-  companyRegNo    String?
-  addressLine1    String?
-  addressLine2    String?
-  city            String?
-  postalCode      String?
-  phone           String?
-  email           String?
-  website         String?
-  defaultShipTo   String? // delivery address printed on POs unless changed
-  logo            Bytes?
-  logoMime        String?
+  legalName            String?
+  companyRegNo         String?
+  addressLine1         String?
+  addressLine2         String?
+  city                 String?
+  postalCode           String?
+  phone                String?
+  email                String?
+  website              String?
+  defaultShipTo        String? // delivery address printed on POs unless changed
+  logo                 Bytes?
+  logoMime             String?
   // POs at or below this net amount (company currency) need no approval
-  poApprovalLimit Decimal @default(250) @db.Decimal(18, 2)
-  nextPoNumber    Int     @default(1)
-  nextContractNumber Int  @default(1)
+  poApprovalLimit      Decimal @default(250) @db.Decimal(18, 2)
+  nextPoNumber         Int     @default(1)
+  nextContractNumber   Int     @default(1)
   // Delivery reminder email this many days before a PO line's delivery date (0 = off)
-  deliveryReminderDays Int @default(5)
+  deliveryReminderDays Int     @default(5)
 
   tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   currency       Currency        @relation(fields: [currencyCode], references: [code])
@@ -91,13 +91,13 @@ model User {
   lastLoginAt  DateTime?
   createdAt    DateTime  @default(now())
 
-  tenant      Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  memberships Membership[]
-  sessions    Session[]
-  posAsBuyer  PurchaseOrder[] @relation("poBuyer")
-  posApproved PurchaseOrder[] @relation("poApprover")
-  contractsOwned    Contract[] @relation("contractOwner")
-  contractsBusiness Contract[] @relation("contractBusinessOwner")
+  tenant            Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  memberships       Membership[]
+  sessions          Session[]
+  posAsBuyer        PurchaseOrder[] @relation("poBuyer")
+  posApproved       PurchaseOrder[] @relation("poApprover")
+  contractsOwned    Contract[]      @relation("contractOwner")
+  contractsBusiness Contract[]      @relation("contractBusinessOwner")
 
   @@index([tenantId])
 }
@@ -373,6 +373,7 @@ model TermsTemplate {
   company        Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
   suppliers      Supplier[]
   purchaseOrders PurchaseOrder[]
+  contracts      Contract[]
 
   @@index([tenantId])
 }
@@ -660,69 +661,72 @@ model ContractTemplate {
 }
 
 model Contract {
-  id              String         @id @default(cuid())
-  tenantId        String
-  companyId       String
-  number          String // C-000001
-  name            String
-  typeId          String?
-  supplierId      String
-  categoryId      String?
-  ownerId         String // contract owner (procurement)
-  businessOwnerId String? // person who uses the goods/service
-  departmentId    String?
-  parentId        String? // e.g. division agreement under a master agreement
-  internalRef     String?
-  description     String?
-  currencyCode    String
-  totalValue      Decimal        @default(0) @db.Decimal(18, 2)
-  annualValue     Decimal        @default(0) @db.Decimal(18, 2)
-  startDate       DateTime?      @db.Date
-  endDate         DateTime?      @db.Date
-  evergreen       Boolean        @default(false)
-  autoRenew       Boolean        @default(false)
-  noticeDays      Int?
-  status          ContractStatus @default(DRAFT)
-  rejectedReason  String?
-  submittedAt     DateTime?
-  approvedAt      DateTime?
-  signedAt        DateTime?      @db.Date
-  terminatedAt    DateTime?
-  templateId      String?
-  terms           Json           @default("{}") // values of the template's terms, by lower-case label
-  paymentTermId   String?
-  incoterm        String?
-  incotermPlace   String?
-  agreedVersionNo  Int? // the final version both sides agreed
-  supplierAgreedAt DateTime?
-  supplierAgreedBy String?
-  buyerAgreedAt    DateTime?
-  buyerAgreedById  String?
+  id                 String         @id @default(cuid())
+  tenantId           String
+  companyId          String
+  number             String // C-000001
+  name               String
+  typeId             String?
+  supplierId         String
+  categoryId         String?
+  ownerId            String // contract owner (procurement)
+  businessOwnerId    String? // person who uses the goods/service
+  departmentId       String?
+  parentId           String? // e.g. division agreement under a master agreement
+  internalRef        String?
+  description        String?
+  currencyCode       String
+  totalValue         Decimal        @default(0) @db.Decimal(18, 2)
+  annualValue        Decimal        @default(0) @db.Decimal(18, 2)
+  startDate          DateTime?      @db.Date
+  endDate            DateTime?      @db.Date
+  evergreen          Boolean        @default(false)
+  autoRenew          Boolean        @default(false)
+  noticeDays         Int?
+  status             ContractStatus @default(DRAFT)
+  rejectedReason     String?
+  submittedAt        DateTime?
+  approvedAt         DateTime?
+  signedAt           DateTime?      @db.Date
+  terminatedAt       DateTime?
+  templateId         String?
+  terms              Json           @default("{}") // values of the template's terms, by lower-case label
+  termsTemplateId    String? // T&C printed as an appendix
+  termsText          String? // T&C written for this contract only (used instead of a template)
+  paymentTermId      String?
+  incoterm           String?
+  incotermPlace      String?
+  agreedVersionNo    Int? // the final version both sides agreed
+  supplierAgreedAt   DateTime?
+  supplierAgreedBy   String?
+  buyerAgreedAt      DateTime?
+  buyerAgreedById    String?
   renewalDecision    String? // renew | renegotiate | end
   renewalNote        String?
   renewalDecidedAt   DateTime?
   renewalDecidedById String?
-  createdById     String
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
+  createdById        String
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
 
-  tenant        Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  company       Company           @relation(fields: [companyId], references: [id])
-  template      ContractTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
-  paymentTerm   PaymentTerm?      @relation(fields: [paymentTermId], references: [id], onDelete: SetNull)
+  tenant        Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company       Company                @relation(fields: [companyId], references: [id])
+  template      ContractTemplate?      @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  paymentTerm   PaymentTerm?           @relation(fields: [paymentTermId], references: [id], onDelete: SetNull)
+  termsTemplate TermsTemplate?         @relation(fields: [termsTemplateId], references: [id], onDelete: SetNull)
   items         ContractItem[]
   comments      ContractComment[]
   signers       ContractSigner[]
   clauseReviews ContractClauseReview[]
-  type          ContractType?     @relation(fields: [typeId], references: [id])
-  supplier      Supplier          @relation(fields: [supplierId], references: [id])
-  category      Category?         @relation(fields: [categoryId], references: [id])
-  owner         User              @relation("contractOwner", fields: [ownerId], references: [id])
-  businessOwner User?             @relation("contractBusinessOwner", fields: [businessOwnerId], references: [id])
-  department    Department?       @relation(fields: [departmentId], references: [id])
-  currency      Currency          @relation(fields: [currencyCode], references: [code])
-  parent        Contract?         @relation("contractChildren", fields: [parentId], references: [id])
-  children      Contract[]        @relation("contractChildren")
+  type          ContractType?          @relation(fields: [typeId], references: [id])
+  supplier      Supplier               @relation(fields: [supplierId], references: [id])
+  category      Category?              @relation(fields: [categoryId], references: [id])
+  owner         User                   @relation("contractOwner", fields: [ownerId], references: [id])
+  businessOwner User?                  @relation("contractBusinessOwner", fields: [businessOwnerId], references: [id])
+  department    Department?            @relation(fields: [departmentId], references: [id])
+  currency      Currency               @relation(fields: [currencyCode], references: [code])
+  parent        Contract?              @relation("contractChildren", fields: [parentId], references: [id])
+  children      Contract[]             @relation("contractChildren")
   versions      ContractVersion[]
   shares        ContractShare[]
   reminders     ContractReminder[]
@@ -819,27 +823,27 @@ model ContractComment {
 
 // Simple e-signature: each signer signs in order through an emailed link and a code.
 model ContractSigner {
-  id            String    @id @default(cuid())
-  contractId    String
-  order         Int
-  side          String // company | supplier
-  name          String
-  email         String
-  title         String?
-  token         String    @unique
-  versionNo     Int
-  codeHash      String?
-  codeExpires   DateTime?
-  codeTries     Int       @default(0)
-  signedAt      DateTime?
-  signatureKind String? // typed | drawn
-  signatureText String?
+  id             String    @id @default(cuid())
+  contractId     String
+  order          Int
+  side           String // company | supplier
+  name           String
+  email          String
+  title          String?
+  token          String    @unique
+  versionNo      Int
+  codeHash       String?
+  codeExpires    DateTime?
+  codeTries      Int       @default(0)
+  signedAt       DateTime?
+  signatureKind  String? // typed | drawn
+  signatureText  String?
   signatureImage String? // PNG data URL when drawn
-  ip            String?
-  userAgent     String?
-  declinedAt    DateTime?
-  declineReason String?
-  createdAt     DateTime  @default(now())
+  ip             String?
+  userAgent      String?
+  declinedAt     DateTime?
+  declineReason  String?
+  createdAt      DateTime  @default(now())
 
   contract Contract @relation(fields: [contractId], references: [id], onDelete: Cascade)
 

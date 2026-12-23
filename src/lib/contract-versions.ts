@@ -50,8 +50,9 @@ export async function versionDownload(v: { contractId?: string; source?: string;
 
 // Letterhead, parties and key details for contract PDFs (like the PO print).
 export async function contractPdfDetails(contractId: string, versionNo: number, date?: Date): Promise<import("@/lib/contract-files").PdfHead | undefined> {
-  const c = await db.contract.findUnique({ where: { id: contractId }, include: { company: true, supplier: { include: { contacts: true } }, type: true, category: true, paymentTerm: true, owner: true } });
+  const c = await db.contract.findUnique({ where: { id: contractId }, include: { company: true, supplier: { include: { contacts: true } }, type: true, category: true, paymentTerm: true, owner: true, termsTemplate: true } });
   if (!c) return undefined;
+  const tcBody = (c.termsText ?? c.termsTemplate?.body ?? "").trim();
   const co = c.company, su = c.supplier;
   const cityLine = (x: { postalCode?: string | null; city?: string | null }) => [x.postalCode, x.city].filter(Boolean).join(" ");
   const d = (x: Date | null | undefined) => (x ? x.toISOString().slice(0, 10) : "");
@@ -83,6 +84,7 @@ export async function contractPdfDetails(contractId: string, versionNo: number, 
     ],
     details: details.filter(([, v]) => v),
     signSides: [{ label: "Buyer", name: buyerName }, { label: "Supplier", name: su.name }],
+    appendix: tcBody ? { title: "Appendix: Terms and Conditions", body: tcBody } : undefined,
   };
 }
 

@@ -14,7 +14,7 @@ const ACTION_LABEL: Record<string, string> = {
   "po.sent": "Purchase order sent to supplier", "po.acknowledged": "Supplier confirmed an order", "contract.created": "Contract created", "contract.submitted": "Contract sent for approval",
   "contract.approved": "Contract approved", "contract.agreed": "Contract agreed", "contract.supplier_agreed": "Supplier agreed a contract", "contract.signed": "Contract signed",
   "contract.version_received": "New contract version from supplier", "contract.renewal_decided": "Renewal decided", "supplier.created": "Supplier added", "user.login": "Signed in", "contract.signer_signed": "A signer signed a contract", "contract.sent_for_signature": "Contract sent for signature",
-  "contract.shared": "Contract sent for review", "contract.terms_updated": "Contract terms updated", "contract.version_added": "New contract version", "contract.items_imported": "Contract items imported",
+  "contract.shared": "Contract sent for review", "contract.terms_updated": "Contract variables updated", "contract.version_added": "New contract version", "contract.items_imported": "Contract items imported",
 };
 
 export default async function DashboardPage() {

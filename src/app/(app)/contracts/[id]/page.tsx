@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser, hasPermission } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { activeStep, canDecide, latestRound } from "@/lib/approvals";
+import { activeDeciders, activeStep, canDecide, latestRound } from "@/lib/approvals";
 import {
   approvalReadiness, clauseTitles, CLAUSE_STATUS, asTermValues, canManageContracts, canViewContracts, CONTRACT_STAGES, CONTRACT_STATUS_LABEL, CONTRACT_STATUS_STYLE, daysUntil, noticeDeadline, termKey,
 } from "@/lib/contracts";
@@ -20,11 +20,11 @@ const ic = "rounded-lg border border-slate-300 px-2 py-1.5 text-sm";
 const card = "rounded-2xl border border-slate-200 bg-white p-5";
 const MODES: Record<string, string> = { pdf: "PDF, review only", locked: "Locked Word", tracked: "Word, tracked changes", edit: "Editable Word" };
 
-function Op({ id, op, label, cls = btn }: { id: string; op: string; label: string; cls?: string }) {
+function Op({ id, op, label, cls = btn, hint }: { id: string; op: string; label: string; cls?: string; hint?: string }) {
   return (
     <form action={contractAction} className="inline">
       <input type="hidden" name="id" value={id} /><input type="hidden" name="op" value={op} />
-      <button className={cls}>{label}</button>
+      <button className={cls} title={hint}>{label}</button>
     </form>
   );
 }
@@ -37,7 +37,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
   const c = await db.contract.findFirst({
     where: { id, tenantId: user.tenantId },
     include: {
-      supplier: true, type: true, category: true, owner: true, businessOwner: true, department: true, parent: true, template: true, paymentTerm: true,
+      supplier: true, type: true, category: true, owner: true, businessOwner: true, department: true, parent: true, template: true, paymentTerm: true, termsTemplate: true,
       children: { select: { id: true, number: true, name: true, status: true } },
       versions: { orderBy: { versionNo: "desc" }, select: { id: true, versionNo: true, source: true, fileName: true, size: true, note: true, byName: true, createdAt: true, text: true } },
       shares: { orderBy: { createdAt: "desc" } },
@@ -49,6 +49,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
   });
   if (!c) notFound();
   const manage = canManageContracts(user, c.companyId);
+  const tcTemplates = await db.termsTemplate.findMany({ where: { companyId: c.companyId, OR: [{ isActive: true }, { id: c.termsTemplateId ?? "-" }] }, orderBy: [{ isDefault: "desc" }, { name: "asc" }] });
   const [tasks, templates, history, library] = await Promise.all([
     latestRound("CONTRACT", id),
     db.contractTemplate.findMany({ where: { tenantId: user.tenantId, isActive: true }, orderBy: { name: "asc" } }),
@@ -59,6 +60,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
   const decide = c.status === "PENDING_APPROVAL" && active.some((t) => canDecide(user, t));
   const deciderIds = tasks.map((t) => t.decidedById).filter((x): x is string => !!x);
   const names: Record<string, string> = Object.fromEntries((await db.user.findMany({ where: { id: { in: [...deciderIds, c.buyerAgreedById ?? "-", ...history.map((h) => h.userId ?? "-")] } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
+  const waitingFor = c.status === "PENDING_APPROVAL" ? (await activeDeciders("CONTRACT", c.id, c.createdById)).users.map((u) => u.name) : [];
   const notice = noticeDeadline(c);
   const open = !["ENDED", "TERMINATED"].includes(c.status);
   const editable = ["DRAFT", "REJECTED", "NEGOTIATION", "AGREED", "APPROVED", "ACTIVE"].includes(c.status);
@@ -74,18 +76,18 @@ export default async function ContractPage({ params, searchParams }: { params: P
   const beforeApproval = ["DRAFT", "NEGOTIATION", "AGREED", "REJECTED"].includes(c.status);
   const agreedLatest = (at: Date | null) => !!at && c.agreedVersionNo === latest?.versionNo;
   const stageIdx = CONTRACT_STAGES.findIndex((s) => (s.statuses as readonly string[]).includes(c.status));
-  const tab = ["overview", "items", "documents", "approvals", "activity"].includes(sp.tab ?? "") ? sp.tab! : "overview";
+  const tab = ["overview", "items", "tc", "documents", "approvals", "activity"].includes(sp.tab ?? "") ? sp.tab! : "overview";
   const tabHref = (t: string) => `/contracts/${id}?tab=${t}`;
   const days = c.endDate ? daysUntil(c.endDate) : null;
   const fact = (label: string, value: React.ReactNode) => <div><dt className="text-xs uppercase tracking-wide text-slate-500">{label}</dt><dd className="mt-0.5 text-slate-900">{value || "—"}</dd></div>;
   const TABS: [string, string, number | null][] = [
-    ["overview", "Overview", null], ["items", "Clauses, terms & items", titles.length || null], ["documents", "Documents", c.versions.length || null],
+    ["overview", "Overview", null], ["items", "Clauses, variables & items", titles.length || null], ["tc", "Terms & Conditions", null], ["documents", "Documents", c.versions.length || null],
     ["approvals", "Approvals & signature", null], ["activity", "Activity", c.comments.length || null],
   ];
 
   // What to do next, in one sentence.
   const next = (() => {
-    if (c.status === "DRAFT") return termDefs.some((d) => d.required && !termVals[termKey(d.label)]?.trim()) ? { text: "Fill in the contract terms, then send it to the supplier.", href: `/contracts/${id}/terms`, label: "Fill in terms" } : { text: "Send the contract to the supplier for review, or agree it if no negotiation is needed.", href: tabHref("documents"), label: "Send to supplier" };
+    if (c.status === "DRAFT") return termDefs.some((d) => d.required && !termVals[termKey(d.label)]?.trim()) ? { text: "Fill in the contract variables (the {blanks} in the clauses), then send it to the supplier.", href: `/contracts/${id}/terms`, label: "Fill in variables" } : { text: "Send the contract to the supplier for review, or agree it if no negotiation is needed.", href: tabHref("documents"), label: "Send to supplier" };
     if (c.status === "NEGOTIATION") return { text: agreedLatest(c.supplierAgreedAt) ? `The supplier agreed version ${c.agreedVersionNo}. Agree it too, then submit for approval.` : "Negotiate with the supplier. When the text is final, both sides click “We agree”.", href: tabHref("overview") + "#agreement", label: "Agreement" };
     if (c.status === "AGREED") return ready.every((r) => r.ok) ? { text: "Both sides agree the final version. Submit it for approval." } : { text: "Both sides agree. Finish the checklist below, then submit for approval." };
     if (c.status === "PENDING_APPROVAL") return { text: decide ? "Your approval is needed." : `Waiting for approval${active[0] ? ` by ${active[0].label}` : ""}.`, href: tabHref("approvals"), label: decide ? "Review and decide" : "See approvals" };
@@ -111,14 +113,14 @@ export default async function ContractPage({ params, searchParams }: { params: P
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          {manage && editable && <Link href={`/contracts/${id}/edit`} className={btn}>Edit details</Link>}
+          {manage && editable && <Link href={`/contracts/${id}/edit`} className={btn} title="Change the contract's name, supplier, owners, dates, value, payment terms and other details">Edit details</Link>}
           {manage && ["AGREED", "REJECTED"].includes(c.status) && ready.every((r) => r.ok) && <Op id={id} op="submit" label="Submit for approval" cls={primary} />}
-          {manage && c.status === "PENDING_APPROVAL" && <Op id={id} op="withdraw" label="Withdraw" />}
+          {manage && c.status === "PENDING_APPROVAL" && <Op id={id} op="withdraw" label="Withdraw" hint="Take it back from approval, e.g. to change something. You can submit it again later." />}
           {manage && c.status === "ACTIVE" && <Link href={`/contracts/${id}/renewal`} className={btn}>Renewal</Link>}
-          {manage && c.status === "ACTIVE" && <Op id={id} op="end" label="Mark as ended" />}
-          {manage && open && c.status !== "DRAFT" && <Op id={id} op="terminate" label="Terminate" cls="rounded-lg px-3 py-2 text-sm text-red-600 hover:bg-red-50" />}
-          {manage && !open && <Op id={id} op="reopen" label="Reopen" />}
-          {manage && <Link href={`/contracts/new?parent=${id}`} className={btn}>+ Sub-contract</Link>}
+          {manage && c.status === "ACTIVE" && <Op id={id} op="end" label="Mark as ended" hint="The contract has run its course. It moves to Ended and stops renewal reminders." />}
+          {manage && open && c.status !== "DRAFT" && <Op id={id} op="terminate" label="Terminate" cls="rounded-lg px-3 py-2 text-sm text-red-600 hover:bg-red-50" hint="End this contract early. It stays in the system with status Terminated." />}
+          {manage && !open && <Op id={id} op="reopen" label="Reopen" hint="Bring an ended or terminated contract back to active." />}
+          {manage && <Link href={`/contracts/new?parent=${id}`} className={btn} title="Create a new contract linked under this one, e.g. a division agreement or an amendment under this master agreement. Supplier and category are copied.">+ Sub-contract</Link>}
         </div>
       </div>
 
@@ -199,7 +201,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
                 {manage && latest && ["DRAFT", "NEGOTIATION", "REJECTED"].includes(c.status) && (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-200 bg-blue-50/50 p-3">
                     <p className="text-xs text-slate-700"><b>Contract already final?</b> If no negotiation is needed, send version {latest.versionNo} straight for approval. After approval it goes for signature.</p>
-                    <Op id={id} op="final_submit" label="Final: send for approval" cls="rounded-lg bg-blue-700 px-3 py-2 text-sm font-medium text-white hover:bg-blue-800" />
+                    <Op id={id} op="final_submit" label="Final: send for approval" cls="rounded-lg bg-blue-700 px-3 py-2 text-sm font-medium text-white hover:bg-blue-800" hint="No negotiation needed: records the agreement and sends this version straight to the approvers, then to signature." />
                   </div>
                 )}
                 {manage && c.status === "AGREED" && <Op id={id} op="unagree" label="Clear agreement (back to negotiation)" cls="text-xs text-slate-500 hover:underline" />}
@@ -292,10 +294,11 @@ export default async function ContractPage({ params, searchParams }: { params: P
           <section className={`${card} text-sm`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="font-semibold text-slate-900">Contract terms</h2>
-                <p className="text-slate-600">{termDefs.length ? `${termsFilled} of ${termDefs.length} filled in${c.template ? `, from template “${c.template.name}”` : ""}.` : "No terms: create the document from a template with {terms} to get them."}</p>
+                <h2 className="font-semibold text-slate-900">Contract variables</h2>
+                <p className="text-xs text-slate-500">The {"{blanks}"} in the clauses, e.g. price, lead time, scope. Not the same as Terms &amp; Conditions.</p>
+                <p className="text-slate-600">{termDefs.length ? `${termsFilled} of ${termDefs.length} filled in${c.template ? `, from template “${c.template.name}”` : ""}.` : "No variables: clauses with {blanks} add them here."}</p>
               </div>
-              {termDefs.length > 0 && <Link href={`/contracts/${id}/terms`} className={manage ? primary : btn}>{manage ? "Fill in / change terms" : "View terms"}</Link>}
+              {termDefs.length > 0 && <Link href={`/contracts/${id}/terms`} className={manage ? primary : btn}>{manage ? "Fill in / change variables" : "View variables"}</Link>}
             </div>
             {termDefs.length > 0 && (
               <dl className="mt-3 grid gap-x-6 gap-y-2 sm:grid-cols-3">
@@ -373,6 +376,42 @@ export default async function ContractPage({ params, searchParams }: { params: P
             {beforeApproval && (c.buyerAgreedAt || c.supplierAgreedAt) && <p className="text-xs text-amber-700">Changing items clears the agreement: both sides must agree again.</p>}
           </section>
         </div>
+      )}
+
+      {tab === "tc" && (
+        <section className={`${card} space-y-4 text-sm`}>
+          <div>
+            <h2 className="font-semibold text-slate-900">Terms &amp; Conditions</h2>
+            <p className="text-slate-600">The T&amp;C that apply to this contract. They are printed at the end of the contract PDF and Word file as &quot;Appendix: Terms and Conditions&quot;.</p>
+          </div>
+          {(() => {
+            const current = c.termsText ? "This contract only (written below)" : c.termsTemplate ? c.termsTemplate.name : "None";
+            const body = c.termsText ?? c.termsTemplate?.body ?? "";
+            return (
+              <>
+                <p><span className="text-slate-500">Used now:</span> <b>{current}</b></p>
+                {body && <div className="max-h-80 overflow-auto whitespace-pre-wrap rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs leading-relaxed text-slate-700">{body}</div>}
+                {manage && clauseEditable && (
+                  <form action={contractAction} className="space-y-3 rounded-xl border border-slate-200 p-4">
+                    <input type="hidden" name="id" value={id} /><input type="hidden" name="op" value="set_tc" />
+                    <label className="block"><span className="font-medium text-slate-700">Choose</span>
+                      <select name="termsTemplateId" defaultValue={c.termsText ? "__own" : c.termsTemplateId ?? ""} aria-label="Terms and Conditions" className={`${ic} mt-1 w-full`}>
+                        <option value="">No Terms &amp; Conditions</option>
+                        {tcTemplates.map((t) => <option key={t.id} value={t.id}>{t.name}{t.isDefault ? " (default)" : ""}{c.supplier.termsTemplateId === t.id ? " (this supplier's)" : ""}</option>)}
+                        <option value="__own">Write T&amp;C for this contract only…</option>
+                      </select></label>
+                    <label className="block"><span className="font-medium text-slate-700">T&amp;C for this contract only</span> <span className="text-xs text-slate-500">(used when &quot;Write T&amp;C for this contract only&quot; is chosen)</span>
+                      <textarea name="termsText" defaultValue={c.termsText ?? ""} rows={8} aria-label="T&C text for this contract" className={`${ic} mt-1 w-full`} /></label>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <button className={primary}>Save Terms &amp; Conditions</button>
+                      {hasPermission(user, "admin.settings") && <Link href="/settings/terms" className="text-blue-700 hover:underline">Manage saved T&amp;C in Settings</Link>}
+                    </div>
+                  </form>
+                )}
+              </>
+            );
+          })()}
+        </section>
       )}
 
       {tab === "documents" && (
@@ -461,7 +500,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
 
       {tab === "approvals" && (
         <div className="space-y-5">
-          {tasks.length > 0 ? <ApprovalStepper tasks={tasks} names={names} title="Internal approval" /> : <p className={`${card} text-sm text-slate-600`}>Not submitted for approval yet. {beforeApproval ? "First both sides agree the final version, then submit it." : ""}</p>}
+          {tasks.length > 0 ? <ApprovalStepper tasks={tasks} names={names} title="Internal approval" waitingFor={c.status === "PENDING_APPROVAL" ? waitingFor : undefined} /> : <p className={`${card} text-sm text-slate-600`}>Not submitted for approval yet. {beforeApproval ? "First both sides agree the final version, then submit it." : ""}</p>}
           {decide && (
             <form action={contractAction} className="space-y-2 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm">
               <input type="hidden" name="id" value={id} />

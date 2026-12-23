@@ -169,7 +169,7 @@ export function approvalReadiness(c: {
     { label: "Start date and end date (or evergreen)", ok: !!c.startDate && (!!c.endDate || c.evergreen) },
     { label: "Contract value (total or per year)", ok: Number(c.totalValue) > 0 || Number(c.annualValue) > 0 },
     { label: "Contract document added", ok: o.versions > 0 },
-    { label: missingTerms.length ? `Contract terms filled in (missing: ${missingTerms.slice(0, 4).join(", ")}${missingTerms.length > 4 ? "…" : ""})` : "Contract terms filled in", ok: !missingTerms.length },
+    { label: missingTerms.length ? `Contract variables filled in (missing: ${missingTerms.slice(0, 4).join(", ")}${missingTerms.length > 4 ? "…" : ""})` : "Contract terms filled in", ok: !missingTerms.length },
     ...(o.openClauses?.length ? [{ label: `Clauses accepted (open: ${o.openClauses.slice(0, 3).join(", ")}${o.openClauses.length > 3 ? "…" : ""})`, ok: false }] : []),
     { label: c.supplierAgreedAt && !agreed ? "Both sides agree the latest version (a newer version came in after agreement)" : "Supplier and your company agree the final version", ok: agreed },
   ];

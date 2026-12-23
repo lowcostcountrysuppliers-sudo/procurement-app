@@ -35,10 +35,10 @@ export default async function TermsPage({ params, searchParams }: { params: Prom
       <Link href={`/contracts/${id}`} className="text-sm text-blue-700 hover:underline">← {c.number} {c.name}</Link>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold text-slate-900">Contract terms</h1>
-          <p className="text-sm text-slate-600">{c.template ? <>From template <b>{c.template.name}</b>.</> : "No template chosen."} Required terms must be filled in before approval.</p>
+          <h1 className="text-2xl font-semibold text-slate-900">Contract variables</h1>
+          <p className="text-sm text-slate-600">{c.template ? <>From template <b>{c.template.name}</b>.</> : "No template chosen."} These are the {"{blanks}"} in the clauses (not Terms & Conditions). Required ones must be filled in before approval.</p>
         </div>
-        {defs.length > 0 && <Link href={sp.all ? `/contracts/${id}/terms?i=${i}` : `/contracts/${id}/terms?all=1`} className="text-sm text-blue-700 hover:underline">{sp.all ? "Step by step" : "Show all terms on one page"}</Link>}
+        {defs.length > 0 && <Link href={sp.all ? `/contracts/${id}/terms?i=${i}` : `/contracts/${id}/terms?all=1`} className="text-sm text-blue-700 hover:underline">{sp.all ? "Step by step" : "Show all on one page"}</Link>}
       </div>
       {sp.msg && <p className="rounded-md bg-green-50 px-3 py-2 text-sm text-green-700">{sp.msg}</p>}
       {sp.error && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{sp.error}</p>}
@@ -55,7 +55,7 @@ export default async function TermsPage({ params, searchParams }: { params: Prom
         <form action={saveTerms} className="rounded-2xl border border-blue-200 bg-white p-5 shadow-sm">
           <input type="hidden" name="id" value={id} /><input type="hidden" name="i" value={i} />
           <div className="flex items-center justify-between">
-            <p className="text-xs font-semibold uppercase tracking-wide text-blue-700">Term {i + 1} of {defs.length} · {TERM_TYPES[d.type]}{d.required ? " · required" : ""}</p>
+            <p className="text-xs font-semibold uppercase tracking-wide text-blue-700">Variable {i + 1} of {defs.length} · {TERM_TYPES[d.type]}{d.required ? " · required" : ""}</p>
             <div className="flex gap-1">{defs.map((x, k) => <Link key={x.label} href={`/contracts/${id}/terms?i=${k}`} title={x.label} className={`h-2.5 w-2.5 rounded-full ${k === i ? "bg-blue-700" : vals[termKey(x.label)]?.trim() ? "bg-blue-300" : x.required ? "bg-yellow-300" : "bg-slate-200"}`} />)}</div>
           </div>
           <label className="mt-3 block">
@@ -83,7 +83,7 @@ export default async function TermsPage({ params, searchParams }: { params: Prom
               {x.help && <span className="text-xs text-slate-500">{x.help}</span>}
             </label>
           ))}
-          {canEdit && <div className="sm:col-span-2"><button className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800">Save terms</button></div>}
+          {canEdit && <div className="sm:col-span-2"><button className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800">Save variables</button></div>}
         </form>
       )}
 

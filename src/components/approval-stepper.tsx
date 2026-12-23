@@ -36,7 +36,7 @@ const CIRCLE: Record<StepState, string> = {
 const ICON: Record<StepState, string> = { approved: "✓", rejected: "✕", pending: "⏳", waiting: "↻", skipped: "–" };
 
 // Horizontal approval progress: ✓ Legal → ⏳ Finance (pending 1 day) → Sales, with a progress bar.
-export function ApprovalStepper({ tasks, names = {}, title = "Approvals", bare = false }: { tasks: Task[]; names?: Record<string, string>; title?: string; bare?: boolean }) {
+export function ApprovalStepper({ tasks, names = {}, title = "Approvals", bare = false, waitingFor }: { tasks: Task[]; names?: Record<string, string>; title?: string; bare?: boolean; waitingFor?: string[] }) {
   const steps = approvalSteps(tasks, names);
   if (!steps.length) return null;
   const done = steps.filter((s) => s.state === "approved").length;
@@ -58,6 +58,7 @@ export function ApprovalStepper({ tasks, names = {}, title = "Approvals", bare =
               {s.state === "waiting" && "Not started"}
               {s.state === "skipped" && "Not needed"}
             </span>
+            {s.state === "pending" && waitingFor && <span className="mt-0.5 max-w-[14rem] text-xs text-slate-500">{waitingFor.length ? `Emailed to ${waitingFor.join(", ")}` : "Nobody can approve this step yet. Give a user this role in Settings → Users."}</span>}
             {s.comment && <span className="mt-0.5 max-w-[12rem] truncate text-xs italic text-slate-500" title={s.comment}>“{s.comment}”</span>}
           </li>
         ))}

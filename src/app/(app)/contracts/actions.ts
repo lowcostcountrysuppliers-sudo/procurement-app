@@ -64,7 +64,9 @@ export async function saveContract(_prev: ContractFormState, fd: FormData): Prom
     const pickedIds = tpl ? [] : fd.getAll("clauseIds").map(String);
     const picked = pickedIds.length ? (await db.contractClause.findMany({ where: { tenantId: t, id: { in: pickedIds } } })).sort((a, b) => a.sortOrder - b.sortOrder) : [];
     const created = await db.$transaction(async (tx) => {
-      const c = await tx.contract.create({ data: { ...data, tenantId: t, templateId: tpl?.id ?? null, number: await nextContractNumber(tx, d.companyId), createdById: user.id } });
+      const sup = await tx.supplier.findUnique({ where: { id: d.supplierId }, select: { termsTemplateId: true } });
+      const tcId = sup?.termsTemplateId ?? (await tx.termsTemplate.findFirst({ where: { companyId: d.companyId, isDefault: true, isActive: true }, select: { id: true } }))?.id ?? null;
+      const c = await tx.contract.create({ data: { ...data, tenantId: t, templateId: tpl?.id ?? null, termsTemplateId: tcId, number: await nextContractNumber(tx, d.companyId), createdById: user.id } });
       if (tpl) await tx.contractVersion.create({ data: { contractId: c.id, versionNo: 1, source: "template", text: await templateText(c.id, tpl.body, tx), note: `From template "${tpl.name}"`, byName: user.name, byUserId: user.id } });
       else if (picked.length) await tx.contractVersion.create({ data: { contractId: c.id, versionNo: 1, source: "clause", text: await templateText(c.id, composeBody(null, picked), tx), note: `Built from ${picked.length} library clauses`, byName: user.name, byUserId: user.id } });
       return c;
@@ -83,7 +85,7 @@ export async function saveContract(_prev: ContractFormState, fd: FormData): Prom
   revalidatePath("/contracts");
   const fresh = await db.contract.findUniqueOrThrow({ where: { id }, include: { template: true } });
   const needTerms = !values.id && asTermDefs(fresh.template?.terms).length > 0;
-  redirect(needTerms ? `/contracts/${id}/terms?msg=${encodeURIComponent("Contract created. Now fill in the contract terms.")}` : `/contracts/${id}?msg=${encodeURIComponent("Contract saved.")}`);
+  redirect(needTerms ? `/contracts/${id}/terms?msg=${encodeURIComponent("Contract created. Now fill in the contract variables.")}` : `/contracts/${id}?msg=${encodeURIComponent("Contract saved.")}`);
 }
 
 const NO_AGREEMENT = { agreedVersionNo: null, supplierAgreedAt: null, supplierAgreedBy: null, buyerAgreedAt: null, buyerAgreedById: null };
@@ -111,7 +113,7 @@ export async function contractAction(fd: FormData) {
   if (!c) redirect("/contracts");
   const manage = canManageContracts(user, c.companyId);
   const go = (q: Record<string, string>) => redirect(`/contracts/${id}?${new URLSearchParams(q)}`);
-  const TAB: Record<string, string> = { upload: "documents", from_template: "documents", share: "documents", revoke_share: "documents", approve: "approvals", reject: "approvals", send_signature: "approvals", resend_signature: "approvals", cancel_signature: "approvals", activate: "approvals", comment: "activity", clause_reviews: "items" };
+  const TAB: Record<string, string> = { set_tc: "tc", upload: "documents", from_template: "documents", share: "documents", revoke_share: "documents", approve: "approvals", reject: "approvals", send_signature: "approvals", resend_signature: "approvals", cancel_signature: "approvals", activate: "approvals", comment: "activity", clause_reviews: "items" };
   const done = (msg: string) => { revalidatePath("/contracts"); revalidatePath("/dashboard"); go(TAB[op] ? { tab: TAB[op], msg } : { msg }); };
   const fail = (error: string) => go(TAB[op] ? { tab: TAB[op], error } : { error });
   const set = (data: Parameters<typeof db.contract.update>[0]["data"]) => db.contract.update({ where: { id }, data });
@@ -143,6 +145,25 @@ export async function contractAction(fd: FormData) {
       if (!manage) return fail("You cannot submit contracts.");
       if (!["AGREED", "REJECTED"].includes(c.status)) return fail("Both sides must agree the final version before it goes for approval.");
       return submitNow();
+    }
+    case "set_tc": {
+      if (!manage) return fail("You cannot change this contract.");
+      if (!["DRAFT", "NEGOTIATION", "AGREED", "REJECTED", "APPROVED"].includes(c.status)) return fail("Terms & Conditions cannot be changed now.");
+      const choice = String(fd.get("termsTemplateId") ?? "");
+      let data: { termsTemplateId: string | null; termsText: string | null };
+      if (choice === "__own") {
+        const text = String(fd.get("termsText") ?? "").replace(/\r/g, "").trim().slice(0, 50_000);
+        if (!text) return fail("Write the Terms & Conditions for this contract, or choose a saved one.");
+        data = { termsTemplateId: null, termsText: text };
+      } else if (choice) {
+        if (!(await db.termsTemplate.count({ where: { id: choice, companyId: c.companyId } }))) return fail("Choose the Terms & Conditions again.");
+        data = { termsTemplateId: choice, termsText: null };
+      } else data = { termsTemplateId: null, termsText: null };
+      if (data.termsTemplateId === c.termsTemplateId && data.termsText === c.termsText) return done("No changes.");
+      await set(data);
+      await clearAgreement(c);
+      await log(user, id, "terms_conditions_changed", { template: data.termsTemplateId, own: !!data.termsText });
+      return done("Terms & Conditions saved.");
     }
     case "final_submit": {
       // A ready, final contract: skip negotiation and send it straight for approval.
@@ -406,7 +427,7 @@ export async function saveTerms(fd: FormData) {
   if (go === "prev") redirect(`/contracts/${id}/terms?i=${Math.max(0, i - 1)}`);
   if (go === "next" && i + 1 < defs.length) redirect(`/contracts/${id}/terms?i=${i + 1}`);
   const missing = defs.filter((d) => d.required && !vals[termKey(d.label)]?.trim()).length;
-  const msg = missing ? `Terms saved. ${missing} required term${missing > 1 ? "s are" : " is"} still empty.` : "All contract terms are filled in.";
+  const msg = missing ? `Saved. ${missing} required variable${missing > 1 ? "s are" : " is"} still empty.` : "All contract variables are filled in.";
   const latest = await db.contractVersion.findFirst({ where: { contractId: id }, orderBy: { versionNo: "desc" }, select: { source: true } });
   const hint = changed && c.status !== "DRAFT" && latest?.source !== "template" ? " To put the new values into the document, use “Create from template” or update the Word file." : "";
   redirect(`/contracts/${id}?msg=${encodeURIComponent(msg + hint)}`);

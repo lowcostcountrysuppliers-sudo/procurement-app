@@ -7,7 +7,7 @@ import { PO_STATUS_LABEL, PO_STATUS_STYLE, canViewPOs, formatDate, formatMoney }
 import { PoDocument, loadPoDocument } from "@/components/po-document";
 import { poAction } from "../actions";
 import { CopyButton } from "./copy-button";
-import { activeStep, canDecide, latestRound } from "@/lib/approvals";
+import { activeDeciders, activeStep, canDecide, latestRound } from "@/lib/approvals";
 import { ApprovalStepper } from "@/components/approval-stepper";
 
 const btn = "rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50";
@@ -33,6 +33,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
   const manage = hasPermission(user, "po.manage", po.companyId);
   const tasks = await latestRound("PURCHASE_ORDER", id);
   const active = po.status === "PENDING_APPROVAL" ? activeStep(tasks) : [];
+  const waitingFor = po.status === "PENDING_APPROVAL" ? (await activeDeciders("PURCHASE_ORDER", po.id, po.createdById)).users.map((u) => u.name) : undefined;
   const decide = active.some((t) => canDecide(user, t));
   const deciders = await db.user.findMany({ where: { id: { in: tasks.map((t) => t.decidedById).filter((x): x is string => !!x) } }, select: { id: true, name: true } });
   const [attachments, history, approver] = await Promise.all([
@@ -127,7 +128,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
         <section className="rounded-xl border border-slate-200 bg-white p-4 text-sm">
           <h2 className="font-semibold text-slate-900">Approval steps</h2>
           {decide && <p className="text-xs font-medium text-amber-700">{active[0]?.stepNo === Math.max(...tasks.map((t) => t.stepNo)) ? "You are the last approver: your approval completes it." : `Your approval moves it to step ${(active[0]?.stepNo ?? 0) + 1}.`}</p>}
-          <div className="mt-3"><ApprovalStepper tasks={tasks} names={Object.fromEntries(deciders.map((d) => [d.id, d.name]))} title="" bare /></div>
+          <div className="mt-3"><ApprovalStepper tasks={tasks} names={Object.fromEntries(deciders.map((d) => [d.id, d.name]))} title="" bare waitingFor={waitingFor} /></div>
           {tasks.some((t) => t.label.startsWith("Any approver")) && (
             <p className="mt-2 text-xs text-slate-500">
               &quot;Any approver&quot; means no approval rule matched this PO, so any user who may approve (Company admin, Manager, Director, Approver) can decide.
