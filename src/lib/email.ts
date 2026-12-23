@@ -43,14 +43,21 @@ ${m.button ? `<p style="margin:20px 0"><a href="${esc(m.button.url)}" style="bac
 ${closing.map((l) => `<p style="margin:0 0 12px">${esc(l).replace(/\n/g, "<br>")}</p>`).join("\n")}
 </div>`;
   const text = [...m.lines, ...(m.button ? [`${m.button.label}: ${m.button.url}`] : []), ...closing].join("\n\n");
-  try {
-    await t.sendMail({
-      from: { name: m.fromName || process.env.MAIL_FROM_NAME || "Procurement", address: process.env.MAIL_FROM || "noreply@bideg.com" },
-      to, subject: m.subject, html, text, replyTo: m.replyTo,
-    });
-    return true;
-  } catch (e) {
-    console.error("Email failed:", m.subject, e instanceof Error ? e.message : e);
-    return false;
+  // Network hiccups (e.g. a DNS lookup failing for a moment) are retried twice.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await t.sendMail({
+        from: { name: m.fromName || process.env.MAIL_FROM_NAME || "Procurement", address: process.env.MAIL_FROM || "noreply@bideg.com" },
+        to, subject: m.subject, html, text, replyTo: m.replyTo,
+      });
+      if (attempt > 1) console.log("Email sent after retry:", m.subject);
+      return true;
+    } catch (e) {
+      const code = (e as { code?: string })?.code ?? "";
+      const temporary = /ENOTFOUND|EAI_AGAIN|ECONNRESET|ETIMEDOUT|ECONNREFUSED|ESOCKET|ECONNECTION|EDNS/.test(`${code} ${e instanceof Error ? e.message : ""}`);
+      if (temporary && attempt < 3) { await new Promise((r) => setTimeout(r, attempt * 3000)); continue; }
+      console.error("Email failed:", m.subject, e instanceof Error ? e.message : e);
+      return false;
+    }
   }
 }
