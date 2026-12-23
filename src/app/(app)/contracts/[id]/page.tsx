@@ -196,6 +196,12 @@ export default async function ContractPage({ params, searchParams }: { params: P
                     <button className="rounded-lg bg-teal-600 px-3 py-2 text-sm font-medium text-white hover:bg-teal-700">We agree to version {latest.versionNo}</button>
                   </form>
                 )}
+                {manage && latest && ["DRAFT", "NEGOTIATION", "REJECTED"].includes(c.status) && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-200 bg-blue-50/50 p-3">
+                    <p className="text-xs text-slate-700"><b>Contract already final?</b> If no negotiation is needed, send version {latest.versionNo} straight for approval. After approval it goes for signature.</p>
+                    <Op id={id} op="final_submit" label="Final: send for approval" cls="rounded-lg bg-blue-700 px-3 py-2 text-sm font-medium text-white hover:bg-blue-800" />
+                  </div>
+                )}
                 {manage && c.status === "AGREED" && <Op id={id} op="unagree" label="Clear agreement (back to negotiation)" cls="text-xs text-slate-500 hover:underline" />}
               </section>
             )}
@@ -400,6 +406,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
                   <input type="file" name="file" accept=".docx,.pdf,.txt" required aria-label="Version file" className="text-sm file:mr-2 file:rounded-md file:border file:border-slate-300 file:bg-white file:px-3 file:py-1.5 file:text-sm" />
                   <input name="note" placeholder="Note (optional)" aria-label="Version note" className={ic} />
                   <button className={btn}>Upload new version</button>
+                  {c.status !== "APPROVED" && <label className="flex w-full items-center gap-2 text-xs text-slate-600"><input type="checkbox" name="final" /> This is the final contract, no negotiation needed: send it straight for approval (then signature).</label>}
                 </form>
                 {templates.length > 0 && (
                   <form action={contractAction} className="flex items-center gap-2">

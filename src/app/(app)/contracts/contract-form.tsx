@@ -46,6 +46,14 @@ export function ContractForm(p: ContractFormData) {
     <form action={action} className="space-y-5" key={JSON.stringify(state.values ?? {})}>
       {v.id && <input type="hidden" name="id" value={v.id} />}
       {state.error && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{state.error}</p>}
+      {p.isNew && (
+        <section className="space-y-2 rounded-xl border border-blue-200 bg-blue-50/50 p-5 text-sm">
+          <h2 className="font-semibold text-slate-900">Ready contract? Upload it</h2>
+          <p className="text-slate-600">If the contract is already written (PDF or Word), upload it here and fill in the details below. No clauses or template are needed.</p>
+          <input type="file" name="file" accept=".docx,.pdf,.txt" aria-label="Contract file" className="text-sm file:mr-2 file:rounded-md file:border file:border-slate-300 file:bg-white file:px-3 file:py-1.5" />
+          <label className="flex items-center gap-2 text-slate-700"><input type="checkbox" name="final" /> This is the final contract: send it straight for approval (then signature)</label>
+        </section>
+      )}
       <p className="text-xs text-slate-500">* required to save · ✱ required before approval</p>
       <section className="grid gap-4 rounded-xl border border-slate-200 bg-white p-5 sm:grid-cols-2">
         <h2 className="font-semibold text-slate-900 sm:col-span-2">Contract</h2>
@@ -91,7 +99,7 @@ export function ContractForm(p: ContractFormData) {
             <summary className="cursor-pointer font-medium text-slate-700">Or pick clauses from the library{p.templates.length ? " (used only when no template is chosen)" : ""}</summary>
             <p className="mt-1 text-xs text-slate-500">The first draft is built from the clauses you tick, in this order. You can add more clauses, or a blank one, after you create the contract.</p>
             <div className="mt-2 grid gap-1 sm:grid-cols-2">
-              {p.clauses!.map((c) => <label key={c.value} className="flex items-center gap-2"><input type="checkbox" name="clauseIds" value={c.value} /> {c.label}</label>)}
+              {p.clauses!.map((c) => <label key={c.value} className="flex items-center gap-2"><input type="checkbox" name="clauseIds" value={c.value} aria-label={`Clause: ${c.label}`} /> {c.label}</label>)}
             </div>
           </details>
         )}

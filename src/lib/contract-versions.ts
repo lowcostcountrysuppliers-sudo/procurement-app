@@ -30,7 +30,7 @@ export function checkContractFile(f: FormDataEntryValue | null): File | string {
 
 // File to download for a version: the uploaded file, or a Word file made from template text.
 // mode: "pdf" gives a PDF; "locked"/"tracked" give a protected Word file.
-export async function versionDownload(v: { versionNo: number; data: Uint8Array | null; mime: string | null; fileName: string | null; text: string | null }, c: { number: string; name: string }, mode: string = "edit") {
+export async function versionDownload(v: { contractId?: string; versionNo: number; createdAt?: Date; data: Uint8Array | null; mime: string | null; fileName: string | null; text: string | null }, c: { id?: string; number: string; name: string }, mode: string = "edit") {
   const { fileResponse } = await import("@/lib/files");
   const { textToDocx, textToPdf, protectDocx, DOCX_MIME } = await import("@/lib/contract-files");
   const safe = `${c.number} ${c.name}`.replace(/[^\p{L}\p{N} ._-]/gu, "").slice(0, 80);
@@ -38,10 +38,48 @@ export async function versionDownload(v: { versionNo: number; data: Uint8Array |
   const isDocx = !!v.fileName && /\.docx$/i.test(v.fileName);
   if (mode === "pdf" || isPdf) {
     if (isPdf && v.data) return fileResponse({ data: v.data, mime: "application/pdf", fileName: v.fileName! });
-    return fileResponse({ data: await textToPdf(c.name, v.text ?? "", { subtitle: `${c.number} · version ${v.versionNo}` }), mime: "application/pdf", fileName: `${safe} v${v.versionNo}.pdf` });
+    return fileResponse({ data: await textToPdf(c.name, v.text ?? "", { subtitle: `${c.number} · version ${v.versionNo}`, head: (c.id ?? v.contractId) ? await contractPdfDetails((c.id ?? v.contractId)!, v.versionNo, v.createdAt) : undefined }), mime: "application/pdf", fileName: `${safe} v${v.versionNo}.pdf` });
   }
   if (v.data && v.fileName && !isDocx) return fileResponse({ data: v.data, mime: v.mime ?? "application/octet-stream", fileName: v.fileName });
-  let docx: Uint8Array = isDocx && v.data ? v.data : await textToDocx(c.name, v.text ?? "");
+  let docx: Uint8Array = isDocx && v.data ? v.data : await textToDocx(c.name, v.text ?? "", (c.id ?? v.contractId) ? await contractPdfDetails((c.id ?? v.contractId)!, v.versionNo, v.createdAt) : undefined);
   if (mode === "locked" || mode === "tracked") docx = await protectDocx(docx, mode);
   return fileResponse({ data: docx, mime: DOCX_MIME, fileName: isDocx ? v.fileName! : `${safe} v${v.versionNo}.docx` });
+}
+
+// Letterhead, parties and key details for contract PDFs (like the PO print).
+export async function contractPdfDetails(contractId: string, versionNo: number, date?: Date): Promise<import("@/lib/contract-files").PdfHead | undefined> {
+  const c = await db.contract.findUnique({ where: { id: contractId }, include: { company: true, supplier: { include: { contacts: true } }, type: true, category: true, paymentTerm: true, owner: true } });
+  if (!c) return undefined;
+  const co = c.company, su = c.supplier;
+  const cityLine = (x: { postalCode?: string | null; city?: string | null }) => [x.postalCode, x.city].filter(Boolean).join(" ");
+  const d = (x: Date | null | undefined) => (x ? x.toISOString().slice(0, 10) : "");
+  const money = (v: unknown) => Number(v) ? `${c.currencyCode} ${Number(v).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "";
+  const contact = su.contacts.find((x) => x.isPrimary) ?? su.contacts[0];
+  const clean = (xs: (string | null | undefined)[]) => xs.filter((v): v is string => !!v && !!v.trim());
+  const details: [string, string][] = [
+    ["Contract type", c.type?.name ?? ""],
+    ["Category", c.category ? `${c.category.code} ${c.category.name}`.trim() : ""],
+    ["Effective date", d(c.startDate)],
+    ["End date", c.evergreen ? "No end date (evergreen)" : d(c.endDate)],
+    ["Total value", money(c.totalValue)],
+    ["Annual value", money(c.annualValue)],
+    ["Payment terms", c.paymentTerm?.name ?? ""],
+    ["Incoterm", c.incoterm ? `${c.incoterm}${c.incotermPlace ? ` ${c.incotermPlace}` : ""}` : ""],
+  ];
+  const buyerName = co.legalName || co.name;
+  return {
+    company: {
+      name: buyerName,
+      lines: clean([[co.addressLine1, co.addressLine2, cityLine(co), co.countryCode].filter(Boolean).join(", "), [co.phone && `Tel ${co.phone}`, co.email, co.website].filter(Boolean).join(" · "), [co.vatNumber && `VAT ${co.vatNumber}`, co.companyRegNo && `Reg. no. ${co.companyRegNo}`].filter(Boolean).join(" · ")]),
+      logo: co.logo && co.logoMime ? { data: co.logo, mime: co.logoMime } : null,
+    },
+    ref: { number: c.number, version: versionNo, date: d(date ?? new Date()) },
+    typeLabel: c.type?.name,
+    parties: [
+      { label: "Buyer:", lines: clean([buyerName, co.addressLine1, co.addressLine2, cityLine(co), co.countryCode, co.vatNumber && `VAT ${co.vatNumber}`, `Contact: ${c.owner.name}${c.owner.email ? `, ${c.owner.email}` : ""}`, `(hereinafter "Buyer")`]) },
+      { label: "and Supplier:", lines: clean([su.name, su.addressLine1, su.addressLine2, cityLine(su), su.countryCode, su.vatNumber && `VAT ${su.vatNumber}`, contact && `Contact: ${contact.name}${contact.email ? `, ${contact.email}` : ""}`, `(hereinafter "Supplier")`]) },
+    ],
+    details: details.filter(([, v]) => v),
+    signSides: [{ label: "Buyer", name: buyerName }, { label: "Supplier", name: su.name }],
+  };
 }

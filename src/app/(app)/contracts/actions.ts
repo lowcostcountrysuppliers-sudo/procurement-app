@@ -29,6 +29,10 @@ export async function saveContract(_prev: ContractFormState, fd: FormData): Prom
   if (!parsed.success) return fail(parsed.error.issues[0].message);
   const d = parsed.data;
   if (!canManageContracts(user, d.companyId)) return fail("You cannot manage contracts for this company.");
+  const upload = !values.id && fd.get("file") instanceof File && (fd.get("file") as File).size > 0 ? checkContractFile(fd.get("file")) : null;
+  if (typeof upload === "string") return fail(upload);
+  const finalNow = !values.id && fd.get("final") === "on";
+  if (finalNow && !upload) return fail("To send it straight for approval, upload the final contract file.");
   const t = user.tenantId;
   if (d.incoterm && !(INCOTERMS as readonly string[]).includes(d.incoterm)) return fail("Incoterm must be an Incoterms 2020 code, e.g. FCA.");
   if (d.paymentTermId && !(await db.paymentTerm.count({ where: { id: d.paymentTermId, tenantId: user.tenantId } }))) return fail("Choose the payment terms again.");
@@ -67,6 +71,14 @@ export async function saveContract(_prev: ContractFormState, fd: FormData): Prom
     });
     id = created.id;
     await log(user, id, "created", { number: created.number, name: d.name });
+    if (upload) {
+      const v = await addVersion(id, { source: "upload", byName: user.name, byUserId: user.id, note: "Contract file uploaded at creation", file: upload });
+      await log(user, id, "version_added", { version: v.versionNo, file: v.fileName });
+      if (finalNow) {
+        const f2 = new FormData(); f2.set("id", id); f2.set("op", "final_submit");
+        await contractAction(f2); // redirects to the approvals tab (or shows what is still missing)
+      }
+    }
   }
   revalidatePath("/contracts");
   const fresh = await db.contract.findUniqueOrThrow({ where: { id }, include: { template: true } });
@@ -104,24 +116,42 @@ export async function contractAction(fd: FormData) {
   const fail = (error: string) => go(TAB[op] ? { tab: TAB[op], error } : { error });
   const set = (data: Parameters<typeof db.contract.update>[0]["data"]) => db.contract.update({ where: { id }, data });
 
+  const recordFinal = async (versionNo: number) => {
+    await set({ agreedVersionNo: versionNo, buyerAgreedAt: new Date(), buyerAgreedById: user.id, supplierAgreedAt: new Date(), supplierAgreedBy: `Final contract, no negotiation (recorded by ${user.name})`, status: "AGREED" });
+    await log(user, id, "agreed", { version: versionNo, final: true });
+  };
+  const submitNow = async () => {
+    const ready = await contractReadiness(id);
+    const missing = ready.filter((r) => !r.ok);
+    if (missing.length) return go({ error: `Not ready for approval yet: ${missing.map((r) => r.label).join("; ")}.` });
+    const company = await db.company.findUniqueOrThrow({ where: { id: c.companyId } });
+    const value = Number(c.totalValue) || Number(c.annualValue);
+    const amount = await toCompanyCurrency(value, c.currencyCode, company.currencyCode);
+    const chain = await buildChain({ companyId: c.companyId, docType: "CONTRACT", amount, departmentId: c.departmentId, categoryIds: c.categoryId ? [c.categoryId] : [] });
+    await db.$transaction(async (tx) => {
+      await startApproval(tx, { tenantId: c.tenantId, companyId: c.companyId, docType: "CONTRACT", docId: id }, chain);
+      await tx.contract.update({ where: { id }, data: { status: "PENDING_APPROVAL", submittedAt: new Date(), approvedAt: null, rejectedReason: null } });
+    });
+    await log(user, id, "submitted", { approvers: chain.map((s) => s.label) });
+    await emailContractApprovers(id);
+    revalidatePath("/contracts"); revalidatePath("/dashboard");
+    return go({ tab: "approvals", msg: `Sent for approval: ${[...new Set(chain.map((s) => s.label))].join(" → ")}.` });
+  };
+
   switch (op) {
     case "submit": {
       if (!manage) return fail("You cannot submit contracts.");
       if (!["AGREED", "REJECTED"].includes(c.status)) return fail("Both sides must agree the final version before it goes for approval.");
-      const ready = await contractReadiness(id);
-      const missing = ready.filter((r) => !r.ok);
-      if (missing.length) return fail(`Not ready for approval yet: ${missing.map((r) => r.label).join("; ")}.`);
-      const company = await db.company.findUniqueOrThrow({ where: { id: c.companyId } });
-      const value = Number(c.totalValue) || Number(c.annualValue);
-      const amount = await toCompanyCurrency(value, c.currencyCode, company.currencyCode);
-      const chain = await buildChain({ companyId: c.companyId, docType: "CONTRACT", amount, departmentId: c.departmentId, categoryIds: c.categoryId ? [c.categoryId] : [] });
-      await db.$transaction(async (tx) => {
-        await startApproval(tx, { tenantId: c.tenantId, companyId: c.companyId, docType: "CONTRACT", docId: id }, chain);
-        await tx.contract.update({ where: { id }, data: { status: "PENDING_APPROVAL", submittedAt: new Date(), approvedAt: null, rejectedReason: null } });
-      });
-      await log(user, id, "submitted", { approvers: chain.map((s) => s.label) });
-      await emailContractApprovers(id);
-      return done(`Sent for approval: ${[...new Set(chain.map((s) => s.label))].join(" → ")}.`);
+      return submitNow();
+    }
+    case "final_submit": {
+      // A ready, final contract: skip negotiation and send it straight for approval.
+      if (!manage) return fail("You cannot submit contracts.");
+      if (!["DRAFT", "NEGOTIATION", "AGREED", "REJECTED"].includes(c.status)) return fail("Not possible now.");
+      const latest = await db.contractVersion.findFirst({ where: { contractId: id }, orderBy: { versionNo: "desc" } });
+      if (!latest) return fail("Upload the final contract (PDF or Word) first.");
+      await recordFinal(latest.versionNo);
+      return submitNow();
     }
     case "approve":
     case "reject": {
@@ -163,6 +193,7 @@ export async function contractAction(fd: FormData) {
       const back = await clearAgreement(c);
       if (c.status === "DRAFT") await set({ status: "NEGOTIATION" });
       await log(user, id, "version_added", { version: v.versionNo, file: v.fileName });
+      if (fd.get("final") === "on") { await recordFinal(v.versionNo); return submitNow(); }
       return done(`Version ${v.versionNo} added.${back ? " The text changed, so both sides must agree again before approval." : wasAgreed ? " The earlier agreement was cleared: both sides must agree this version." : ""}${v.text ? "" : " This file type cannot be compared (only Word and text files can)."}`);
     }
     case "from_template": {

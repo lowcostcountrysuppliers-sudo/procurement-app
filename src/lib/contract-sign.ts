@@ -1,4 +1,5 @@
 import "server-only";
+import { contractPdfDetails } from "@/lib/contract-versions";
 import { createHash, randomBytes, randomInt } from "node:crypto";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
@@ -41,7 +42,7 @@ export async function afterSignature(contractId: string) {
     ...c.signers.map((s) => `${s.signedAt!.toISOString().replace("T", " ").slice(0, 19)} UTC · ${s.name} <${s.email}> signed (${s.signatureKind}) after confirming a one-time code sent to that email · IP ${s.ip ?? "-"} · ${s.userAgent?.slice(0, 80) ?? ""}`),
     `Document fingerprint (SHA-256 of version ${versionNo}): ${createHash("sha256").update(v?.data ?? v?.text ?? "").digest("hex")}`,
   ];
-  const pdf = await textToPdf(c.name, v?.text ?? "", { subtitle: `${c.number} · version ${versionNo} · signed electronically`, signatures, audit: auditLines, basePdf: isPdf ? v!.data! : undefined });
+  const pdf = await textToPdf(c.name, v?.text ?? "", { subtitle: `${c.number} · version ${versionNo} · signed electronically`, signatures, audit: auditLines, basePdf: isPdf ? v!.data! : undefined, head: await contractPdfDetails(contractId, versionNo ?? 1, v?.createdAt) });
   const safe = `${c.number} ${c.name}`.replace(/[^\p{L}\p{N} ._-]/gu, "").slice(0, 80);
   const file = new File([new Uint8Array(pdf)], `${safe} signed.pdf`, { type: "application/pdf" });
   const signed = await addVersion(contractId, { source: "signed", byName: "E-signature", note: `Signed by ${c.signers.map((s) => s.name).join(", ")}`, file });
