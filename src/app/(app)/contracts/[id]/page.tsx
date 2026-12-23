@@ -1,3 +1,4 @@
+import { getClauses } from "@/lib/clauses";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser, hasPermission } from "@/lib/auth";
@@ -52,7 +53,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
     latestRound("CONTRACT", id),
     db.contractTemplate.findMany({ where: { tenantId: user.tenantId, isActive: true }, orderBy: { name: "asc" } }),
     db.auditLog.findMany({ where: { tenantId: user.tenantId, entityType: "Contract", entityId: id }, orderBy: { createdAt: "desc" }, take: 50 }),
-    db.contractClause.findMany({ where: { tenantId: user.tenantId, isActive: true }, orderBy: { sortOrder: "asc" }, select: { id: true, title: true } }),
+    getClauses(user.tenantId),
   ]);
   const active = activeStep(tasks);
   const decide = c.status === "PENDING_APPROVAL" && active.some((t) => canDecide(user, t));

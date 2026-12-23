@@ -1,3 +1,4 @@
+import { getClauses } from "@/lib/clauses";
 import { ensureDefaultDepartments } from "@/lib/departments";
 import "server-only";
 import { db } from "@/lib/db";
@@ -34,6 +35,7 @@ export async function contractFormData(user: CurrentUser, values: Record<string,
     parents: parents.map((c) => ({ value: c.id, label: `${c.number} ${c.name}` })),
     currencies: currencies.map((c) => ({ value: c.code, label: c.code })),
     templates: templates.map((t) => ({ value: t.id, label: t.name, typeId: t.typeId })),
+    clauses: values.id ? [] : (await getClauses(user.tenantId)).map((c) => ({ value: c.id, label: c.title })),
     paymentTerms: paymentTerms.map((t) => ({ value: t.id, label: t.name })),
     incoterms: [...INCOTERMS],
     isNew: !values.id,

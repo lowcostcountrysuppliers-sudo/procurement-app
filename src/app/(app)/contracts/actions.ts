@@ -9,6 +9,7 @@ import { audit } from "@/lib/audit";
 import { buildChain, cancelOpenTasks, decide, startApproval } from "@/lib/approvals";
 import { contractReadiness, asTermDefs, asTermValues, builtInValues, termValuesForText, canManageContracts, contractSchema, fillTemplate, nextContractNumber, termKey } from "@/lib/contracts";
 import { INCOTERMS } from "@/lib/suppliers";
+import { composeBody } from "@/lib/clauses";
 import { addVersion, checkContractFile } from "@/lib/contract-versions";
 import { emailContractApprovers, emailContractDecision, emailShareLink } from "@/lib/contract-mail";
 import { toCompanyCurrency } from "@/lib/po";
@@ -56,9 +57,12 @@ export async function saveContract(_prev: ContractFormState, fd: FormData): Prom
     await log(user, id, "updated", { name: d.name, ...(Object.keys(reset).length ? { agreementCleared: true } : {}) });
   } else {
     const tpl = values.templateId ? await db.contractTemplate.findFirst({ where: { id: values.templateId, tenantId: t, isActive: true } }) : null;
+    const pickedIds = tpl ? [] : fd.getAll("clauseIds").map(String);
+    const picked = pickedIds.length ? (await db.contractClause.findMany({ where: { tenantId: t, id: { in: pickedIds } } })).sort((a, b) => a.sortOrder - b.sortOrder) : [];
     const created = await db.$transaction(async (tx) => {
       const c = await tx.contract.create({ data: { ...data, tenantId: t, templateId: tpl?.id ?? null, number: await nextContractNumber(tx, d.companyId), createdById: user.id } });
       if (tpl) await tx.contractVersion.create({ data: { contractId: c.id, versionNo: 1, source: "template", text: await templateText(c.id, tpl.body, tx), note: `From template "${tpl.name}"`, byName: user.name, byUserId: user.id } });
+      else if (picked.length) await tx.contractVersion.create({ data: { contractId: c.id, versionNo: 1, source: "clause", text: await templateText(c.id, composeBody(null, picked), tx), note: `Built from ${picked.length} library clauses`, byName: user.name, byUserId: user.id } });
       return c;
     });
     id = created.id;

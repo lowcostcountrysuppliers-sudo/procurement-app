@@ -8,6 +8,7 @@ export type ContractFormData = {
   values: Record<string, string>;
   companies: Opt[]; suppliers: Opt[]; types: Opt[]; categories: Opt[]; users: Opt[]; departments: Opt[]; parents: Opt[]; currencies: Opt[];
   templates: { value: string; label: string; typeId: string | null }[];
+  clauses?: { value: string; label: string }[];
   paymentTerms: Opt[]; incoterms: string[];
   isNew: boolean;
 };
@@ -85,8 +86,14 @@ export function ContractForm(p: ContractFormData) {
         {p.isNew && p.templates.length > 0 && (
           <div className="mt-4">{select("templateId", "Create the first draft from a template", p.templates, "No template (upload a file later)", "Its clauses and contract terms are asked for next, step by step")}</div>
         )}
-        {p.isNew && p.templates.length === 0 && (
-          <p className="mt-4 rounded-md bg-slate-50 px-3 py-2 text-xs text-slate-500">Clauses: there are no contract templates yet. An admin can build one from the clause library in Settings → Contract types &amp; templates. You can also add clauses to this contract after you create it (tab &quot;Clauses, terms &amp; items&quot;).</p>
+        {p.isNew && (p.clauses?.length ?? 0) > 0 && (
+          <details className="mt-4 rounded-md border border-slate-200 p-3 text-sm">
+            <summary className="cursor-pointer font-medium text-slate-700">Or pick clauses from the library{p.templates.length ? " (used only when no template is chosen)" : ""}</summary>
+            <p className="mt-1 text-xs text-slate-500">The first draft is built from the clauses you tick, in this order. You can add more clauses, or a blank one, after you create the contract.</p>
+            <div className="mt-2 grid gap-1 sm:grid-cols-2">
+              {p.clauses!.map((c) => <label key={c.value} className="flex items-center gap-2"><input type="checkbox" name="clauseIds" value={c.value} /> {c.label}</label>)}
+            </div>
+          </details>
         )}
       </section>
       <button disabled={pending} className="rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800 disabled:opacity-50">
