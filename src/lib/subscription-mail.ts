@@ -2,7 +2,7 @@ import "server-only";
 import { db } from "@/lib/db";
 import { APP_URL, emailEnabled, sendMail } from "@/lib/email";
 import { formatDate } from "@/lib/po";
-import { lockDate, platformEmails, subscriptionState } from "@/lib/subscription";
+import { lockDate, platformEmails, platformNotifyEmails, subscriptionState } from "@/lib/subscription";
 
 const WARN_DAYS = 7;
 
@@ -12,6 +12,7 @@ const WARN_DAYS = 7;
 export async function runSubscriptionNotices() {
   const owners = platformEmails();
   if (!emailEnabled() || !owners.length) return { sent: 0 };
+  const notify = platformNotifyEmails();
   const tenants = await db.tenant.findMany({
     where: { suspendedAt: null, users: { none: { email: { in: owners } } } },
     include: { users: { where: { isActive: true, memberships: { some: { role: { key: { in: ["admin", "buyer"] } } } } }, select: { email: true } } },
@@ -39,11 +40,11 @@ export async function runSubscriptionNotices() {
       await sendMail({
         to: u.email, subject: `Your ${what} ${kind === "locked" ? "has ended: account locked" : status}`,
         lines: ["Hello,", `The ${what} of ${t.name} ${status}.`, next, "To continue, please reply to this email."],
-        button: kind === "locked" ? undefined : { label: "Open the app", url: APP_URL }, replyTo: owners[0],
+        button: kind === "locked" ? undefined : { label: "Open the app", url: APP_URL }, replyTo: notify[0],
       });
     }
     await sendMail({
-      to: owners, subject: `${t.name}: ${what} ${kind === "locked" ? "ended, now locked" : status}`,
+      to: notify, subject: `${t.name}: ${what} ${kind === "locked" ? "ended, now locked" : status}`,
       lines: [
         "Hello,", `The ${what} of your customer ${t.name} ${status}.`,
         kind === "locked" ? "To open it again, extend the trial or enter a new paid period." : `Without an extension or a new paid period, it is locked on ${lock}.`,
