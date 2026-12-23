@@ -83,7 +83,10 @@ export function ContractForm(p: ContractFormData) {
         <label className="block text-sm"><span className="font-medium text-slate-700">Description / notes</span>
           <textarea name="description" defaultValue={v.description ?? ""} rows={3} className={ic} /></label>
         {p.isNew && p.templates.length > 0 && (
-          <div className="mt-4">{select("templateId", "Create the first draft from a template", p.templates, "No template (upload a file later)", "Its contract terms are asked for next, step by step")}</div>
+          <div className="mt-4">{select("templateId", "Create the first draft from a template", p.templates, "No template (upload a file later)", "Its clauses and contract terms are asked for next, step by step")}</div>
+        )}
+        {p.isNew && p.templates.length === 0 && (
+          <p className="mt-4 rounded-md bg-slate-50 px-3 py-2 text-xs text-slate-500">Clauses: there are no contract templates yet. An admin can build one from the clause library in Settings → Contract types &amp; templates. You can also add clauses to this contract after you create it (tab &quot;Clauses, terms &amp; items&quot;).</p>
         )}
       </section>
       <button disabled={pending} className="rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800 disabled:opacity-50">
