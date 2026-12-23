@@ -42,6 +42,9 @@ export function SignaturePanel({ contract: c, manage, signedVersionNo }: { contr
         </div>
       )}
 
+      {!manage && c.status === "APPROVED" && <p className="text-slate-600">The contract owner sends it for signature.</p>}
+      {!manage && !live.length && !["APPROVED", "SIGNING", "ACTIVE"].includes(c.status) && <p className="text-slate-500">After approval, the contract owner sends it for signature.</p>}
+
       {manage && c.status === "APPROVED" && (
         <div className="grid gap-4 lg:grid-cols-2">
           <form action={contractAction} className="space-y-2 rounded-xl border border-indigo-200 bg-indigo-50/50 p-4">

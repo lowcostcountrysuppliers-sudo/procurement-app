@@ -195,7 +195,7 @@ export async function contractAction(fd: FormData) {
       }
       await set({ status: "APPROVED", approvedAt: new Date() });
       after(() => emailContractDecision(id, true, user.name, null));
-      return done("Approved. When it is signed, mark it as active.");
+      return done(manage ? "Approved. Next, send it for e-signature (Approvals & signature tab)." : "Approved. Thank you. The contract owner now sends it for signature.");
     }
     case "remind_approvers": {
       if (!manage || c.status !== "PENDING_APPROVAL") return fail("Not waiting for approval.");

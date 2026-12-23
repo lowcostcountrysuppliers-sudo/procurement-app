@@ -93,8 +93,8 @@ export default async function ContractPage({ params, searchParams }: { params: P
     if (c.status === "NEGOTIATION") return { text: agreedLatest(c.supplierAgreedAt) ? `The supplier agreed version ${c.agreedVersionNo}. Agree it too, then submit for approval.` : "Negotiate with the supplier. When the text is final, both sides click “We agree”.", href: tabHref("overview") + "#agreement", label: "Agreement" };
     if (c.status === "AGREED") return ready.every((r) => r.ok) ? { text: "Both sides agree the final version. Submit it for approval." } : { text: "Both sides agree. Finish the checklist below, then submit for approval." };
     if (c.status === "PENDING_APPROVAL") return { text: decide ? "Your approval is needed." : `Waiting for approval${active[0] ? ` by ${active[0].label}` : ""}.`, href: tabHref("approvals"), label: decide ? "Review and decide" : "See approvals" };
-    if (c.status === "APPROVED") return { text: "Approved. Send it for e-signature, or mark it as signed if it was signed on paper.", href: tabHref("approvals"), label: "Signature" };
-    if (c.status === "SIGNING") return { text: "Out for e-signature. You are emailed when everyone has signed.", href: tabHref("approvals"), label: "See signers" };
+    if (c.status === "APPROVED") return manage ? { text: "Approved. Send it for e-signature, or mark it as signed if it was signed on paper.", href: tabHref("approvals"), label: "Signature" } : { text: "Fully approved. The contract owner now sends it for signature." };
+    if (c.status === "SIGNING") return { text: manage ? "Out for e-signature. You are emailed when everyone has signed." : "Out for e-signature.", href: tabHref("approvals"), label: "See signers" };
     if (c.status === "REJECTED") return { text: `Rejected${c.rejectedReason ? `: “${c.rejectedReason}”` : ""}. Change it, agree it with the supplier again if needed, and resubmit.` };
     if (c.status === "ACTIVE" && notice && c.noticeDays && daysUntil(notice) <= 90 && daysUntil(notice) >= 0) return { text: `Renewal decision due: last day to cancel is ${formatDate(notice)}.`, href: `/contracts/${id}/renewal`, label: "Open renewal alert" };
     return null;
