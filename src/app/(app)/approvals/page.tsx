@@ -2,6 +2,7 @@ import Link from "next/link";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { activeStep, myPendingTasks } from "@/lib/approvals";
+import { docTypesOn } from "@/lib/modules";
 import { formatDate, formatMoney } from "@/lib/po";
 
 export default async function ApprovalsPage() {
@@ -29,7 +30,7 @@ export default async function ApprovalsPage() {
     const lastStep = Math.max(...flow.map((t) => t.stepNo));
     return { mine, flow, lastStep, active: activeStep(flow) };
   };
-  const recent = await db.approvalTask.findMany({ where: { tenantId: user.tenantId, decidedById: user.id }, orderBy: { decidedAt: "desc" }, take: 10 });
+  const recent = await db.approvalTask.findMany({ where: { tenantId: user.tenantId, decidedById: user.id, docType: { in: docTypesOn(user.tenant) } }, orderBy: { decidedAt: "desc" }, take: 10 });
   const recentPos = [
     ...(await db.purchaseOrder.findMany({ where: { id: { in: recent.map((r) => r.docId) } }, select: { id: true, number: true } })).map((p) => ({ ...p, href: `/purchase-orders/${p.id}` })),
     ...(await db.contract.findMany({ where: { id: { in: recent.map((r) => r.docId) } }, select: { id: true, number: true } })).map((c) => ({ ...c, href: `/contracts/${c.id}` })),

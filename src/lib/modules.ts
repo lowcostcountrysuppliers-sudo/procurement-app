@@ -1,0 +1,22 @@
+import type { ApprovalDocType } from "@/generated/prisma/client";
+
+// Modules the platform owner can switch on or off per customer. Data is kept when a module is off.
+// Supplier Master, Settings and Approvals are always on, because every module needs them.
+export const MODULES = [
+  { key: "purchase_orders", name: "Purchase orders", text: "Create, approve and send POs, delivery reminders" },
+  { key: "contracts", name: "Contracts", text: "Contracts, clause library, signature, renewals" },
+] as const;
+export type ModuleKey = (typeof MODULES)[number]["key"];
+
+export const moduleOn = (t: { modulesOff: string[] }, key: ModuleKey) => !t.modulesOff.includes(key);
+
+export const PERMISSION_MODULE: Record<string, ModuleKey | undefined> = {
+  "po.manage": "purchase_orders",
+  "contract.read": "contracts",
+  "contract.manage": "contracts",
+};
+
+const DOC_MODULE: Partial<Record<ApprovalDocType, ModuleKey>> = { PURCHASE_ORDER: "purchase_orders", CONTRACT: "contracts" };
+const DOC_TYPES: ApprovalDocType[] = ["PURCHASE_ORDER", "CONTRACT", "EXPENSE"];
+// The kinds of document that can be approved with the modules this customer has.
+export const docTypesOn = (t: { modulesOff: string[] }) => DOC_TYPES.filter((d) => !DOC_MODULE[d] || moduleOn(t, DOC_MODULE[d]));

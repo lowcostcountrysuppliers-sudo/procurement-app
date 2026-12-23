@@ -15,6 +15,7 @@ export async function runDeliveryReminders(now = new Date()) {
   const pos = await db.purchaseOrder.findMany({
     where: {
       status: { in: ["SENT", "ACKNOWLEDGED"] },
+      tenant: { suspendedAt: null, NOT: { modulesOff: { has: "purchase_orders" } } },
       company: { deliveryReminderDays: { gt: 0 } },
       lines: { some: { dueDate: { gte: new Date(today - OVERDUE_LOOKBACK_DAYS * DAY), lte: new Date(today + 60 * DAY) } } },
     },
@@ -93,7 +94,7 @@ export async function runContractReminders(now = new Date()) {
   const mail = emailEnabled();
   const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
   const list = await db.contract.findMany({
-    where: { status: "ACTIVE", endDate: { not: null } },
+    where: { status: "ACTIVE", endDate: { not: null }, tenant: { suspendedAt: null, NOT: { modulesOff: { has: "contracts" } } } },
     include: { owner: true, businessOwner: true, supplier: true, company: true, reminders: true },
   });
   let sent = 0;

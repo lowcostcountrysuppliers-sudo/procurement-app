@@ -3,6 +3,8 @@ import Link from "next/link";
 import { requireUser, hasPermission } from "@/lib/auth";
 import { logout } from "../(auth)/actions";
 
+import { isPlatformAdmin } from "@/lib/platform";
+import { subscriptionState } from "@/lib/subscription";
 import { canViewPOs } from "@/lib/po";
 import type { CurrentUser } from "@/lib/auth";
 
@@ -16,10 +18,18 @@ const NAV: { href: string; label: string; soon?: boolean; show: (u: CurrentUser)
   { href: "#", label: "Spend analysis", soon: true, show: (u) => hasPermission(u, "admin.settings") },
   { href: "#", label: "Tickets", soon: true, show: (u) => hasPermission(u, "admin.settings") },
   { href: "/settings", label: "Settings", show: (u) => hasPermission(u, "admin.settings") },
+  { href: "/platform", label: "Platform (owner)", show: isPlatformAdmin },
 ];
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await requireUser();
+  // Company admins are told in good time that the trial or paid period is ending.
+  const sub = subscriptionState(user.tenant, isPlatformAdmin(user));
+  const what = sub.state === "TRIAL" ? "free trial" : "subscription";
+  const notice = !hasPermission(user, "admin.settings") ? null
+    : sub.state === "EXPIRED" ? "Your trial or subscription period has ended. Please contact us to continue."
+    : sub.daysLeft !== null && sub.daysLeft <= 7 ? `Your ${what} ends ${sub.daysLeft === 0 ? "today" : `in ${sub.daysLeft} day${sub.daysLeft === 1 ? "" : "s"}`}. Please contact us to continue.`
+    : null;
   return (
     <div className="min-h-screen bg-slate-50 md:flex">
       <aside className="border-b border-slate-200 bg-white md:w-60 md:border-b-0 md:border-r">
@@ -46,6 +56,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             <button className="text-sm font-medium text-blue-700 hover:underline">Sign out</button>
           </form>
         </header>
+        {notice && <p role="status" className="border-b border-amber-200 bg-amber-50 px-6 py-2 text-sm text-amber-800">{notice}</p>}
         <main className="p-6">{children}</main>
       </div>
     </div>

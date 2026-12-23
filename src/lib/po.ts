@@ -2,6 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { hasPermission, type CurrentUser } from "@/lib/auth";
+import { moduleOn } from "@/lib/modules";
 import type { Prisma } from "@/generated/prisma/client";
 
 export const PO_STATUSES = ["DRAFT", "PENDING_APPROVAL", "APPROVED", "REJECTED", "SENT", "ACKNOWLEDGED", "CLOSED", "CANCELLED"] as const;
@@ -30,11 +31,13 @@ export const PO_STATUS_STYLE: Record<PoStatusKey, string> = {
 };
 
 // Everyone's purchase orders: buyers and people who may read all orders.
-export const canViewAllPOs = (u: CurrentUser) => hasPermission(u, "po.manage") || hasPermission(u, "request.read.all");
+export const canViewAllPOs = (u: CurrentUser) =>
+  moduleOn(u.tenant, "purchase_orders") && (hasPermission(u, "po.manage") || hasPermission(u, "request.read.all"));
 // The menu and list: approvers (Manager, Director, Legal) see only the orders routed to them.
 // Legal approves contracts only, so Legal users get no purchase order menu.
 const onlyLegal = (u: CurrentUser) => u.memberships.length > 0 && u.memberships.every((m) => m.role.key === "legal");
-export const canViewPOs = (u: CurrentUser) => canViewAllPOs(u) || (hasPermission(u, "approval.decide") && !onlyLegal(u));
+export const canViewPOs = (u: CurrentUser) =>
+  canViewAllPOs(u) || (moduleOn(u.tenant, "purchase_orders") && hasPermission(u, "approval.decide") && !onlyLegal(u));
 // Orders whose approval workflow has (or had) a step for this user: by name, by role, or "any approver".
 export async function myApprovalPoIds(u: CurrentUser) {
   const { db } = await import("@/lib/db");
@@ -47,7 +50,7 @@ export async function myApprovalPoIds(u: CurrentUser) {
 }
 export async function canOpenPO(u: CurrentUser, poId: string) {
   if (canViewAllPOs(u)) return true;
-  if (!hasPermission(u, "approval.decide")) return false;
+  if (!moduleOn(u.tenant, "purchase_orders") || !hasPermission(u, "approval.decide")) return false;
   return (await myApprovalPoIds(u)).includes(poId);
 }
 

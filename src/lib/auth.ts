@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { hash, verify } from "@node-rs/argon2";
 import { db } from "@/lib/db";
+import { PERMISSION_MODULE, moduleOn } from "@/lib/modules";
 
 const SESSION_COOKIE = "session";
 const SESSION_DAYS = 14;
@@ -35,6 +36,12 @@ export async function destroySession() {
   store.delete(SESSION_COOKIE);
 }
 
+// The database id of the current login session.
+export async function currentSessionId() {
+  const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  return token ? hashToken(token) : null;
+}
+
 export async function getCurrentUser() {
   const store = await cookies();
   const token = store.get(SESSION_COOKIE)?.value;
@@ -50,7 +57,7 @@ export async function getCurrentUser() {
       },
     },
   });
-  if (!session || session.expiresAt < new Date() || !session.user.isActive) return null;
+  if (!session || session.expiresAt < new Date() || !session.user.isActive || session.user.tenant.suspendedAt) return null;
   return session.user;
 }
 
@@ -63,6 +70,9 @@ export async function requireUser() {
 }
 
 export function hasPermission(user: CurrentUser, permission: string, companyId?: string) {
+  // A module the customer does not have switched on gives nobody access.
+  const mod = PERMISSION_MODULE[permission];
+  if (mod && !moduleOn(user.tenant, mod)) return false;
   return user.memberships.some(
     (m) => (!companyId || m.companyId === companyId) && m.role.permissions.includes(permission),
   );

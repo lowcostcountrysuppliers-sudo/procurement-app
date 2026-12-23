@@ -6,6 +6,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { createSession, destroySession, getCurrentUser, hashPassword, verifyPassword } from "@/lib/auth";
+import { addMonths } from "@/lib/subscription";
 import { BUILT_IN_ROLES } from "@/lib/permissions";
 import { COUNTRIES, CURRENCIES, DEFAULT_TAX_CODES } from "@/lib/reference-data";
 
@@ -43,7 +44,7 @@ export async function signup(_prev: FormState, formData: FormData): Promise<Form
   // One transaction: the customer account, its first company, the built-in roles,
   // default tax codes and the first admin user.
   const user = await db.$transaction(async (tx) => {
-    const tenant = await tx.tenant.create({ data: { name: companyName } });
+    const tenant = await tx.tenant.create({ data: { name: companyName, trialEndsAt: addMonths(new Date(), 1) } });
     const company = await tx.company.create({
       data: { tenantId: tenant.id, name: companyName, countryCode: country, currencyCode },
     });
@@ -54,7 +55,7 @@ export async function signup(_prev: FormState, formData: FormData): Promise<Form
       data: (DEFAULT_TAX_CODES[country] ?? []).map((t) => ({ ...t, tenantId: tenant.id, companyId: company.id })),
     });
     const adminRole = await tx.role.findUniqueOrThrow({ where: { tenantId_key: { tenantId: tenant.id, key: "admin" } } });
-    const created = await tx.user.create({ data: { tenantId: tenant.id, email, name, passwordHash } });
+    const created = await tx.user.create({ data: { tenantId: tenant.id, email, name, passwordHash, lastLoginAt: new Date() } });
     await tx.membership.create({
       data: { tenantId: tenant.id, userId: created.id, companyId: company.id, roleId: adminRole.id },
     });
@@ -78,12 +79,14 @@ export async function login(_prev: FormState, formData: FormData): Promise<FormS
   if (!parsed.success) return { error: "Please enter your email and password.", values };
   const { email, password } = parsed.data;
 
-  const user = await db.user.findUnique({ where: { email } });
+  const user = await db.user.findUnique({ where: { email }, include: { tenant: { select: { suspendedAt: true } } } });
   const ok = user?.passwordHash && user.isActive && (await verifyPassword(user.passwordHash, password));
   if (!user || !ok) {
     if (user) await audit({ tenantId: user.tenantId, userId: user.id, action: "user.login_failed", ipAddress: await clientIp() });
     return { error: "Email or password is incorrect.", values };
   }
+
+  if (user.tenant.suspendedAt) return { error: "Your company's account is paused. Please contact us to reopen it. Your data is safe.", values };
 
   await db.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
   await audit({ tenantId: user.tenantId, userId: user.id, action: "user.login", ipAddress: await clientIp() });

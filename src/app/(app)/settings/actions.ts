@@ -6,6 +6,8 @@ import { z } from "zod";
 import { CURRENCIES } from "@/lib/reference-data";
 import { requireUser, hasPermission, hashPassword } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { isPlatformAdmin } from "@/lib/platform";
+import { seatError } from "@/lib/subscription";
 import { audit } from "@/lib/audit";
 import { APP_URL, nameCase, sendMail } from "@/lib/email";
 
@@ -215,6 +217,8 @@ export async function addUser(_prev: UserFormState, formData: FormData): Promise
   if (!admin.memberships.some((m) => m.companyId === d.companyId)) return { error: "Company not found." };
   if (!(await db.role.count({ where: { id: d.roleId, tenantId: admin.tenantId } }))) return { error: "Choose a role." };
   if (await db.user.count({ where: { email: d.email } })) return { error: `${d.email} already has an account.` };
+  const full = await seatError(admin.tenant);
+  if (full) return { error: full };
   const user = await db.user.create({ data: { tenantId: admin.tenantId, name: d.name, email: d.email, passwordHash: await hashPassword(d.password) } });
   await db.membership.create({
     data: { tenantId: admin.tenantId, userId: user.id, companyId: d.companyId, roleId: d.roleId, departmentId: await departmentId(d.companyId, admin.tenantId, d.department) },
@@ -248,6 +252,7 @@ export async function resetUserPassword(_prev: UserFormState, formData: FormData
   const user = await db.user.findFirst({ where: { id: userId, tenantId: admin.tenantId } });
   if (!user) return { error: "User not found." };
   if (user.id === admin.id) return { error: "Change your own password under My account." };
+  if (isPlatformAdmin(user)) return { error: "The platform owner changes their own password under My account." };
   const { randomBytes } = await import("node:crypto");
   const password = randomBytes(9).toString("base64url");
   await db.$transaction([
@@ -276,6 +281,11 @@ export async function updateMembership(formData: FormData) {
   if (!role) return back(path, { error: "Choose a role." });
   const isActive = formData.get("isActive") === "on";
   if (m.userId === admin.id && (!isActive || role.key !== "admin")) return back(path, { error: "You cannot remove your own admin access or deactivate yourself." });
+  if (m.userId !== admin.id && isPlatformAdmin(m.user)) return back(path, { error: "The platform owner's account cannot be changed here." });
+  if (isActive && !m.user.isActive) {
+    const full = await seatError(admin.tenant);
+    if (full) return back(path, { error: full });
+  }
   await db.$transaction([
     db.membership.update({ where: { id }, data: { roleId, departmentId: await departmentId(m.companyId, admin.tenantId, deptName(formData).slice(0, 100)) } }),
     db.user.update({ where: { id: m.userId }, data: { isActive } }),

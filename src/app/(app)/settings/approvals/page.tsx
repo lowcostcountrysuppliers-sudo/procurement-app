@@ -5,6 +5,7 @@ import { requireUser, hasPermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { buildChain, ensureBuiltInRoles } from "@/lib/approvals";
 import { deleteRule, saveRule } from "../actions";
+import { docTypesOn } from "@/lib/modules";
 import { SettingsHeader } from "../ui";
 import { RuleForm } from "./rule-form";
 
@@ -19,7 +20,8 @@ export default async function ApprovalSettingsPage({ searchParams }: { searchPar
   if (!hasPermission(user, "admin.settings")) redirect("/dashboard");
   await ensureBuiltInRoles(user.tenantId);
   const sp = await searchParams;
-  const type = TYPES.find((t) => t.key === sp.type) ?? TYPES[0];
+  const types = TYPES.filter((t) => docTypesOn(user.tenant).includes(t.key));
+  const type = types.find((t) => t.key === sp.type) ?? types[0];
   const companyIds = [...new Set(user.memberships.map((m) => m.companyId))];
   const companies = await db.company.findMany({ where: { id: { in: companyIds } }, orderBy: { name: "asc" } });
   const company = companies.find((c) => c.id === sp.company) ?? companies[0];
@@ -50,7 +52,7 @@ export default async function ApprovalSettingsPage({ searchParams }: { searchPar
     <div className="max-w-4xl space-y-5">
       <SettingsHeader title="Approval workflows" intro="Rules add approvers by amount. When a document is above several amounts, all matching rules apply in order, e.g. above 250: Manager; above 1,000: Manager then Director." error={sp.error} saved={sp.saved} />
       <div className="flex flex-wrap gap-2">
-        {TYPES.map((t) => (
+        {types.map((t) => (
           <Link key={t.key} href={`/settings/approvals?type=${t.key}&company=${company.id}`}
             className={`rounded-full px-3 py-1.5 text-sm ${t.key === type.key ? "bg-blue-700 text-white" : "border border-slate-300 bg-white text-slate-700"}`}>{t.label}</Link>
         ))}

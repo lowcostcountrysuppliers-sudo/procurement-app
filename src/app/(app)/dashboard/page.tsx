@@ -29,7 +29,7 @@ export default async function DashboardPage() {
     db.purchaseOrder.groupBy({ by: ["status"], where: po, _count: true }),
     db.supplier.count({ where: { tenantId: user.tenantId, status: { not: "ARCHIVED" } } }),
     db.purchaseOrder.count({ where: { ...po, status: "SENT", ackDueDate: { lt: new Date() } } }),
-    db.auditLog.findMany({ where: { tenantId: user.tenantId, action: { not: "user.login" } }, orderBy: { createdAt: "desc" }, take: 8 }),
+    db.auditLog.findMany({ where: { tenantId: user.tenantId, action: { not: "user.login" }, NOT: { action: { startsWith: "platform." } } }, orderBy: { createdAt: "desc" }, take: 8 }),
     showContracts ? db.contract.count({ where: { tenantId: user.tenantId, companyId: { in: companyIds }, status: "ACTIVE" } }) : 0,
   ]);
   const pending = [
