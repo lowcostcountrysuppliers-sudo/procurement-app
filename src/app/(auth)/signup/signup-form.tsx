@@ -29,6 +29,7 @@ export function SignupForm({ invitation }: { invitation?: { token: string; email
         </select>
         <span className="mt-1 block text-xs text-slate-500">You can change it later in Settings → Company.</span>
       </label>
+      <p className="rounded-md bg-blue-50 px-3 py-2 text-sm text-blue-900">You will be the <b>company admin</b>: you manage the settings, add your colleagues and choose what each of them can do.</p>
       {state?.error && <p className="text-sm text-red-700" role="alert">{state.error}</p>}
       <button className={buttonClass} disabled={pending}>{pending ? "Creating account…" : "Create account"}</button>
     </form>

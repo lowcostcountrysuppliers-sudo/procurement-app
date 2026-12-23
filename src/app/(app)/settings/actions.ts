@@ -215,7 +215,8 @@ export async function addUser(_prev: UserFormState, formData: FormData): Promise
   if (!parsed.success) return { error: parsed.error.issues[0].message };
   const d = parsed.data;
   if (!admin.memberships.some((m) => m.companyId === d.companyId)) return { error: "Company not found." };
-  if (!(await db.role.count({ where: { id: d.roleId, tenantId: admin.tenantId } }))) return { error: "Choose a role." };
+  const role = await db.role.findFirst({ where: { id: d.roleId, tenantId: admin.tenantId } });
+  if (!role) return { error: "Choose a role." };
   if (await db.user.count({ where: { email: d.email } })) return { error: `${d.email} already has an account.` };
   const full = await seatError(admin.tenant);
   if (full) return { error: full };
@@ -233,6 +234,7 @@ export async function addUser(_prev: UserFormState, formData: FormData): Promise
       `Hello ${nameCase(d.name)},`,
       `${nameCase(admin.name)} created an account for you. Sign in with your email ${d.email} and this temporary password:`,
       d.password,
+      `Your role: ${role.name}. You see the parts of the app that this role needs.`,
       "After signing in, please choose your own password under My account (click your name at the top right).",
     ],
     button: { label: "Sign in", url: `${APP_URL}/login` },

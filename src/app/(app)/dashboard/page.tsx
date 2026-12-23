@@ -19,6 +19,8 @@ const ACTION_LABEL: Record<string, string> = {
 
 export default async function DashboardPage() {
   const user = await requireUser();
+  // Shown to the person who signed the company up, until they add a first colleague.
+  const newAdmin = hasPermission(user, "admin.settings") && (await db.user.count({ where: { tenantId: user.tenantId } })) === 1;
   const companyIds = [...new Set(user.memberships.map((m) => m.companyId))];
   const po = { tenantId: user.tenantId, companyId: { in: companyIds } };
   const showPOs = canViewAllPOs(user), showContracts = canViewContracts(user);
@@ -52,6 +54,7 @@ export default async function DashboardPage() {
 
   return (
     <div className="max-w-6xl space-y-6">
+      {newAdmin && <AdminWelcome company={user.tenant.name} />}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="text-sm text-slate-500">{user.tenant.name}</p>
@@ -132,6 +135,25 @@ export default async function DashboardPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+function AdminWelcome({ company }: { company: string }) {
+  const steps = [
+    { href: "/settings/company", title: "1. Company details", text: "Address, tax number and logo for your documents" },
+    { href: "/settings/users", title: "2. Add your colleagues", text: "Give each one a role: Buyer, Manager, Director, Legal…" },
+    { href: "/settings/approvals", title: "3. Approval rules", text: "Decide who approves what, and from which amount" },
+  ];
+  return (
+    <section className="rounded-2xl border border-blue-200 bg-blue-50 p-5">
+      <h2 className="font-semibold text-slate-900">You are the company admin of {company}</h2>
+      <p className="mt-1 text-sm text-slate-700">You signed the company up, so you can see everything, including Settings. Colleagues you add see only what their role allows, and only company admins see Settings.</p>
+      <ul className="mt-4 grid gap-3 sm:grid-cols-3">
+        {steps.map((s) => (
+          <li key={s.href}><Link href={s.href} className="block h-full rounded-xl border border-blue-100 bg-white p-4 hover:border-blue-300"><span className="block text-sm font-medium text-blue-700">{s.title}</span><span className="mt-1 block text-xs text-slate-600">{s.text}</span></Link></li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
