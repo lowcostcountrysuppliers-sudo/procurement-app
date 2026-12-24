@@ -32,7 +32,7 @@ const NAMES: Record<Field, string> = {
   supplierNumber: "suppliernumber supplierno supplierid suppliercode vendornumber vendorno vendorid vendorcode vendor# erpnumber erpsuppliernumber lieferantennummer lieferantennr kreditornummer tedarikcino tedarikcikodu carikod carikodu saticikodu",
   country: "suppliercountry suppliercountrycode vendorcountry vendorcountrycode country countrycode land ulke ulkekodu",
   category: "category categorycode categoryname commodity spendcategory purchasingcategory kategorie warenkategorie kategori kategoriadi",
-  description: "description text itemdescription itemtext linedescription polinedescription podescription invoicedescription details shorttext materialdescription bezeichnung beschreibung kurztext aciklama tanim malzemeaciklamasi urunadi stokadi",
+  description: "description text itemdescription itemtext linedescription polinedescription polinedescriptionen descriptionen itemdescriptionen polinetext podescription invoicedescription details shorttext materialdescription bezeichnung beschreibung kurztext aciklama tanim malzemeaciklamasi urunadi stokadi",
   itemNo: "itemno itemnumber item itemcode material materialnumber materialno sku partnumber partno article articleno artikelnummer artikelnr materialnummer malzemeno malzemekodu stokkodu urunkodu",
   materialGroup: "materialgroup matlgroup itemgroup itemgroupno productgroup maingroup warengruppe materialgruppe malzemegrubu stokgrubu urungrubu",
   quantity: "quantity qty quantityordered poquantity orderquantity invoicedquantity menge anzahl miktar adet",
