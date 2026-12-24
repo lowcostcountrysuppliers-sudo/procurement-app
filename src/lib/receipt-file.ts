@@ -17,5 +17,12 @@ export async function receiptFile(f: File) {
   if (f.size > MAX_RECEIPT_MB * 1024 * 1024) return { error: `${f.name} is larger than ${MAX_RECEIPT_MB} MB.` };
   const data = new Uint8Array(await f.arrayBuffer()), mime = sniff(data);
   if (!mime) return { error: `${f.name} is not a photo (JPG, PNG, WebP) or PDF. Save it in one of these formats and try again.` };
-  return { fileName: f.name.slice(-150) || "receipt", mime, size: data.length, hash: createHash("sha256").update(data).digest("hex"), data };
+  return { fileName: f.name.slice(-150) || "receipt", mime, size: data.length, hash: hashOf(data), data };
 }
+
+const hashOf = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
+// A receipt that the app cut out of a scanned page.
+export const pictureFile = (picture: Buffer, fileName: string) => {
+  const data = new Uint8Array(picture);
+  return { fileName: fileName.slice(-150), mime: "image/jpeg", size: data.length, hash: hashOf(data), data };
+};

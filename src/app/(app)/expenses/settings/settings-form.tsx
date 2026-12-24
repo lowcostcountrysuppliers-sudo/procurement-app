@@ -12,7 +12,7 @@ type Value = PayPolicy & {
 const input = "rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm";
 const card = "rounded-2xl border border-slate-200 bg-white p-5";
 
-export function SettingsForm({ action, value, currency, aiReady }: { action: (p: FormState, fd: FormData) => Promise<FormState>; value: Value; currency: string; aiReady: boolean }) {
+export function SettingsForm({ action, value, currency, aiReady }: { action: (p: FormState, fd: FormData) => Promise<FormState>; value: Value; currency: string; aiReady: string | null }) {
   const { state, onSubmit, pending } = useFormAction(action, {} as FormState);
   const [pay, setPay] = useState<PayPolicy>({ payMode: value.payMode, payDay: value.payDay, payCutoff: value.payCutoff, payWeekday: value.payWeekday, payAfterDays: value.payAfterDays });
   const [on, setOn] = useState({ tripApproval: value.tripApproval, advances: value.advances });
@@ -43,7 +43,7 @@ export function SettingsForm({ action, value, currency, aiReady }: { action: (p:
         <Row title="Small claims">up to <input name="noApprovalUpTo" aria-label="Small claims up to" inputMode="decimal" defaultValue={value.noApprovalUpTo} className={`${input} w-24`} /> {currency} without any warning need no approval (0 = every claim needs approval)</Row>
         <Row title="Own car"><input name="distanceRate" aria-label="Rate" inputMode="decimal" defaultValue={value.distanceRate} className={`${input} w-24`} /> {currency} per <select name="distanceUnit" aria-label="Unit" defaultValue={value.distanceUnit} className={input}><option value="km">km</option><option value="mile">mile</option></select><span className="w-full text-xs text-slate-500">Check the official rate of your country every year. Older expenses keep their rate.</span></Row>
         <Row title="Company cards"><label className="flex items-center gap-2"><input type="checkbox" name="companyCards" defaultChecked={value.companyCards} />Our people have company cards. Card payments are recorded, but not paid back.</label></Row>
-        <Row title="Reading of receipts"><label className="flex items-center gap-2"><input type="checkbox" name="aiReading" defaultChecked={value.aiReading} />AI fills in the shop, date, amount and VAT. The employee checks it.</label><span className="w-full text-xs text-slate-500">{aiReady ? "The photo is sent to Anthropic (Claude) to be read. Typing by hand always works." : "Not active on the server yet, so people type their receipts by hand."}</span></Row>
+        <Row title="Reading of receipts"><label className="flex items-center gap-2"><input type="checkbox" name="aiReading" defaultChecked={value.aiReading} />AI fills in the shop, date, amount and VAT. The employee checks it.</label><span className="w-full text-xs text-slate-500">{aiReady ? `The photo is sent to ${aiReady} to be read. Typing by hand always works.` : "Not active on the server yet, so people type their receipts by hand."}</span></Row>
       </section>
 
       <section className={`${card} space-y-4`}>
