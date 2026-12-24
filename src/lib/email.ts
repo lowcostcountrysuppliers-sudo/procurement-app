@@ -43,7 +43,7 @@ ${m.button ? `<p style="margin:20px 0"><a href="${esc(m.button.url)}" style="bac
 ${closing.map((l) => `<p style="margin:0 0 12px">${esc(l).replace(/\n/g, "<br>")}</p>`).join("\n")}
 </div>`;
   const text = [...m.lines, ...(m.button ? [`${m.button.label}: ${m.button.url}`] : []), ...closing].join("\n\n");
-  // Network hiccups (e.g. a DNS lookup failing for a moment) are retried twice.
+  // Short problems (e.g. a DNS lookup failing, or the mail service saying "try later") are retried twice.
   for (let attempt = 1; ; attempt++) {
     try {
       await t.sendMail({
@@ -53,11 +53,12 @@ ${closing.map((l) => `<p style="margin:0 0 12px">${esc(l).replace(/\n/g, "<br>")
       if (attempt > 1) console.log("Email sent after retry:", m.subject);
       return true;
     } catch (e) {
-      const code = (e as { code?: string })?.code ?? "";
-      const temporary = /ENOTFOUND|EAI_AGAIN|ECONNRESET|ETIMEDOUT|ECONNREFUSED|ESOCKET|ECONNECTION|EDNS/.test(`${code} ${e instanceof Error ? e.message : ""}`);
+      const { code = "", responseCode = 0 } = (e ?? {}) as { code?: string; responseCode?: number };
+      // SMTP answers 400-499 mean "try again later", e.g. 454 "Temporary authentication failure" from Brevo.
+      const temporary = (responseCode >= 400 && responseCode < 500) || /ENOTFOUND|EAI_AGAIN|ECONNRESET|ETIMEDOUT|ECONNREFUSED|ESOCKET|ECONNECTION|EDNS/.test(`${code} ${e instanceof Error ? e.message : ""}`);
       if (temporary && attempt < 3) { await new Promise((r) => setTimeout(r, attempt * 3000)); continue; }
       console.error("Email failed:", m.subject, e instanceof Error ? e.message : e);
-      // Still a network problem: keep trying in the background for about an hour.
+      // Still a temporary problem: keep trying in the background for about an hour.
       if (temporary && !m.retryNo) retryLater({ ...m, to }, 1);
       return false;
     }
