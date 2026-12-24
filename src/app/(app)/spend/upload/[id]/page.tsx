@@ -4,7 +4,7 @@ import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { canManageSpend, spendCompanyIds } from "@/lib/spend";
 import { checkImport, type ImportOptions } from "@/lib/spend-import";
-import { FIELDS } from "@/lib/spend-parse";
+import { FIELDS, readTerm, termName } from "@/lib/spend-parse";
 import { formatDate, formatMoney } from "@/lib/po";
 import { SubmitButton } from "@/components/submit-button";
 import { chooseColumns, chooseSheet, leaveOutRows, removeImport, savePurchases } from "../../actions";
@@ -40,6 +40,7 @@ export default async function CheckUploadPage({ params, searchParams }: { params
       <td className="py-2"><input name={`other_${n.i}`} list="all-suppliers" placeholder="or type another supplier" aria-label={`Another supplier for ${n.name}`} className={`${input} w-56`} /></td>
     </tr>
   );
+  const term = (v: string | null) => { const t = readTerm(v); return t ? termName(t) : v ? "not clear" : "–"; };
   const thead = <thead className="text-xs text-slate-500"><tr><th className="py-2 pr-4 font-medium">Name in your file</th><th className="py-2 pr-4 font-medium">What is it?</th><th className="py-2 font-medium"></th></tr></thead>;
   return (
     <div className="max-w-5xl space-y-5">
@@ -113,14 +114,16 @@ export default async function CheckUploadPage({ params, searchParams }: { params
           {c.ready.length > 0 && (
             <section className={`${card} overflow-x-auto`}>
               <h2 className="font-semibold text-slate-900">The first rows, as the app reads them</h2>
-              <table className="mt-1 w-full text-left text-sm"><thead className="text-xs text-slate-500"><tr>{["Date", "Supplier", "Amount", "Category", "GL account", "Cost centre", "Description"].map((h) => <th key={h} className="py-2 pr-4 font-medium">{h}</th>)}</tr></thead>
-                <tbody className="divide-y divide-slate-100">{c.ready.slice(0, 5).map((r) => <tr key={r.row}><td className="whitespace-nowrap py-1.5 pr-4">{formatDate(r.date)}</td><td className="py-1.5 pr-4">{r.name}</td><td className="whitespace-nowrap py-1.5 pr-4 tabular-nums">{formatMoney(r.amount, r.currencyCode)}</td><td className="py-1.5 pr-4">{r.categoryText ?? (r.categoryId ? "✓" : "–")}</td><td className="py-1.5 pr-4">{r.glCode ?? "–"}</td><td className="py-1.5 pr-4">{r.costCentre ?? "–"}</td><td className="py-1.5">{r.description ?? "–"}</td></tr>)}</tbody></table>
+              <table className="mt-1 w-full text-left text-sm"><thead className="text-xs text-slate-500"><tr>{["Date", "Supplier", "Amount", "Category", "GL account", "Cost centre", ...(cols.paymentTerm !== undefined ? ["Payment terms"] : []), ...(cols.buyer !== undefined ? ["Buyer"] : []), "Description"].map((h) => <th key={h} className="py-2 pr-4 font-medium">{h}</th>)}</tr></thead>
+                <tbody className="divide-y divide-slate-100">{c.ready.slice(0, 5).map((r) => <tr key={r.row}><td className="whitespace-nowrap py-1.5 pr-4">{formatDate(r.date)}</td><td className="py-1.5 pr-4">{r.name}</td><td className="whitespace-nowrap py-1.5 pr-4 tabular-nums">{formatMoney(r.amount, r.currencyCode)}</td><td className="py-1.5 pr-4">{r.categoryText ?? (r.categoryId ? "✓" : "–")}</td><td className="py-1.5 pr-4">{r.glCode ?? "–"}</td><td className="py-1.5 pr-4">{r.costCentre ?? "–"}</td>{cols.paymentTerm !== undefined && <td className="whitespace-nowrap py-1.5 pr-4">{term(r.paymentTerm)}</td>}{cols.buyer !== undefined && <td className="py-1.5 pr-4">{r.buyer ?? "–"}</td>}<td className="py-1.5">{r.description ?? "–"}</td></tr>)}</tbody></table>
               <p className="mt-2 text-xs text-slate-500">Check the dates and amounts. Day and month must not be swapped.</p>
             </section>
           )}
           {c.problems.length > 0 && <section className={card}><h2 className="font-semibold text-slate-900">Rows with a problem</h2><p className="text-sm text-slate-600">These rows are left out. To include them, correct your file, cancel this upload and upload the file again.</p>{list(c.problems)}</section>}
           {c.skipped.length > 0 && <details className={`${card} text-sm`}><summary className="cursor-pointer font-semibold text-slate-900">Skipped rows ({c.skipped.length})</summary>{list(c.skipped)}</details>}
           {c.unknownCategories.length > 0 && <p className="rounded-md bg-blue-50 px-3 py-2 text-sm text-blue-900">{c.unknownCategories.length === 1 ? "One category in your file is" : `${c.unknownCategories.length} categories in your file are`} not in your list: {c.unknownCategories.slice(0, 5).join(", ")}{c.unknownCategories.length > 5 ? "…" : ""}. You can choose the right ones under To sort after saving.</p>}
+
+          {c.unknownTerms.length > 0 && <p className="rounded-md bg-blue-50 px-3 py-2 text-sm text-blue-900">Some payment terms in your file do not say a number of days: {c.unknownTerms.slice(0, 5).join(", ")}{c.unknownTerms.length > 5 ? "…" : ""}. For these purchases the app uses the payment terms of the supplier in your Supplier Master.</p>}
 
           <form action={savePurchases} className="space-y-5">
             <input type="hidden" name="id" value={id} />

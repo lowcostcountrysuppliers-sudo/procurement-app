@@ -19,6 +19,8 @@ export const FIELDS = [
   { key: "department", label: "Department", required: false },
   { key: "invoiceNo", label: "Invoice number", required: false },
   { key: "poNo", label: "PO number", required: false },
+  { key: "paymentTerm", label: "Payment terms", required: false },
+  { key: "buyer", label: "Buyer", required: false },
 ] as const;
 export type Field = (typeof FIELDS)[number]["key"];
 export type Columns = Partial<Record<Field, number>>;
@@ -41,6 +43,8 @@ const NAMES: Record<Field, string> = {
   department: "department dept businessunit abteilung departman bolum birim",
   invoiceNo: "invoicenumber invoiceno invoice documentnumber documentno rechnungsnummer rechnungsnr belegnummer faturano faturanumarasi belgeno",
   poNo: "ponumber pono poid po purchaseorder purchaseordernumber purchaseorderno purchasingdocument ordernumber orderno bestellnummer bestellung siparisno siparisnumarasi",
+  paymentTerm: "paymentterms paymentterm paymenttermno paymenttermcode paymenttermdescription paymenttermsdescription paymentcondition paymentconditions termsofpayment paymentdays zahlungsbedingung zahlungsbedingungen zahlungsziel betalingsbetingelse betalingsbetingelser odemekosulu odemekosullari odemevadesi vade vadegun",
+  buyer: "buyer buyername purchaser purchasername einkaufer einkaufername indkober satinalmaci satinalmasorumlusu satinalmauzmani purchasinggroup einkaufergruppe",
 };
 const LOOKUP = new Map<string, Field>();
 for (const [f, names] of Object.entries(NAMES)) for (const n of names.split(" ")) if (!LOOKUP.has(n)) LOOKUP.set(n, f as Field);
@@ -75,6 +79,9 @@ export const amountOfKind = (head: string[], currency: string) => head.findIndex
 // Columns that can hold the supplier's name, for example "Vendor" beside "Supplier".
 const SUPPLIER = new Set(NAMES.supplier.split(" ").filter((n) => !/^(?:company|cari|unvan|firma|name1?|satici)$/.test(n)));
 export const supplierColumns = (head: string[]) => head.flatMap((h, i) => (SUPPLIER.has(heading(h)) ? [i] : []));
+
+// Files often hold the terms twice, as a code and as a text; the caller takes the one it can read best.
+export const termColumns = (head: string[]) => head.flatMap((h, i) => (/payment(?:term|condition)|termsofpayment|zahlungsbeding|zahlungsziel|betalingsbeting|odeme(?:kosul|vade)/.test(heading(h)) ? [i] : []));
 
 export const headKey = (head: string[]) => head.map((h) => plain(h).trim()).join("|");
 
@@ -159,6 +166,33 @@ export function readDate(raw: string, order: DayOrder): Date | null {
   const d = new Date(v); // "3 Jan 2025"
   return Number.isNaN(d.getTime()) ? null : utc(d.getFullYear(), d.getMonth() + 1, d.getDate());
 }
+
+// ---- Payment terms ----
+// "14 days 2%, 30 days net" → 30 days; "Lb. måned + 60 dage" → 60 days from the end of the month. Null when the text does not say it.
+export type Term = { days: number; endOfMonth: boolean };
+const DAYS = /(?<!\d)(?<!\d[.,])(\d{1,3})\s*-?\s*(?:days?|d|t|tag|tage|tagen|dage?|dagar|dagen|gun|gunluk|gunde|jours?|giorni|dias|dni|dk|enu|deu)(?![a-z])/g;
+const MONTHS = /(?<![\d.,])(\d{1,2})\s*(?:months?|monate?n?|maneder|ay)(?![a-z])/g;
+// ("30 DK 10D": some systems add a language code to the days.)
+// Without a word for "days" only the usual numbers count: "Net 30", "LB60 DK", "2/10 n 30".
+const USUAL = new Set([7, 8, 10, 14, 15, 20, 21, 25, 28, 30, 35, 40, 42, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100, 105, 110, 120, 150, 180]);
+const SHORT = /(?<![a-z0-9.,])(?:(?:net|netto|nett|n|lb|cm|eom)[\s/+]*)?(\d{1,3})(?![\d.,a-z])/g;
+const END_OF_MONTH = /\b(?:eom|cm|lb\d*|lbd|lobende)\b|\b(?:end|close) of (?:the )?(?:\w+ )?month|\bend (?:in|of) \d+ months?|(?:current|following|next) month|month end|monatsende|folgemonat|ultimo|ay sonu|fin de mois/;
+const NOW = /immediate|\bcash\b(?! discount)|kontant|^kt\b|sofort|prepay|advance|vorkasse|vorauskasse|pesin|(?:up)?on receipt|at sight|\bcod\b/;
+export function readTerm(raw: string | null | undefined): Term | null {
+  if (!raw || isBlank(raw)) return null;
+  const v = plain(raw).replace(/[-+]?\d+(?:[.,]\d+)?\s*%/g, " ");
+  const numbers = (re: RegExp, times = 1) => [...v.matchAll(re)].map((m) => Number(m[1]) * times);
+  // An early payment with a discount always has fewer days, so the largest number is the real term.
+  const days = numbers(DAYS), endOfMonth = END_OF_MONTH.test(v);
+  if (!days.length) days.push(...numbers(MONTHS, 30));
+  if (!days.length) days.push(...[...v.matchAll(/(\d{1,2})(?:st|nd|rd|th)\b/g)].map((m) => Number(m[1])));
+  if (!days.length) days.push(...numbers(SHORT).filter((n) => USUAL.has(n)));
+  if (!days.length && /(?:next|following|a|one) month|folgemonat/.test(v)) days.push(30);
+  if (days.length) { const max = Math.max(...days); return max <= 365 ? { days: max, endOfMonth } : null; }
+  return NOW.test(v) ? { days: 0, endOfMonth: false } : null;
+}
+export const termKey = (t: Term) => `${t.days}${t.endOfMonth ? "e" : ""}`;
+export const termName = (t: Term) => (t.days === 0 && !t.endOfMonth ? "Immediately" : `${t.days} days${t.endOfMonth ? " end of month" : ""}`);
 
 const CURRENCY_WORDS: Record<string, string> = { "€": "EUR", EURO: "EUR", EUROS: "EUR", $: "USD", US$: "USD", DOLLAR: "USD", USDOLLAR: "USD", "£": "GBP", POUND: "GBP", STG: "GBP", "₺": "TRY", TL: "TRY", TRL: "TRY", LIRA: "TRY", RMB: "CNY" };
 export const readCurrency = (raw: string) => { const v = raw.trim().toUpperCase().replace(/[\s.]/g, ""); return CURRENCY_WORDS[v] ?? v; };

@@ -16,6 +16,9 @@ export default async function SpendAnalysisPage({ searchParams }: { searchParams
   const c = s.currency, name = (id: string) => s.supplier.get(id)?.name ?? "?", admin = hasPermission(user, "admin.settings"), open = canOpenSuppliers(user);
   const foreign = a.currencies.filter((x) => x.code !== c).reduce((x, y) => x + y.value, 0);
   const supplierLink = (id: string) => <Link href={lines({ supplier: id })} className="text-blue-700 hover:underline">{name(id)}</Link>;
+  // The ten terms with the most spend, shortest first; long lists come from uploaded files.
+  const top = new Set([...a.byTerm].sort((x, y) => y.value - x.value).slice(0, 10)), mainTerms = a.byTerm.filter((t) => top.has(t)), otherTerms = a.byTerm.filter((t) => !top.has(t));
+  const termBar = (t: (typeof a.byTerm)[number]) => ({ key: t.id ?? "none", label: t.name, value: t.value, href: lines({ term: t.id ?? "none" }) });
   const settings = admin && <Link href="/settings/spend" className="text-blue-700 hover:underline">Change in Settings</Link>;
   const versus = (rows: { key: string | null; value: number; before: number }[], label: (k: string | null) => string, param: string) => (
     <table className="w-full text-left text-sm">
@@ -49,7 +52,8 @@ export default async function SpendAnalysisPage({ searchParams }: { searchParams
             </section>
             <section className={card}>
               <h2 className="mb-2 font-semibold text-slate-900">Payment terms</h2>
-              <Bars currency={c} sum={a.sum} rows={a.byTerm.map((t) => ({ key: t.id ?? "none", label: t.name, value: t.value, href: lines({ term: t.id ?? "none" }) }))} />
+              <Bars currency={c} sum={a.sum} rows={mainTerms.map(termBar)} />
+              {otherTerms.length > 0 && <details className="mt-1"><summary className="cursor-pointer text-xs text-blue-700">Show {otherTerms.length} more with little spend</summary><Bars currency={c} sum={a.sum} rows={otherTerms.map(termBar)} /></details>}
               <p className="mt-2 text-xs text-slate-500">
                 {a.averageDays !== null ? `On average you pay after ${Math.round(a.averageDays)} days.` : "Add payment terms to your suppliers to see the average."}
                 {a.cash && <> {name(a.cash.supplierId)} is paid after {a.cash.days} days. Moving to your average would keep about {money(a.cash.value, c)} more cash in your bank.</>}
@@ -111,7 +115,7 @@ export default async function SpendAnalysisPage({ searchParams }: { searchParams
             </section>
             <section className={card}>
               <h2 className="font-semibold text-slate-900">Spend per buyer</h2>
-              {a.buyers.some((x) => x.key) ? versus(a.buyers, (k) => (k ? a.buyerName.get(k) ?? "A former user" : "No buyer (uploaded)"), "buyer") : <p className="mt-2 text-sm text-slate-500">Uploaded purchases have no buyer. This fills up with the POs you send from this app.</p>}
+              {a.buyers.some((x) => x.key) ? versus(a.buyers, (k) => (k ? a.buyerName.get(k) ?? "A former user" : "No buyer"), "buyer") : <p className="mt-2 text-sm text-slate-500">No purchase has a buyer yet. They come from the POs you send from this app and from the column Buyer in your files.</p>}
             </section>
             <section className={card}>
               <h2 className="font-semibold text-slate-900">New suppliers{r.all ? "" : ` in ${r.year}`}</h2>

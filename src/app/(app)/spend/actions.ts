@@ -32,7 +32,11 @@ async function readInto(tenantId: string, book: Awaited<ReturnType<typeof openSh
   if (part.rows.length > MAX_ROWS + 15) return null;
   const { headerRow, columns } = findColumns(part.rows), head = part.rows[headerRow] ?? [], key = sha(headKey(head));
   const [layout, currencies] = await Promise.all([db.spendLayout.findUnique({ where: { tenantId_headKey: { tenantId, headKey: key } } }), db.currency.findMany({ select: { code: true } })]);
-  const options: ImportOptions = layout ? { ...(layout.options as ImportOptions), remembered: true } : guessOptions(head, columns, new Set(currencies.map((c) => c.code)), part.rows.slice(headerRow + 1));
+  const guess = guessOptions(head, columns, new Set(currencies.map((c) => c.code)), part.rows.slice(headerRow + 1));
+  const old = layout?.options as ImportOptions | undefined;
+  // Choices from before the app knew payment terms and buyers are completed with them.
+  const added = old && !old.fields ? Object.fromEntries((["paymentTerm", "buyer"] as const).filter((k) => guess.columns[k] !== undefined && !Object.values(old.columns).includes(guess.columns[k]!)).map((k) => [k, guess.columns[k]])) : {};
+  const options: ImportOptions = old ? { ...old, columns: { ...old.columns, ...added }, remembered: true } : guess;
   return { sheetName: book.sheets[index].name, headerRow, headKey: key, data: await packRows(part), options: options as Prisma.InputJsonValue };
 }
 
@@ -167,14 +171,14 @@ export async function savePurchases(formData: FormData) {
     for (let j = 0; j < rows.length; j += 1000) {
       const part = JSON.stringify(rows.slice(j, j + 1000).map(({ r, supplierId }) => ({
         id: randomUUID(), supplierId, date: r.date.toISOString().slice(0, 10), amount: r.amount, currencyCode: r.currencyCode, quantity: r.quantity, description: r.description, categoryId: r.categoryId, categoryText: r.categoryText,
-        itemNo: r.itemNo, materialGroup: r.materialGroup, glCode: r.glCode, costCentre: r.costCentre, department: r.department, invoiceNo: r.invoiceNo, poNo: r.poNo, extra: check.extraOf(r.row),
+        itemNo: r.itemNo, materialGroup: r.materialGroup, glCode: r.glCode, costCentre: r.costCentre, department: r.department, invoiceNo: r.invoiceNo, poNo: r.poNo, paymentTerm: r.paymentTerm, buyer: r.buyer, extra: check.extraOf(r.row),
       })));
       await tx.$executeRaw`
-        INSERT INTO "SpendRow" ("id", "tenantId", "companyId", "importId", "supplierId", "date", "amount", "currencyCode", "quantity", "description", "categoryId", "categoryText", "itemNo", "materialGroup", "glCode", "costCentre", "department", "invoiceNo", "poNo", "extra")
-        SELECT x."id", ${t}, ${imp.companyId}, ${id}, x."supplierId", x."date", x."amount", x."currencyCode", x."quantity", x."description", x."categoryId", x."categoryText", x."itemNo", x."materialGroup", x."glCode", x."costCentre", x."department", x."invoiceNo", x."poNo", x."extra"
-        FROM jsonb_to_recordset(${part}::jsonb) AS x("id" text, "supplierId" text, "date" date, "amount" numeric, "currencyCode" text, "quantity" numeric, "description" text, "categoryId" text, "categoryText" text, "itemNo" text, "materialGroup" text, "glCode" text, "costCentre" text, "department" text, "invoiceNo" text, "poNo" text, "extra" jsonb)`;
+        INSERT INTO "SpendRow" ("id", "tenantId", "companyId", "importId", "supplierId", "date", "amount", "currencyCode", "quantity", "description", "categoryId", "categoryText", "itemNo", "materialGroup", "glCode", "costCentre", "department", "invoiceNo", "poNo", "paymentTerm", "buyer", "extra")
+        SELECT x."id", ${t}, ${imp.companyId}, ${id}, x."supplierId", x."date", x."amount", x."currencyCode", x."quantity", x."description", x."categoryId", x."categoryText", x."itemNo", x."materialGroup", x."glCode", x."costCentre", x."department", x."invoiceNo", x."poNo", x."paymentTerm", x."buyer", x."extra"
+        FROM jsonb_to_recordset(${part}::jsonb) AS x("id" text, "supplierId" text, "date" date, "amount" numeric, "currencyCode" text, "quantity" numeric, "description" text, "categoryId" text, "categoryText" text, "itemNo" text, "materialGroup" text, "glCode" text, "costCentre" text, "department" text, "invoiceNo" text, "poNo" text, "paymentTerm" text, "buyer" text, "extra" jsonb)`;
     }
-    const options = { ...(imp.options as ImportOptions), remembered: undefined };
+    const options = { ...(imp.options as ImportOptions), remembered: undefined, fields: FIELDS.length };
     await tx.spendLayout.upsert({ where: { tenantId_headKey: { tenantId: t, headKey: imp.headKey } }, create: { tenantId: t, headKey: imp.headKey, options: options as Prisma.InputJsonValue }, update: { options: options as Prisma.InputJsonValue } });
     await tx.spendImport.update({ where: { id }, data: { rowCount, skipped: check.skipped.length + check.ready.length - rowCount, problems: check.problems.length }, select: { id: true } });
     return true;
