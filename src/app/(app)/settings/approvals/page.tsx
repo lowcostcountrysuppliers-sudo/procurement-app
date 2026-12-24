@@ -12,7 +12,7 @@ import { RuleForm } from "./rule-form";
 const TYPES = [
   { key: "PURCHASE_ORDER", label: "Purchase orders", live: true },
   { key: "CONTRACT", label: "Contracts", live: true },
-  { key: "EXPENSE", label: "Expenses", live: false },
+  { key: "EXPENSE", label: "Expenses and trips", live: true },
 ] as const;
 
 export default async function ApprovalSettingsPage({ searchParams }: { searchParams: Promise<{ type?: string; company?: string; test?: string; error?: string; saved?: string }> }) {
@@ -62,8 +62,10 @@ export default async function ApprovalSettingsPage({ searchParams }: { searchPar
       <section className="rounded-xl border border-slate-200 bg-white p-4 text-sm">
         {type.key === "CONTRACT"
           ? <p><b>Every contract needs approval</b>, whatever its value. The amount used is the contract&apos;s total value (or its annual value if no total is given), in {company.currencyCode}. Leave the amounts and category empty for a rule that covers all contracts.</p>
+          : type.key === "EXPENSE"
+          ? <p><b>Expense claims and trips need approval</b> before they are paid. The amount used is the total of the claim or the estimate of the trip, in {company.currencyCode}. Finance decides in Expenses → Settings if small claims without warnings need no approval, and which trips need one. Nobody approves their own expenses while a colleague can do it.</p>
           : <p><b>No approval needed</b> at or below <b>{company.currencyCode} {Number(company.poApprovalLimit).toLocaleString("en-GB")}</b> net. <Link href={`/settings/company?company=${company.id}`} className="text-blue-700 hover:underline">Change limit</Link></p>}
-        <p className="mt-1 text-slate-500">Above the limit with no matching rule, any user who can approve (Company admin, Manager, Director, Approver) decides. If a step&apos;s role has nobody yet, the Company admin decides that step. Add people under <Link href="/settings/users" className="text-blue-700 hover:underline">Settings → Users</Link>.</p>
+        <p className="mt-1 text-slate-500">{type.key === "EXPENSE" ? "With no matching rule, the person's own manager decides (Settings → Users). Without an own manager, any user" : "Above the limit with no matching rule, any user"} who can approve (Company admin, Manager, Director, Approver) decides. If a step&apos;s role has nobody yet, the Company admin decides that step. Add people under <Link href="/settings/users" className="text-blue-700 hover:underline">Settings → Users</Link>.</p>
         <form className="mt-3 flex flex-wrap items-center gap-2">
           <input type="hidden" name="type" value={type.key} /><input type="hidden" name="company" value={company.id} />
           <span>Test an amount:</span>

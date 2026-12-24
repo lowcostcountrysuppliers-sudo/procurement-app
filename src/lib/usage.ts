@@ -12,6 +12,7 @@ export const USAGE_METRICS = [
   { key: "contracts", name: "Contracts created" },
   { key: "evaluations", name: "Supplier evaluations started" },
   { key: "uploads", name: "Purchase files uploaded" },
+  { key: "expenses", name: "Expenses added" },
   { key: "approvals", name: "Approval decisions" },
 ] as const;
 type Metric = (typeof USAGE_METRICS)[number]["key"];
@@ -32,6 +33,7 @@ export async function monthlyUsage(tenantId?: string, n = 6) {
     UNION ALL SELECT 'contracts', to_char("createdAt", 'YYYY-MM'), count(*)::int FROM "Contract" WHERE "createdAt" >= ${from} ${only} GROUP BY 2
     UNION ALL SELECT 'evaluations', to_char("createdAt", 'YYYY-MM'), count(*)::int FROM "SupplierEvaluation" WHERE "createdAt" >= ${from} ${only} GROUP BY 2
     UNION ALL SELECT 'uploads', to_char("savedAt", 'YYYY-MM'), count(*)::int FROM "SpendImport" WHERE "savedAt" >= ${from} ${only} GROUP BY 2
+    UNION ALL SELECT 'expenses', to_char("createdAt", 'YYYY-MM'), count(*)::int FROM "Expense" WHERE "createdAt" >= ${from} ${only} GROUP BY 2
     UNION ALL SELECT 'approvals', to_char("decidedAt", 'YYYY-MM'), count(*)::int FROM "ApprovalTask" WHERE "decidedAt" >= ${from} AND "decidedById" IS NOT NULL ${only} GROUP BY 2`;
   const months = Array.from({ length: n }, (_, i) => addMonths(from, i).toISOString().slice(0, 7));
   return { months, get: (metric: Metric, month: string) => rows.find((r) => r.metric === metric && r.month === month)?.n ?? 0 };
@@ -44,7 +46,7 @@ export async function recentUserIds(tenantId?: string) {
   return new Set(rows.map((r) => r.userId));
 }
 
-// Bytes of uploaded files (PO attachments, contract versions, evaluation files and proofs of savings) per customer.
+// Bytes of uploaded files (PO attachments, contract versions, evaluation files, proofs of savings and receipts) per customer.
 export async function storageByTenant() {
   const rows = await db.$queryRaw<{ tenantId: string; bytes: number }[]>`
     SELECT "tenantId", sum(size)::float8 AS bytes FROM (
@@ -52,6 +54,7 @@ export async function storageByTenant() {
       UNION ALL SELECT c."tenantId", coalesce(v.size, 0) FROM "ContractVersion" v JOIN "Contract" c ON c.id = v."contractId"
       UNION ALL SELECT e."tenantId", coalesce(s."fileSize", 0) FROM "EvaluationScore" s JOIN "SupplierEvaluation" e ON e.id = s."evaluationId"
       UNION ALL SELECT v."tenantId", f.size FROM "SavingFile" f JOIN "Saving" v ON v.id = f."savingId"
+      UNION ALL SELECT x."tenantId", f.size FROM "ExpenseFile" f JOIN "Expense" x ON x.id = f."expenseId"
     ) f GROUP BY 1`;
   return new Map(rows.map((r) => [r.tenantId, r.bytes]));
 }
@@ -60,11 +63,12 @@ export const formatMb = (bytes: number) => (bytes ? `${Math.max(0.1, bytes / 1_0
 // How many customers used each module in the last 30 days.
 export async function moduleUse() {
   const createdAt = { gte: new Date(Date.now() - 30 * 86_400_000) };
-  const [pos, contracts, evaluations, uploads] = await Promise.all([
+  const [pos, contracts, evaluations, uploads, expenses] = await Promise.all([
     db.purchaseOrder.groupBy({ by: ["tenantId"], where: { createdAt } }),
     db.contract.groupBy({ by: ["tenantId"], where: { createdAt } }),
     db.supplierEvaluation.groupBy({ by: ["tenantId"], where: { createdAt } }),
     db.spendImport.groupBy({ by: ["tenantId"], where: { savedAt: createdAt } }),
+    db.expense.groupBy({ by: ["tenantId"], where: { createdAt } }),
   ]);
-  return { purchase_orders: pos.length, contracts: contracts.length, evaluations: evaluations.length, spend: uploads.length };
+  return { purchase_orders: pos.length, contracts: contracts.length, evaluations: evaluations.length, spend: uploads.length, expenses: expenses.length };
 }

@@ -5,18 +5,18 @@ import { moduleOn, type ModuleKey } from "@/lib/modules";
 import { emailEnabled } from "@/lib/email";
 import { sendTestEmail } from "./actions";
 
-const ITEMS: { href: string; title: string; text: string; module?: ModuleKey }[] = [
-  { href: "/settings/users", title: "Users", text: "Add colleagues and give them roles: buyer, manager, director, legal, finance, admin." },
-  { href: "/settings/approvals", title: "Approval workflows", text: "Who approves purchase orders (and later contracts and expenses), by amount, category and department." },
+const ITEMS: { href: string; title: string; text: string; module?: ModuleKey | ModuleKey[] }[] = [
+  { href: "/settings/users", title: "Users", text: "Add colleagues and give them roles: buyer, manager, director, legal, finance, admin. Set who their own manager is." },
+  { href: "/settings/approvals", title: "Approval workflows", text: "Who approves purchase orders, contracts, expenses and trips, by amount, category and department." },
   { href: "/settings/company", title: "Company details", text: "Legal details, logo and address printed on POs, PO numbering and the no-approval limit." },
   { href: "/settings/terms", title: "Terms & Conditions", text: "T&C templates printed on purchase orders." },
-  { href: "/settings/tax-codes", title: "Tax codes", text: "VAT / KDV / sales tax rates used on purchase order lines.", module: "purchase_orders" },
+  { href: "/settings/tax-codes", title: "Tax codes", text: "VAT / KDV / sales tax rates used on purchase order lines and expenses.", module: ["purchase_orders", "expenses"] },
   { href: "/settings/contract-types", title: "Contract types & templates", text: "NDA, supply agreements, SLA… and the templates that create first drafts.", module: "contracts" },
   { href: "/settings/clauses", title: "Clause library", text: "Standard contract clauses, written once and reused in templates. Add any missing clause.", module: "contracts" },
   { href: "/settings/evaluation", title: "Vendor evaluation", text: "Criteria and weights, who scores them, colour limits and reminders.", module: "evaluations" },
   { href: "/settings/questionnaires", title: "Supplier questionnaires", text: "Yes/No questions suppliers answer through an emailed link.", module: "evaluations" },
   { href: "/settings/categories", title: "Categories", text: "Purchasing categories with codes, used on suppliers and purchase orders." },
-  { href: "/settings/codes", title: "GL accounts & cost centres", text: "Your accounting codes for purchase order lines. Upload them from Excel and decide if they are required.", module: "purchase_orders" },
+  { href: "/settings/codes", title: "GL accounts & cost centres", text: "Your accounting codes for purchase order lines and expenses. Upload them from Excel and decide if they are required.", module: ["purchase_orders", "expenses"] },
   { href: "/settings/spend", title: "Spend analysis", text: "Low cost countries and the size groups for suppliers.", module: "spend" },
   { href: "/settings/payment-terms", title: "Payment terms", text: "Payment terms you can choose on suppliers and purchase orders." },
 ];
@@ -29,7 +29,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
     <div className="max-w-3xl space-y-4">
       <h1 className="text-2xl font-semibold text-slate-900">Settings</h1>
       <div className="grid gap-4 sm:grid-cols-2">
-        {ITEMS.filter((i) => !i.module || moduleOn(user.tenant, i.module)).map((i) => (
+        {ITEMS.filter((i) => !i.module || [i.module].flat().some((m) => moduleOn(user.tenant, m))).map((i) => (
           <Link key={i.href} href={i.href} className="rounded-xl border border-slate-200 bg-white p-5 hover:border-blue-300">
             <p className="font-semibold text-blue-700">{i.title}</p>
             <p className="mt-1 text-sm text-slate-600">{i.text}</p>

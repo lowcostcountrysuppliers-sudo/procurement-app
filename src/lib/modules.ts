@@ -7,6 +7,7 @@ export const MODULES = [
   { key: "contracts", name: "Contracts", text: "Contracts, clause library, signature, renewals" },
   { key: "evaluations", name: "Vendor evaluation", text: "Supplier scores, audit dates, questionnaires, improvement actions" },
   { key: "spend", name: "Spend analysis", text: "Spend by category and supplier, uploads from other systems, detailed analysis" },
+  { key: "expenses", name: "Expense management", text: "Receipts, own car, trips, approval, payment dates, export for the accounts" },
 ] as const;
 export type ModuleKey = (typeof MODULES)[number]["key"];
 
@@ -18,7 +19,7 @@ export const PERMISSION_MODULE: Record<string, ModuleKey | undefined> = {
   "contract.manage": "contracts",
 };
 
-const DOC_MODULE: Partial<Record<ApprovalDocType, ModuleKey>> = { PURCHASE_ORDER: "purchase_orders", CONTRACT: "contracts" };
-const DOC_TYPES: ApprovalDocType[] = ["PURCHASE_ORDER", "CONTRACT", "EXPENSE"];
+const DOC_MODULE: Partial<Record<ApprovalDocType, ModuleKey>> = { PURCHASE_ORDER: "purchase_orders", CONTRACT: "contracts", EXPENSE: "expenses", EXPENSE_TRIP: "expenses" };
+const DOC_TYPES: ApprovalDocType[] = ["PURCHASE_ORDER", "CONTRACT", "EXPENSE", "EXPENSE_TRIP"];
 // The kinds of document that can be approved with the modules this customer has.
 export const docTypesOn = (t: { modulesOff: string[] }) => DOC_TYPES.filter((d) => !DOC_MODULE[d] || moduleOn(t, DOC_MODULE[d]));
