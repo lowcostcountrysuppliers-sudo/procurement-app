@@ -16,7 +16,8 @@ export async function ensureBuiltInRoles(tenantId: string) {
 export type ChainStep = { stepNo: number; label: string; roleId: string | null; userId: string | null };
 
 // Works out who must approve: every active rule that matches adds its steps, lowest amount tier first.
-// With no matching rule, any user who may approve decides.
+// With no matching rule, any user who may approve decides. Expenses and trips go to the own manager,
+// then to Finance; those of a Manager or Director go to Finance only.
 // For expenses and trips, `submitter` is the person whose money it is: their own manager can be a step, and
 // a step that only they could decide goes to the company admin instead.
 export async function buildChain(opts: {
@@ -42,11 +43,14 @@ export async function buildChain(opts: {
   const chain: ChainStep[] = [];
   const seen = new Set<string>();
   const self = opts.submitter?.id;
+  const builtInRole = async (key: string) => {
+    const company = await db.company.findUniqueOrThrow({ where: { id: opts.companyId }, select: { tenantId: true } });
+    return db.role.findFirst({ where: { tenantId: company.tenantId, key } });
+  };
   const toAdmin = async (stepNo: number, why: string) => {
     if (seen.has("admin")) return;
     seen.add("admin");
-    const company = await db.company.findUniqueOrThrow({ where: { id: opts.companyId }, select: { tenantId: true } });
-    const admin = await db.role.findFirst({ where: { tenantId: company.tenantId, key: "admin" } });
+    const admin = await builtInRole("admin");
     chain.push({ stepNo, label: `Company admin (${why})`, roleId: admin?.id ?? null, userId: null });
   };
   const toManager = async (stepNo: number) => {
@@ -85,7 +89,23 @@ export async function buildChain(opts: {
       }
     }
   }
-  if (!chain.length && docType === "EXPENSE" && opts.submitter?.managerId) await toManager(1);
+  if (!chain.length && docType === "EXPENSE") {
+    const own = self ? await db.membership.findFirst({ where: { companyId: opts.companyId, userId: self }, select: { role: { select: { key: true } } } }) : null;
+    const key = own?.role.key ?? "";
+    // A company admin without an own manager goes to Finance as well, instead of to themselves.
+    if (!["manager", "director"].includes(key) && !(key === "admin" && !opts.submitter?.managerId)) await toManager(1);
+    const next = chain.length + 1, finance = await builtInRole("finance"), first = chain[0]?.userId;
+    const members = finance ? await db.membership.findMany({ where: { companyId: opts.companyId, roleId: finance.id, user: { isActive: true } }, select: { userId: true } }) : [];
+    const others = members.filter((m) => m.userId !== self);
+    if (others.length || !opts.submitter) {
+      // A manager who works in Finance does not have to approve twice.
+      if (!first || !members.some((m) => m.userId === first)) chain.push({ stepNo: next, label: "Any Finance", roleId: finance?.id ?? null, userId: null });
+    } else {
+      // Finance has nobody else: the company admin decides, unless the manager who already decides is the admin.
+      const managerIsAdmin = first && (await db.membership.count({ where: { companyId: opts.companyId, userId: first, role: { key: "admin" } } })) > 0;
+      if (!managerIsAdmin) await toAdmin(next, members.length ? "nobody else has the Finance role" : "nobody has the Finance role");
+    }
+  }
   return chain.length ? chain : [{ stepNo: 1, label: "Any approver (no workflow rule matches)", roleId: null, userId: null }];
 }
 
