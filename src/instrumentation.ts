@@ -29,6 +29,18 @@ export async function register() {
       console.error("Subscription notices failed:", e instanceof Error ? e.message : e);
     }
   };
+  // Exchange rates are checked every hour, day and night; the check stops early when they are up to date.
+  const { updateRates } = await import("@/lib/rates");
+  const rates = async () => {
+    try {
+      const { added } = await updateRates();
+      if (added) console.log(`Exchange rates added: ${added}`);
+    } catch (e) {
+      console.error("Exchange rates could not be updated:", e instanceof Error ? e.message : e);
+    }
+  };
+  setTimeout(rates, 5_000);
+  setInterval(rates, 60 * 60_000);
   setTimeout(tick, Number(process.env.REMINDERS_FIRST_RUN_MS) || 60_000);
   setInterval(tick, 60 * 60_000);
 }

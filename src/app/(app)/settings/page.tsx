@@ -16,6 +16,8 @@ const ITEMS: { href: string; title: string; text: string; module?: ModuleKey }[]
   { href: "/settings/evaluation", title: "Vendor evaluation", text: "Criteria and weights, who scores them, colour limits and reminders.", module: "evaluations" },
   { href: "/settings/questionnaires", title: "Supplier questionnaires", text: "Yes/No questions suppliers answer through an emailed link.", module: "evaluations" },
   { href: "/settings/categories", title: "Categories", text: "Purchasing categories with codes, used on suppliers and purchase orders." },
+  { href: "/settings/codes", title: "GL accounts & cost centres", text: "Your accounting codes for purchase order lines. Upload them from Excel and decide if they are required.", module: "purchase_orders" },
+  { href: "/settings/spend", title: "Spend analysis", text: "Low cost countries and the size groups for suppliers.", module: "spend" },
   { href: "/settings/payment-terms", title: "Payment terms", text: "Payment terms you can choose on suppliers and purchase orders." },
 ];
 

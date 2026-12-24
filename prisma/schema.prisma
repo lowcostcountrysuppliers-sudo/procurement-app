@@ -53,6 +53,16 @@ model Tenant {
   evalReminderDays  Int     @default(3) // reminder this many days before an evaluation, questionnaire or action is due (0 = off)
   auditReminderDays Int     @default(30) // reminder this many days before a planned supplier audit (0 = off)
 
+  // Spend analysis settings
+  lowCostCountries String[] @default(["AL", "AM", "AZ", "BA", "BD", "BG", "BY", "CN", "CZ", "EE", "GE", "HR", "HU", "ID", "IN", "KH", "KZ", "LA", "LK", "LT", "LV", "MD", "ME", "MK", "MM", "MN", "MY", "NP", "PH", "PK", "PL", "RO", "RS", "SI", "SK", "TH", "TR", "UA", "UZ", "VN", "XK"]) // ISO codes the admin counts as low cost
+  spendBands       Int[]    @default([1000, 10000, 50000]) // limits of the supplier size groups, per year, main currency
+
+  glAccounts      GlAccount[]
+  spendImports    SpendImport[]
+  spendRows       SpendRow[]
+  spendRules      SpendRule[]
+  supplierAliases SupplierAlias[]
+
   evalCriteria          EvalCriterion[]
   supplierEvaluations   SupplierEvaluation[]
   improvementActions    ImprovementAction[]
@@ -122,12 +132,18 @@ model Company {
   nextContractNumber   Int     @default(1)
   // Delivery reminder email this many days before a PO line's delivery date (0 = off)
   deliveryReminderDays Int     @default(5)
+  // PO lines need these codes before the PO can be submitted
+  glRequired           Boolean @default(false)
+  costCentreRequired   Boolean @default(false)
 
   tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   currency       Currency        @relation(fields: [currencyCode], references: [code])
   memberships    Membership[]
   departments    Department[]
   costCentres    CostCentre[]
+  glAccounts     GlAccount[]
+  spendImports   SpendImport[]
+  spendRows      SpendRow[]
   taxCodes       TaxCode[]
   purchaseOrders PurchaseOrder[]
   termsTemplates TermsTemplate[]
@@ -226,6 +242,22 @@ model Department {
   approvalRules  ApprovalRule[]
 
   @@unique([companyId, name])
+  @@index([tenantId])
+}
+
+model GlAccount {
+  id        String  @id @default(cuid())
+  tenantId  String
+  companyId String
+  code      String
+  name      String
+  isActive  Boolean @default(true)
+
+  tenant  Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  poLines PurchaseOrderLine[]
+
+  @@unique([companyId, code])
   @@index([tenantId])
 }
 
@@ -337,17 +369,26 @@ model PaymentTerm {
 }
 
 // Purchasing categories with codes, e.g. "100 Castings". Used by suppliers and later by PO lines for spend analysis.
+enum SpendKind {
+  DIRECT // goes into the products the company sells
+  INDIRECT // everything else the company needs
+}
+
 model Category {
-  id       String  @id @default(cuid())
+  id       String     @id @default(cuid())
   tenantId String
   code     String
   name     String
-  isActive Boolean @default(true)
+  isActive Boolean    @default(true)
+  kind     SpendKind? // direct or indirect spend; empty = not decided yet
+  glCode   String? // code of the GL account filled in on PO lines of this category
 
-  tenant    Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  suppliers Supplier[]
-  poLines   PurchaseOrderLine[]
-  contracts Contract[]
+  tenant     Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  suppliers  Supplier[]
+  poLines    PurchaseOrderLine[]
+  contracts  Contract[]
+  spendRows  SpendRow[]
+  spendRules SpendRule[]
 
   @@unique([tenantId, code])
 }
@@ -407,6 +448,8 @@ model Supplier {
   evaluations           SupplierEvaluation[]
   improvementActions    ImprovementAction[]
   questionnaireRequests QuestionnaireRequest[]
+  spendRows             SpendRow[]
+  aliases               SupplierAlias[]
 
   @@unique([tenantId, number])
   @@index([tenantId, name])
@@ -567,6 +610,9 @@ model PurchaseOrderLine {
   taxCode      TaxCode?      @relation(fields: [taxCodeId], references: [id])
   costCentre   CostCentre?   @relation(fields: [costCentreId], references: [id])
   costCentreId String?
+  glAccount    GlAccount?    @relation(fields: [glAccountId], references: [id])
+  glAccountId  String?
+  deliveredOn  DateTime?     @db.Date // the day the whole line had arrived
 
   @@index([poId])
 }
@@ -1093,4 +1139,108 @@ model QuestionnaireRequest {
   questionnaire Questionnaire? @relation(fields: [questionnaireId], references: [id], onDelete: SetNull)
 
   @@index([tenantId])
+}
+
+// ---------- Spend analysis ----------
+
+enum SpendImportStatus {
+  CHECKING // uploaded, waiting for the user to check and save
+  SAVED
+}
+
+// An uploaded Excel or CSV file with purchases made outside this app.
+model SpendImport {
+  id          String            @id @default(cuid())
+  tenantId    String
+  companyId   String
+  status      SpendImportStatus @default(CHECKING)
+  fileName    String
+  fileHash    String
+  headerRow   Int               @default(0) // index of the heading row in the sheet
+  sheet       Json? // the cells of the file, until it is saved
+  options     Json              @default("{}") // chosen columns and default currency
+  rowCount    Int               @default(0) // rows saved
+  skipped     Int               @default(0) // rows left out on purpose (already in the app)
+  problems    Int               @default(0) // rows left out because of a problem
+  createdById String
+  createdAt   DateTime          @default(now())
+  savedAt     DateTime?
+
+  tenant  Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  rows    SpendRow[]
+
+  @@index([tenantId, status])
+}
+
+// One purchase from an uploaded file.
+model SpendRow {
+  id            String   @id @default(cuid())
+  tenantId      String
+  companyId     String
+  importId      String
+  supplierId    String
+  date          DateTime @db.Date
+  amount        Decimal  @db.Decimal(18, 2) // without VAT; negative for credit notes
+  currencyCode  String   @db.Char(3)
+  quantity      Decimal? @db.Decimal(18, 4)
+  description   String?
+  categoryId    String? // when the category in the file is one of ours
+  categoryText  String? // the category in the file when we do not know it
+  itemNo        String?
+  materialGroup String?
+  glCode        String?
+  costCentre    String?
+  department    String?
+  invoiceNo     String?
+  poNo          String?
+  extra         Json? // columns the app does not use yet, kept for later
+
+  tenant   Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company  Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  import   SpendImport @relation(fields: [importId], references: [id], onDelete: Cascade)
+  supplier Supplier    @relation(fields: [supplierId], references: [id])
+  category Category?   @relation(fields: [categoryId], references: [id])
+
+  @@index([tenantId, date])
+  @@index([importId])
+  @@index([supplierId])
+}
+
+enum SpendRuleField {
+  CATEGORY_TEXT
+  ITEM
+  MATERIAL_GROUP
+  SUPPLIER // value is the supplier id
+  GL
+  COST_CENTRE
+}
+
+// "Always put this in that category", remembered from the To sort list.
+model SpendRule {
+  id          String         @id @default(cuid())
+  tenantId    String
+  field       SpendRuleField
+  value       String
+  categoryId  String
+  createdById String
+  createdAt   DateTime       @default(now())
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, field, value])
+}
+
+// Other spellings of a supplier's name, remembered from uploads.
+model SupplierAlias {
+  id         String @id @default(cuid())
+  tenantId   String
+  name       String // lower case, single spaces
+  supplierId String
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  supplier Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, name])
 }

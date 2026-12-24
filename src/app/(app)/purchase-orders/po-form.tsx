@@ -5,25 +5,27 @@ import { savePo, type PoFormState } from "./actions";
 
 type Opt = { value: string; label: string };
 export type PoFormData = {
-  companies: { id: string; name: string; currencyCode: string; defaultShipTo: string; taxCodes: { id: string; label: string; rate: number }[] }[];
+  companies: { id: string; name: string; currencyCode: string; defaultShipTo: string; glRequired: boolean; costCentreRequired: boolean; taxCodes: { id: string; label: string; rate: number }[] }[];
   suppliers: { id: string; label: string; currencyCode: string; paymentTermId: string; incoterm: string; incotermPlace: string; termsTemplateId: string; warning?: string }[];
   currencies: Opt[];
   paymentTerms: Opt[];
   termsTemplates: { id: string; name: string; companyId: string; isDefault: boolean; body: string }[];
   canEditSettings: boolean;
   departments: { id: string; name: string; companyId: string }[];
-  categories: Opt[];
+  categories: (Opt & { glCode: string })[];
+  glAccounts: { id: string; code: string; label: string; companyId: string }[];
+  costCentres: { id: string; label: string; companyId: string }[];
   incoterms: string[];
   header: Record<string, string>;
   lines: Line[];
 };
 export type Line = {
   lineNo: string; itemNo: string; itemRevision: string; description: string; supplierPartNo: string; categoryId: string; drawingRefs: string;
-  material: string; quantity: string; uom: string; unitPrice: string; taxCodeId: string; unitWeightKg: string; dueDate: string; projectNo: string;
+  material: string; quantity: string; uom: string; unitPrice: string; taxCodeId: string; unitWeightKg: string; dueDate: string; projectNo: string; glAccountId: string; costCentreId: string;
 };
 export const emptyLine = (): Line => ({
   lineNo: "", itemNo: "", itemRevision: "", description: "", supplierPartNo: "", categoryId: "", drawingRefs: "", material: "",
-  quantity: "1", uom: "pcs", unitPrice: "0", taxCodeId: "", unitWeightKg: "", dueDate: "", projectNo: "",
+  quantity: "1", uom: "pcs", unitPrice: "0", taxCodeId: "", unitWeightKg: "", dueDate: "", projectNo: "", glAccountId: "", costCentreId: "",
 });
 
 const ic = "mt-1 block w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600";
@@ -37,12 +39,28 @@ export function PoForm(p: PoFormData) {
     const ds = new Set(p.lines.map((l) => l.dueDate));
     return ds.size === 1 ? [...ds][0] : "";
   });
+  const same = (k: "glAccountId" | "costCentreId") => { const v = new Set(p.lines.map((l) => l[k])); return v.size === 1 ? [...v][0] : ""; };
+  const [allCodes, setAllCodes] = useState({ glAccountId: same("glAccountId"), costCentreId: same("costCentreId") });
   const [termsMode, setTermsMode] = useState(p.header.termsTemplateId ? p.header.termsTemplateId : p.header.termsText ? "custom" : "none");
   const set = (k: string, v: string) => setH((x) => ({ ...x, [k]: v }));
   const company = p.companies.find((c) => c.id === h.companyId) ?? p.companies[0];
   const supplierWarning = p.suppliers.find((s) => s.id === h.supplierId)?.warning;
   const taxRate = (id: string) => company?.taxCodes.find((t) => t.id === id)?.rate ?? 0;
   const templates = p.termsTemplates.filter((t) => t.companyId === company?.id);
+
+  const glAccounts = p.glAccounts.filter((x) => x.companyId === company?.id);
+  const costCentres = p.costCentres.filter((x) => x.companyId === company?.id);
+  const codeLists = [
+    { key: "glAccountId" as const, label: "GL account", list: glAccounts, required: !!company?.glRequired },
+    { key: "costCentreId" as const, label: "Cost centre", list: costCentres, required: !!company?.costCentreRequired },
+  ].filter((x) => x.list.length || x.required);
+  // A category can bring its own GL account; an account chosen by hand is never overwritten.
+  const pickCategory = (i: number, categoryId: string) => setLines((ls) => ls.map((l, j) => {
+    if (j !== i) return l;
+    const gl = (id: string) => { const code = p.categories.find((c) => c.value === id)?.glCode; return code ? glAccounts.find((g) => g.code === code)?.id ?? "" : ""; };
+    const next = gl(categoryId);
+    return { ...l, categoryId, glAccountId: next && (!l.glAccountId || l.glAccountId === gl(l.categoryId)) ? next : l.glAccountId };
+  }));
 
   const totals = useMemo(() => {
     let net = 0, tax = 0, weight = 0;
@@ -74,7 +92,8 @@ export function PoForm(p: PoFormData) {
       ...x, companyId: id, currencyCode: c?.currencyCode ?? x.currencyCode, shipTo: c?.defaultShipTo ?? "",
     }));
     setTermsMode(p.termsTemplates.find((t) => t.companyId === id && t.isDefault)?.id ?? "none");
-    setLines((ls) => ls.map((l) => ({ ...l, taxCodeId: "" })));
+    setLines((ls) => ls.map((l) => ({ ...l, taxCodeId: "", glAccountId: "", costCentreId: "" })));
+    setAllCodes({ glAccountId: "", costCentreId: "" });
   }
   const setLine = (i: number, k: keyof Line, v: string) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, [k]: v } : l)));
 
@@ -113,6 +132,13 @@ export function PoForm(p: PoFormData) {
         {inp("projectNo", "Project / sales order no.")}
         {inp("buyerPhone", "Buyer phone (printed)")}
         {sel("departmentId", "Department", p.departments.filter((d) => d.companyId === company?.id).map((d) => ({ value: d.id, label: d.name })), "—")}
+        {codeLists.map((c) => (
+          <label key={c.key} className="block text-sm"><span className="font-medium text-slate-700">{c.label} (all lines)</span>
+            <select value={allCodes[c.key]} onChange={(e) => { setAllCodes((x) => ({ ...x, [c.key]: e.target.value })); setLines((ls) => ls.map((l) => ({ ...l, [c.key]: e.target.value }))); }} className={ic}>
+              <option value="">—</option>{c.list.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+            </select>
+            <span className="text-xs text-slate-500">{c.list.length ? "Fills every line. Not printed for the supplier." : `No ${c.label.toLowerCase()} yet. Ask your admin to add them in Settings.`}</span></label>
+        ))}
         {supplierWarning && <p role="status" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800 sm:col-span-3">⚠ {supplierWarning}</p>}
       </section>
 
@@ -181,7 +207,7 @@ export function PoForm(p: PoFormData) {
                   {li("description", "Description *", "sm:col-span-2")}
                   {li("supplierPartNo", "Supplier part no.")}
                   <label className="block text-xs text-slate-500">Category
-                    <select value={l.categoryId} onChange={(e) => setLine(i, "categoryId", e.target.value)} className={ic}>
+                    <select value={l.categoryId} onChange={(e) => pickCategory(i, e.target.value)} className={ic}>
                       <option value="">—</option>{p.categories.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
                     </select></label>
                   {li("quantity", "Quantity *", "", { type: "number", step: "any", min: "0" })}
@@ -193,6 +219,12 @@ export function PoForm(p: PoFormData) {
                     </select></label>
                   {li("dueDate", "Delivery date", "", { type: "date" })}
                   {li("projectNo", "Project / SO no.")}
+                  {codeLists.map((c) => (
+                    <label key={c.key} className="block text-xs text-slate-500">{c.label}{c.required ? " *" : ""}
+                      <select value={l[c.key]} onChange={(e) => setLine(i, c.key, e.target.value)} aria-label={`Line ${(i + 1) * 10} ${c.label}`} className={ic}>
+                        <option value="">—</option>{c.list.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+                      </select></label>
+                  ))}
                   {li("drawingRefs", "Drawing refs", "sm:col-span-2")}
                   {li("material", "Material", "sm:col-span-2")}
                   {li("unitWeightKg", "Unit weight (kg)", "", { type: "number", step: "any", min: "0" })}
@@ -202,7 +234,7 @@ export function PoForm(p: PoFormData) {
             );
           })}
         </div>
-        <button type="button" onClick={() => setLines((ls) => [...ls, { ...emptyLine(), dueDate: allDelivery || (ls.at(-1)?.dueDate ?? "") }])} className="mt-3 text-sm font-medium text-blue-700 hover:underline">+ Add line</button>
+        <button type="button" onClick={() => setLines((ls) => [...ls, { ...emptyLine(), ...allCodes, dueDate: allDelivery || (ls.at(-1)?.dueDate ?? "") }])} className="mt-3 text-sm font-medium text-blue-700 hover:underline">+ Add line</button>
         <dl className="ml-auto mt-4 w-72 space-y-1 text-sm">
           <div className="flex justify-between"><dt className="text-slate-600">Net</dt><dd>{money(totals.net, h.currencyCode)}</dd></div>
           <div className="flex justify-between"><dt className="text-slate-600">Tax</dt><dd>{money(totals.tax, h.currencyCode)}</dd></div>

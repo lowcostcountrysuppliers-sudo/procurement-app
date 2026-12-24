@@ -86,6 +86,8 @@ export const lineSchema = z.object({
     .optional(),
   dueDate: optDate,
   projectNo: optText(60),
+  glAccountId: optText(40),
+  costCentreId: optText(40),
 });
 export type LineInput = z.infer<typeof lineSchema>;
 
@@ -127,11 +129,10 @@ export function lineTotals(lines: (LineInput & { taxRate: number })[]) {
 // Converts an amount into the company currency using the latest stored rate. Null when no rate is known.
 export async function toCompanyCurrency(amount: number, from: string, to: string) {
   if (from === to) return amount;
-  const direct = await db.exchangeRate.findFirst({ where: { base: from, quote: to }, orderBy: { rateDate: "desc" } });
-  if (direct) return amount * Number(direct.rate);
-  const inverse = await db.exchangeRate.findFirst({ where: { base: to, quote: from }, orderBy: { rateDate: "desc" } });
-  if (inverse) return amount / Number(inverse.rate);
-  return null;
+  const perEuro = async (c: string) =>
+    c === "EUR" ? 1 : Number((await db.exchangeRate.findFirst({ where: { base: "EUR", quote: c }, orderBy: { rateDate: "desc" } }))?.rate ?? 0);
+  const [a, b] = await Promise.all([perEuro(from), perEuro(to)]);
+  return a && b ? (amount / a) * b : null;
 }
 
 export async function nextPoNumber(tx: Prisma.TransactionClient, companyId: string) {

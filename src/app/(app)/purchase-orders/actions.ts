@@ -45,13 +45,15 @@ export async function savePo(_prev: PoFormState, formData: FormData): Promise<Po
 
   // Everything referenced must belong to this customer.
   const t = user.tenantId;
-  const [supplier, currency, term, tc, taxCodes, cats] = await Promise.all([
+  const [supplier, currency, term, tc, taxCodes, cats, glAccounts, costCentres] = await Promise.all([
     db.supplier.findFirst({ where: { id: h.supplierId, tenantId: t } }),
     db.currency.findUnique({ where: { code: h.currencyCode } }),
     h.paymentTermId ? db.paymentTerm.findFirst({ where: { id: h.paymentTermId, tenantId: t } }) : null,
     h.termsTemplateId ? db.termsTemplate.findFirst({ where: { id: h.termsTemplateId, tenantId: t, companyId: h.companyId } }) : null,
     db.taxCode.findMany({ where: { companyId: h.companyId } }),
     db.category.findMany({ where: { tenantId: t }, select: { id: true } }),
+    db.glAccount.findMany({ where: { companyId: h.companyId }, select: { id: true } }),
+    db.costCentre.findMany({ where: { companyId: h.companyId }, select: { id: true } }),
   ]);
   if (!supplier) return { error: "Choose a supplier from the list." };
   if (supplier.status === "BLOCKED" || supplier.status === "ARCHIVED") return { error: `${supplier.name} is ${supplier.status.toLowerCase()} and cannot receive POs.` };
@@ -67,10 +69,12 @@ export async function savePo(_prev: PoFormState, formData: FormData): Promise<Po
     h.termsText = null;
   }
   const taxById = new Map(taxCodes.map((x) => [x.id, x]));
-  const catIds = new Set(cats.map((c) => c.id));
+  const catIds = new Set(cats.map((c) => c.id)), glIds = new Set(glAccounts.map((c) => c.id)), ccIds = new Set(costCentres.map((c) => c.id));
   for (const l of parsedLines) {
     if (l.taxCodeId && !taxById.has(l.taxCodeId)) return { error: "A line has an unknown tax code." };
     if (l.categoryId && !catIds.has(l.categoryId)) return { error: "A line has an unknown category." };
+    if (l.glAccountId && !glIds.has(l.glAccountId)) return { error: "A line has an unknown GL account." };
+    if (l.costCentreId && !ccIds.has(l.costCentreId)) return { error: "A line has an unknown cost centre." };
   }
   const totals = lineTotals(parsedLines.map((l) => ({ ...l, taxRate: l.taxCodeId && taxById.get(l.taxCodeId)!.kind !== "REVERSE_CHARGE" ? Number(taxById.get(l.taxCodeId)!.ratePercent) : 0 })));
   const data = { ...h, netTotal: totals.net, taxTotal: totals.tax, grossTotal: totals.gross };
@@ -99,9 +103,11 @@ export async function savePo(_prev: PoFormState, formData: FormData): Promise<Po
     if (!po) return { error: "Purchase order not found." };
     if (po.status !== "DRAFT" && po.status !== "REJECTED") return { error: "Only draft or rejected POs can be edited. Create a revision first." };
     if (po.companyId !== h.companyId) return { error: "The company of an existing PO cannot be changed." };
+    // Lines are written again on every save, so delivery dates already entered are carried over.
+    const delivered = new Map((await db.purchaseOrderLine.findMany({ where: { poId: id, deliveredOn: { not: null } }, select: { lineNo: true, deliveredOn: true } })).map((l) => [l.lineNo, l.deliveredOn]));
     await db.$transaction([
       db.purchaseOrderLine.deleteMany({ where: { poId: id } }),
-      db.purchaseOrder.update({ where: { id }, data: { ...data, status: "DRAFT", rejectedReason: null, lines: { create: lineRows } } }),
+      db.purchaseOrder.update({ where: { id }, data: { ...data, status: "DRAFT", rejectedReason: null, lines: { create: lineRows.map((l) => ({ ...l, deliveredOn: delivered.get(l.lineNo) ?? null })) } } }),
     ]);
     await audit({ tenantId: t, userId: user.id, action: "po.updated", entityType: "PurchaseOrder", entityId: id, details: { number: po.number, net: totals.net } });
     revalidatePath("/purchase-orders");
@@ -137,6 +143,12 @@ export async function poAction(formData: FormData) {
       if (!can("po.manage")) return fail("You cannot submit POs.");
       if (po.status !== "DRAFT") return fail("Only drafts can be submitted.");
       const company = await db.company.findUniqueOrThrow({ where: { id: po.companyId } });
+      if (company.glRequired || company.costCentreRequired) {
+        const open = await db.purchaseOrderLine.findFirst({
+          where: { poId: id, OR: [...(company.glRequired ? [{ glAccountId: null }] : []), ...(company.costCentreRequired ? [{ costCentreId: null }] : [])] }, orderBy: { lineNo: "asc" },
+        });
+        if (open) return fail(`Line ${open.lineNo} needs a ${company.glRequired && !open.glAccountId ? "GL account" : "cost centre"}. Click Edit to add it, then submit again.`);
+      }
       const amount = await toCompanyCurrency(Number(po.netTotal), po.currencyCode, company.currencyCode);
       if (amount !== null && amount <= Number(company.poApprovalLimit)) {
         await db.purchaseOrder.update({ where: { id }, data: { status: "APPROVED", submittedAt: new Date(), approvedAt: new Date(), autoApproved: true, approvedById: null } });
@@ -224,6 +236,23 @@ export async function poAction(formData: FormData) {
       await db.purchaseOrder.update({ where: { id }, data: { status: "ACKNOWLEDGED", ackAt: new Date(), ackByName: `Recorded by ${user.name}`, ackNote: String(formData.get("note") ?? "").trim().slice(0, 1000) || null } });
       await log("acknowledged", { by: "buyer" });
       return done("Supplier acknowledgement recorded.");
+    }
+    case "deliver": {
+      if (!can("po.manage")) return fail("You cannot update POs.");
+      if (!["SENT", "ACKNOWLEDGED", "CLOSED"].includes(po.status)) return fail("Delivery dates can be entered after the PO is sent.");
+      const lines = await db.purchaseOrderLine.findMany({ where: { poId: id }, select: { id: true, lineNo: true, deliveredOn: true } });
+      const all = String(formData.get("all") ?? "");
+      const changes: { id: string; lineNo: number; deliveredOn: Date | null }[] = [];
+      for (const l of lines) {
+        const v = String(formData.get(`d_${l.id}`) ?? "") || all;
+        const date = v ? new Date(v) : null;
+        if (date && (Number.isNaN(date.getTime()) || date.getTime() > Date.now() + 86_400_000 || date.getUTCFullYear() < 2000)) return fail(`Line ${l.lineNo}: the delivery date cannot be in the future.`);
+        if ((date?.getTime() ?? 0) !== (l.deliveredOn?.getTime() ?? 0)) changes.push({ id: l.id, lineNo: l.lineNo, deliveredOn: date });
+      }
+      if (!changes.length) return done("Nothing changed.");
+      await db.$transaction(changes.map((c) => db.purchaseOrderLine.update({ where: { id: c.id }, data: { deliveredOn: c.deliveredOn } })));
+      await log("delivery_dates", { lines: changes.map((c) => c.lineNo) });
+      return done(`Delivery dates saved for ${changes.length} line${changes.length === 1 ? "" : "s"}.`);
     }
     case "revise": {
       if (!can("po.manage")) return fail("You cannot revise POs.");

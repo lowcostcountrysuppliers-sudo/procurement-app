@@ -6,6 +6,7 @@ export const MODULES = [
   { key: "purchase_orders", name: "Purchase orders", text: "Create, approve and send POs, delivery reminders" },
   { key: "contracts", name: "Contracts", text: "Contracts, clause library, signature, renewals" },
   { key: "evaluations", name: "Vendor evaluation", text: "Supplier scores, audit dates, questionnaires, improvement actions" },
+  { key: "spend", name: "Spend analysis", text: "Spend by category and supplier, uploads from other systems, detailed analysis" },
 ] as const;
 export type ModuleKey = (typeof MODULES)[number]["key"];
 

@@ -7,6 +7,7 @@ import { isPlatformAdmin } from "@/lib/platform";
 import { lockDate, subscriptionState } from "@/lib/subscription";
 import { canViewPOs, formatDate } from "@/lib/po";
 import { canViewEvaluations } from "@/lib/evaluations";
+import { canViewSpend } from "@/lib/spend";
 import type { CurrentUser } from "@/lib/auth";
 
 // Each menu item is shown only to users whose role allows it. Modules not built yet are shown (greyed) to admins only.
@@ -17,7 +18,7 @@ const NAV: { href: string; label: string; soon?: boolean; show: (u: CurrentUser)
   { href: "/purchase-orders", label: "Purchase orders", show: canViewPOs },
   { href: "/approvals", label: "Approvals", show: (u) => hasPermission(u, "approval.decide") || hasPermission(u, "finance.export") },
   { href: "/contracts", label: "Contracts", show: canViewContracts },
-  { href: "#", label: "Spend analysis", soon: true, show: (u) => hasPermission(u, "admin.settings") },
+  { href: "/spend", label: "Spend analysis", show: canViewSpend },
   { href: "#", label: "Tickets", soon: true, show: (u) => hasPermission(u, "admin.settings") },
   { href: "/settings", label: "Settings", show: (u) => hasPermission(u, "admin.settings") },
   { href: "/platform", label: "Platform (owner)", show: isPlatformAdmin },
