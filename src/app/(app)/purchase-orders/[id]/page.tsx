@@ -2,7 +2,7 @@ import Link from "next/link";
 import { SubmitButton } from "@/components/submit-button";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
-import { requireUser, hasPermission } from "@/lib/auth";
+import { canOpenSuppliers, requireUser, hasPermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { PO_STATUS_LABEL, PO_STATUS_STYLE, canOpenPO, formatDate, formatMoney } from "@/lib/po";
 import { PoDocument, loadPoDocument } from "@/components/po-document";
@@ -141,7 +141,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
       )}
 
       <section className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 text-sm sm:grid-cols-4">
-        <div><p className="text-slate-500">Supplier</p><Link href={`/suppliers/${po.supplierId}`} className="text-blue-700 hover:underline">{po.supplier.name}</Link></div>
+        <div><p className="text-slate-500">Supplier</p>{canOpenSuppliers(user) ? <Link href={`/suppliers/${po.supplierId}`} className="text-blue-700 hover:underline">{po.supplier.name}</Link> : <p>{po.supplier.name}</p>}</div>
         <div><p className="text-slate-500">Buyer</p><p>{po.buyer.name}</p></div>
         <div><p className="text-slate-500">Approval</p><p>{po.autoApproved ? "Not needed (below limit)" : approver ? `${approver.name}, ${formatDate(po.approvedAt)}` : po.status === "PENDING_APPROVAL" ? "Waiting" : "—"}</p></div>
         <div><p className="text-slate-500">Order confirmation</p><p>{po.ackAt ? `${formatDate(po.ackAt)}, ${po.ackByName}` : po.ackDueDate ? `Due by ${formatDate(po.ackDueDate)}` : "—"}</p></div>

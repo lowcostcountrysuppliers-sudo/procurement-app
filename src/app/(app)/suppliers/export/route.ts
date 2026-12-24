@@ -1,5 +1,5 @@
 import Papa from "papaparse";
-import { getCurrentUser, hasPermission } from "@/lib/auth";
+import { canOpenSuppliers, getCurrentUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { supplierWhere } from "@/lib/suppliers";
 
@@ -11,7 +11,7 @@ const safe = (v: unknown) => {
 
 export async function GET(req: Request) {
   const user = await getCurrentUser();
-  if (!user || !hasPermission(user, "supplier.read")) return new Response("Not allowed", { status: 403 });
+  if (!user || !canOpenSuppliers(user)) return new Response("Not allowed", { status: 403 });
   const p = new URL(req.url).searchParams;
   const where = supplierWhere(user.tenantId, Object.fromEntries(p.entries()));
 

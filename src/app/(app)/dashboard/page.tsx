@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { hasPermission, requireUser } from "@/lib/auth";
+import { canOpenSuppliers, hasPermission, requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { canViewAllPOs, formatDate, formatMoney } from "@/lib/po";
 import { latestRoundsFor, myPendingTasks } from "@/lib/approvals";
@@ -34,7 +34,8 @@ export default async function DashboardPage() {
     db.purchaseOrder.groupBy({ by: ["status"], where: po, _count: true }),
     db.supplier.count({ where: { tenantId: user.tenantId, status: { not: "ARCHIVED" } } }),
     db.purchaseOrder.count({ where: { ...po, status: "SENT", ackDueDate: { lt: new Date() } } }),
-    db.auditLog.findMany({ where: { tenantId: user.tenantId, action: { not: "user.login" }, NOT: { action: { startsWith: "platform." } } }, orderBy: { createdAt: "desc" }, take: 8 }),
+    // People who may not see all orders get only their own activity here, not order and contract numbers of others.
+    db.auditLog.findMany({ where: { tenantId: user.tenantId, ...(canOpenSuppliers(user) || hasPermission(user, "request.read.all") ? {} : { userId: user.id }), action: { not: "user.login" }, NOT: { action: { startsWith: "platform." } } }, orderBy: { createdAt: "desc" }, take: 8 }),
     showContracts ? db.contract.count({ where: { tenantId: user.tenantId, companyId: { in: companyIds }, status: "ACTIVE" } }) : 0,
   ]);
   const pending = [
@@ -73,7 +74,7 @@ export default async function DashboardPage() {
         <Tile icon="✓" tone="amber" label="Waiting for your approval" value={String(pending.length)} href="/approvals" />
         {showPOs && <Tile icon="✉" tone="indigo" label="Orders awaiting supplier confirmation" value={String(n("SENT"))} href="/purchase-orders?status=SENT" note={overdueAck ? `${overdueAck} overdue` : undefined} />}
         {showContracts && <Tile icon="▤" tone="green" label="Active contracts" value={String(activeContracts)} href="/contracts?status=ACTIVE" />}
-        {showContracts ? <Tile icon="🔔" tone="orange" label="Renewal decisions due in 90 days" value={String(due90)} href="/contracts/renewals" note={risk.length ? `${risk.length} at risk` : undefined} /> : <Tile icon="◎" tone="indigo" label="Suppliers" value={String(suppliers)} href="/suppliers" />}
+        {showContracts ? <Tile icon="🔔" tone="orange" label="Renewal decisions due in 90 days" value={String(due90)} href="/contracts/renewals" note={risk.length ? `${risk.length} at risk` : undefined} /> : canOpenSuppliers(user) && <Tile icon="◎" tone="indigo" label="Suppliers" value={String(suppliers)} href="/suppliers" />}
       </div>
 
       {cv && renewals && (
@@ -127,6 +128,7 @@ export default async function DashboardPage() {
           )}
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <h2 className="font-semibold text-slate-900">Recent activity</h2>
+            {!recent.length && <p className="mt-2 text-sm text-slate-500">Nothing yet.</p>}
             <ul className="mt-2 space-y-2 text-sm">
               {recent.map((r) => (
                 <li key={r.id} className="flex items-start gap-2">

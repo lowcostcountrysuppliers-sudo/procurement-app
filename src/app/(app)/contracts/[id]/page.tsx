@@ -3,7 +3,7 @@ import { SubmitButton } from "@/components/submit-button";
 import type { Prisma } from "@/generated/prisma/client";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { requireUser, hasPermission } from "@/lib/auth";
+import { canOpenSuppliers, requireUser, hasPermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { activeDeciders, activeStep, canDecide, latestRound } from "@/lib/approvals";
 import {
@@ -82,6 +82,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
   const tabHref = (t: string) => `/contracts/${id}?tab=${t}`;
   const days = c.endDate ? daysUntil(c.endDate) : null;
   const fact = (label: string, value: React.ReactNode) => <div><dt className="text-xs uppercase tracking-wide text-slate-500">{label}</dt><dd className="mt-0.5 text-slate-900">{value || "—"}</dd></div>;
+  const supplierName = canOpenSuppliers(user) ? <Link href={`/suppliers/${c.supplierId}`} className="text-blue-700 hover:underline">{c.supplier.name}</Link> : c.supplier.name;
   const TABS: [string, string, number | null][] = [
     ["overview", "Overview", null], ["items", "Clauses, variables & items", titles.length || null], ["tc", "Terms & Conditions", null], ["documents", "Documents", c.versions.length || null],
     ["approvals", "Approvals & signature", null], ["activity", "Activity", c.comments.length || null],
@@ -111,7 +112,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
               <h1 className="text-2xl font-semibold text-slate-900">{c.name}</h1>
               <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${CONTRACT_STATUS_STYLE[c.status]}`}>{CONTRACT_STATUS_LABEL[c.status]}</span>
             </div>
-            <p className="text-sm text-slate-600"><span className="font-mono">{c.number}</span> · <Link href={`/suppliers/${c.supplierId}`} className="text-blue-700 hover:underline">{c.supplier.name}</Link>{c.type ? ` · ${c.type.name}` : ""} · Owner {c.owner.name}</p>
+            <p className="text-sm text-slate-600"><span className="font-mono">{c.number}</span> · {supplierName}{c.type ? ` · ${c.type.name}` : ""} · Owner {c.owner.name}</p>
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -159,7 +160,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
         <div className="grid gap-5 lg:grid-cols-[1fr_20rem]">
           <div className="space-y-5">
             <section className={`${card} grid gap-4 text-sm sm:grid-cols-3`}>
-              {fact("Supplier", <Link href={`/suppliers/${c.supplierId}`} className="text-blue-700 hover:underline">{c.supplier.name}</Link>)}
+              {fact("Supplier", supplierName)}
               {fact("Type", c.type?.name)}
               {fact("Category", c.category ? `${c.category.code} ${c.category.name}` : null)}
               {fact("Contract owner", c.owner.name)}

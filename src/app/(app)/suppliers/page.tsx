@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requireUser, hasPermission } from "@/lib/auth";
+import { canOpenSuppliers, requireUser, hasPermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { ALL_COUNTRIES, SUPPLIER_STATUSES, STATUS_STYLE, REGIONS, regionOf, supplierWhere } from "@/lib/suppliers";
 
@@ -8,7 +8,7 @@ const PAGE_SIZE = 50;
 
 export default async function SuppliersPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const user = await requireUser();
-  if (!hasPermission(user, "supplier.read")) return <p className="text-slate-600">You do not have access to the Supplier Master.</p>;
+  if (!canOpenSuppliers(user)) return <p className="text-slate-600">You do not have access to the Supplier Master.</p>;
   const canManage = hasPermission(user, "supplier.manage");
   const { q = "", status = "", country = "", region = "", category = "", page = "1", deleted } = await searchParams;
   const pageNo = Math.max(1, Number(page) || 1);
