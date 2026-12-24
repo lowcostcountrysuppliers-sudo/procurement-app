@@ -37,13 +37,13 @@ export default async function SpendItemsPage({ searchParams }: { searchParams: P
           </div>
           <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
             <table className="w-full text-left text-sm">
-              <thead className="bg-slate-50 text-xs text-slate-500"><tr>{["Item", "Suppliers", "Purchases", "First price", "Last price", "Change", `Spend ${r.label}`].map((h, i) => <th key={h} className={`whitespace-nowrap px-3 py-3 font-medium ${i ? "text-right" : ""}`}>{h}</th>)}</tr></thead>
+              <thead className="bg-slate-50 text-xs text-slate-500"><tr>{["Item", "Suppliers", "Purchases", "First price", "Last price", "Change", `Spend ${r.label}`].map((h, i) => <th key={h} className={`whitespace-nowrap px-3 py-3 font-medium ${i ? "text-right" : ""} ${i === 2 || i === 3 ? "hidden xl:table-cell" : ""}`}>{h}</th>)}</tr></thead>
               <tbody className="divide-y divide-slate-100">
                 {rows.slice(0, LIMIT).map((i) => (
                   <tr key={i.itemNo} className="hover:bg-slate-50">
                     <td className="px-3 py-2"><Link href={`/spend/items?item=${encodeURIComponent(i.itemNo)}`} className="font-medium text-blue-700 hover:underline">{i.itemNo}</Link>{i.description && <span className="line-clamp-2 max-w-sm text-xs text-slate-600" title={i.description}>{i.description}</span>}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{i.suppliers}</td><td className="px-3 py-2 text-right tabular-nums">{i.purchases}</td>
-                    <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{i.change ? price(i.change.first.unitPrice!, i.change.currency) : "–"}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{i.suppliers}</td><td className="hidden px-3 py-2 text-right tabular-nums xl:table-cell">{i.purchases}</td>
+                    <td className="hidden whitespace-nowrap px-3 py-2 text-right tabular-nums xl:table-cell">{i.change ? price(i.change.first.unitPrice!, i.change.currency) : "–"}</td>
                     <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{i.change ? price(i.change.last.unitPrice!, i.change.currency) : i.latest ? price(i.latest.unitPrice!, i.latest.currency) : "–"}</td>
                     <td className={`whitespace-nowrap px-3 py-2 text-right font-medium tabular-nums ${!i.change || Math.abs(i.change.percent) < 0.05 ? "text-slate-500" : i.change.percent > 0 ? "text-red-700" : "text-green-700"}`}>{i.change ? `${i.change.percent >= 0 ? "+" : "−"}${Math.abs(i.change.percent).toFixed(1)}%` : "–"}</td>
                     <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{money(i.value, s.currency)}</td>
