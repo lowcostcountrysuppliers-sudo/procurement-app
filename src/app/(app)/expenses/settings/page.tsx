@@ -2,7 +2,7 @@ import { db } from "@/lib/db";
 import { SubmitButton } from "@/components/submit-button";
 import { requireExpenses } from "@/lib/expenses";
 import { LIMIT_PER } from "@/lib/expense-rules";
-import { receiptReadingReady } from "@/lib/receipt-ai";
+import { receiptReader } from "@/lib/receipt-ai";
 import { saveSettings, saveType } from "../actions";
 import { card, ExpenseHeader, Notice } from "../ui";
 import { SettingsForm } from "./settings-form";
@@ -38,7 +38,7 @@ export default async function ExpenseSettingsPage({ searchParams }: { searchPara
     <div className="max-w-5xl space-y-5">
       <ExpenseHeader access={access} active="settings" intro="The rules for expenses. Only Finance sees and changes this page." />
       <Notice msg={sp.msg} error={sp.error} />
-      <SettingsForm key={JSON.stringify(s)} action={saveSettings} currency={company.currencyCode} aiReady={receiptReadingReady()} value={{
+      <SettingsForm key={JSON.stringify(s)} action={saveSettings} currency={company.currencyCode} aiReady={receiptReader()} value={{
         ...s, distanceRate: n(s.distanceRate), receiptFrom: n(s.receiptFrom), noApprovalUpTo: n(s.noApprovalUpTo), tripApprovalAbove: n(s.tripApprovalAbove), advanceMax: n(s.advanceMax),
       }} />
       <section className={card}>

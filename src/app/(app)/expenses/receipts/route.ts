@@ -3,9 +3,11 @@ import { getCurrentUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { expenseAccess, expenseSettings, expensesOn } from "@/lib/expenses";
 import { readReceipt, startReading } from "@/lib/receipt-ai";
-import { receiptFile } from "@/lib/receipt-file";
+import { pictureFile, receiptFile } from "@/lib/receipt-file";
+import { splitReceipts } from "@/lib/receipt-split";
 
-// One receipt per request, so 20 photos from a phone do not fail together. Each becomes an expense that is not sent yet.
+// One file per request, so 20 photos from a phone do not fail together. Each receipt becomes an expense that is not sent yet;
+// a scanned page with several receipts becomes several expenses.
 export async function POST(req: Request) {
   const site = req.headers.get("sec-fetch-site");
   if (site && site !== "same-origin") return Response.json({ error: "Not allowed" }, { status: 403 });
@@ -22,8 +24,10 @@ export async function POST(req: Request) {
   const tripId = String(form.get("tripId") ?? "") || null;
   if (tripId && !(await db.expenseTrip.count({ where: { id: tripId, userId: user.id } }))) return Response.json({ error: "Trip not found." }, { status: 400 });
   if ((await db.expense.count({ where: { userId: user.id, claimId: null } })) >= 300) return Response.json({ error: "You have 300 expenses that are not sent. Send or delete some first." }, { status: 400 });
+  const parts = form.get("split") === "no" ? null : await splitReceipts(file);
+  const files = parts ? parts.map((data, i) => pictureFile(data, `${file.fileName.replace(/\.[^.]+$/, "")} (${i + 1} of ${parts.length}).jpg`)) : [file];
   const read = await startReading(companyId);
-  const e = await db.expense.create({ data: { tenantId: user.tenantId, companyId, userId: user.id, tripId, currencyCode: company!.currencyCode, reading: read ? "READING" : "NONE", file: { create: file } } });
-  if (read) after(() => readReceipt(e.id));
-  return Response.json({ id: e.id });
+  const made = await db.$transaction(files.map((f) => db.expense.create({ select: { id: true }, data: { tenantId: user.tenantId, companyId, userId: user.id, tripId, currencyCode: company!.currencyCode, reading: read ? "READING" : "NONE", file: { create: f } } })));
+  if (read) after(() => Promise.all(made.map((e) => readReceipt(e.id))));
+  return Response.json({ ids: made.map((e) => e.id) });
 }
