@@ -5,7 +5,7 @@ import { db } from "@/lib/db";
 import { ALL_COUNTRIES } from "@/lib/suppliers";
 import { loadConverter } from "@/lib/rates";
 import type { Rows } from "@/lib/sheet-import";
-import { FIELDS, aliasKey, amountOfKind, sameKind, supplierColumns, dayOrder, decimalSign, headingCurrency, isBlank, nameKey, nameMatcher, plain, readCurrency, readDate, readNumber, readTerm, termColumns, type Columns, type Field } from "@/lib/spend-parse";
+import { FIELDS, aliasKey, amountOfKind, sameKind, supplierColumns, dayOrder, decimalSign, headingCurrency, isBlank, nameKey, nameMatcher, plain, readCurrency, readDate, readNumber, readTerm, spendCurrencyOf, termColumns, type Columns, type Field } from "@/lib/spend-parse";
 
 export const MAX_ROWS = 100_000;
 export const MAX_FILE_MB = 50;
@@ -79,7 +79,7 @@ export async function checkImport(imp: { id: string; tenantId: string; companyId
   const head = sheet[imp.headerRow] ?? [];
   const body = sheet.slice(imp.headerRow + 1);
   const { tenant, ...own } = await db.company.findUniqueOrThrow({ where: { id: imp.companyId }, select: { countryCode: true, currencyCode: true, tenant: { select: { spendCurrency: true } } } });
-  const company = { ...own, currencyCode: tenant.spendCurrency ?? own.currencyCode };
+  const company = { ...own, currencyCode: spendCurrencyOf(tenant.spendCurrency, own.currencyCode) };
   const missing = FIELDS.filter((f) => f.required && col[f.key] === undefined && !(f.key === "currency" && options.currency));
   const cell = (r: string[], f: Field) => { const v = col[f] === undefined ? "" : r[col[f]!]; return isBlank(v) ? "" : v.trim(); };
   const codes = new Set((await db.currency.findMany({ select: { code: true } })).map((c) => c.code));

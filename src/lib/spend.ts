@@ -4,7 +4,8 @@ import { hasPermission, type CurrentUser } from "@/lib/auth";
 import { moduleOn } from "@/lib/modules";
 import { loadConverter } from "@/lib/rates";
 import { regionOf } from "@/lib/suppliers";
-import { aliasKey, readTerm, termKey, termName } from "@/lib/spend-parse";
+import { CURRENCIES } from "@/lib/reference-data";
+import { aliasKey, readTerm, spendCurrencyOf, termKey, termName } from "@/lib/spend-parse";
 import type { SpendRuleField } from "@/generated/prisma/client";
 
 const on = (u: CurrentUser) => moduleOn(u.tenant, "spend");
@@ -33,7 +34,7 @@ const DAY = 86_400_000;
 const NO_COVER = /\bnda\b|non.?disclosure|confidential|employment/i; // these contracts do not cover purchases
 
 // Every purchase of the customer: lines of sent POs and rows of saved files, in one list with one currency.
-export async function loadSpend(user: CurrentUser) {
+export async function loadSpend(user: CurrentUser, shownIn?: string) {
   const t = user.tenantId, companyIds = spendCompanyIds(user);
   const scope = { tenantId: t, companyId: { in: companyIds } };
   const [companies, poLines, rows, rules, categories, suppliers, contracts, terms, users] = await Promise.all([
@@ -61,7 +62,12 @@ export async function loadSpend(user: CurrentUser) {
     db.paymentTerm.findMany({ where: { tenantId: t }, select: { id: true, name: true, days: true, isActive: true } }),
     db.user.findMany({ where: { tenantId: t }, select: { id: true, name: true } }),
   ]);
-  const currency = user.tenant.spendCurrency ?? companies[0]?.currencyCode ?? "EUR";
+  const own = spendCurrencyOf(user.tenant.spendCurrency, companies[0]?.currencyCode ?? "EUR");
+  const currency = CURRENCIES.find((c) => c.code === shownIn)?.code ?? own;
+  // The switch at the top: the usual currency, euro, dollar, the company's own and the one used most in the purchases.
+  const often = new Map<string, number>();
+  for (const c of [...poLines.map((l) => l.po.currencyCode), ...rows.map((r) => r.currencyCode)]) often.set(c, (often.get(c) ?? 0) + 1);
+  const switches = [...new Set([own, "EUR", "USD", ...[...often].sort((a, b) => b[1] - a[1]).slice(0, 1).map(([c]) => c), companies[0]?.currencyCode ?? "EUR", currency])].slice(0, 6);
   const convert = await loadConverter([currency, ...poLines.map((l) => l.po.currencyCode), ...rows.map((r) => r.currencyCode)]);
   const supplier = new Map(suppliers.map((s) => [s.id, s]));
   const rule = new Map(rules.map((r) => [`${r.field}|${r.value.toLowerCase()}`, r.categoryId]));
@@ -124,7 +130,7 @@ export async function loadSpend(user: CurrentUser) {
     });
   }
   return {
-    lines, currency, companies, categories, category: new Map(categories.map((c) => [c.id, c])), suppliers, supplier, contracts: covering, rules, noRate,
+    lines, currency, ownCurrency: own, switches, companies, categories, category: new Map(categories.map((c) => [c.id, c])), suppliers, supplier, contracts: covering, rules, noRate,
     terms: termOf, buyers, lowCost: new Set(user.tenant.lowCostCountries), bands: cleanBands(user.tenant.spendBands), hasContracts: moduleOn(user.tenant, "contracts"),
   };
 }
@@ -134,7 +140,7 @@ export const cleanBands = (b: number[]) => { const x = [...new Set(b.filter((n) 
 
 // ---- Filters, shared by all spend pages through the address bar ----
 export type SpendFilter = Record<string, string | undefined>;
-export const FILTER_KEYS = ["year", "month", "kind", "category", "supplier", "cc", "gl", "buyer", "company", "term", "region", "lowcost", "ccy", "contract", "band", "item", "q"] as const;
+export const FILTER_KEYS = ["year", "month", "kind", "category", "supplier", "cc", "gl", "buyer", "company", "term", "region", "country", "lowcost", "ccy", "contract", "band", "item", "q", "in"] as const;
 export const filterQuery = (f: SpendFilter, extra: SpendFilter = {}) => {
   const out = new URLSearchParams();
   for (const k of FILTER_KEYS) { const v = k in extra ? extra[k] : f[k]; if (v) out.set(k, v); }
@@ -152,6 +158,7 @@ export function sumBy<K>(lines: SpendLine[], key: (l: SpendLine) => K) {
 export const total = (lines: SpendLine[]) => lines.reduce((s, l) => s + l.value, 0);
 
 const matches = (s: Spend, f: SpendFilter) => {
+  const termIds = f.term ? new Set(f.term.split(",")) : null;
   const suppliers = f.supplier ? new Set(f.supplier.split(",")) : null;
   const q = f.q?.trim().toLowerCase();
   return (l: SpendLine) => {
@@ -164,9 +171,10 @@ const matches = (s: Spend, f: SpendFilter) => {
       && (!f.gl || (f.gl === "none" ? !l.gl : l.gl === f.gl))
       && (!f.buyer || (f.buyer === "none" ? !l.buyerId : l.buyerId === f.buyer))
       && (!f.company || l.companyId === f.company)
-      && (!f.term || (f.term === "none" ? !l.termId : l.termId === f.term))
+      && (!termIds || termIds.has(l.termId ?? "none"))
       && (!f.region || (f.region === "Unknown" ? !country : !!country && regionOf(country) === f.region))
       && (!f.lowcost || (f.lowcost === "1" ? !!country && s.lowCost.has(country) : !!country && !s.lowCost.has(country)))
+      && (!f.country || country === f.country)
       && (!f.ccy || l.currency === f.ccy)
       && (!f.contract || l.underContract === (f.contract === "1"))
       && (!f.item || l.itemNo?.toLowerCase() === f.item.toLowerCase())
@@ -200,30 +208,37 @@ export function applyFilter(s: Spend, f: SpendFilter, now = new Date()) {
 }
 
 // ---- Items: price history and number of suppliers ----
-export function itemStats(lines: SpendLine[]) {
+export function itemStats(lines: SpendLine[], counts: (l: SpendLine) => boolean = () => true) {
   const by = new Map<string, SpendLine[]>();
   for (const l of lines) if (l.itemNo) { const k = l.itemNo.toLowerCase(); if (!by.has(k)) by.set(k, []); by.get(k)!.push(l); }
   return [...by.values()].map((ls) => {
     ls.sort((a, b) => a.date.getTime() - b.date.getTime());
     // Prices are compared only within one supplier and one currency, so exchange rates never look like a price change.
     const series = new Map<string, SpendLine[]>();
-    for (const l of ls) if (l.unitPrice && l.unitPrice > 0 && (l.quantity ?? 0) > 0) { const k = `${l.supplierId}|${l.currency}`; if (!series.has(k)) series.set(k, []); series.get(k)!.push(l); }
-    let change: { supplierId: string; currency: string; first: SpendLine; last: SpendLine; percent: number } | null = null;
+    // A number such as "Spare parts" is used for many different things. Then only purchases with the same description are compared.
+    const texts = new Set(ls.map((l) => l.description?.trim().toLowerCase() ?? "")), general = texts.size > Math.max(2, ls.length * 0.3);
+    for (const l of ls) if (l.unitPrice && l.unitPrice > 0 && (l.quantity ?? 0) > 0) { const k = `${l.supplierId}|${l.currency}${general ? `|${l.description?.trim().toLowerCase() ?? ""}` : ""}`; if (!series.has(k)) series.set(k, []); series.get(k)!.push(l); }
+    let change: { supplierId: string; currency: string; first: SpendLine; last: SpendLine; percent: number; prices: SpendLine[]; effect: number } | null = null;
     for (const p of series.values()) {
       const first = p[0], last = p[p.length - 1];
       if (p.length < 2 || first.date.getTime() === last.date.getTime()) continue;
-      // A price that is 4 times higher or lower is another unit, a placeholder price or a general item number, not a price change.
+      // Prices that are 4 times apart mean another unit, a placeholder price or a general item number, not a price change.
       const ratio = last.unitPrice! / first.unitPrice!;
-      if (ratio > 4 || ratio < 0.25) continue;
+      const all = p.map((l) => l.unitPrice!);
+      if (ratio > 4 || ratio < 0.25 || Math.max(...all) > 4 * Math.min(...all)) continue;
       const percent = (ratio - 1) * 100;
-      if (!change || Math.abs(percent) > Math.abs(change.percent)) change = { supplierId: first.supplierId, currency: first.currency, first, last, percent };
+      if (!change || Math.abs(percent) > Math.abs(change.percent)) change = { supplierId: first.supplierId, currency: first.currency, first, last, percent, prices: p, effect: 0 };
     }
+    // What the purchases cost more (or less) than at the first price.
+    if (change) for (const l of change.prices) { const x = l.unitPrice! / change.first.unitPrice!; if (x <= 4 && x >= 0.25 && counts(l)) change.effect += l.value * (1 - 1 / x); }
     return { itemNo: ls[ls.length - 1].itemNo!, description: ls.findLast((l) => l.description)?.description ?? "", suppliers: new Set(ls.map((l) => l.supplierId)).size, purchases: ls.length, value: total(ls), change, latest: ls.findLast((l) => l.unitPrice && l.unitPrice > 0 && (l.quantity ?? 0) > 0) ?? null, lines: ls };
   });
 }
 export type ItemStat = ReturnType<typeof itemStats>[number];
-// Roughly how much more (or less) the purchases cost because the price changed.
-export const priceEffect = (i: ItemStat) => (i.change ? Math.abs((i.value * i.change.percent) / (100 + i.change.percent)) : 0);
+export const priceEffect = (i: ItemStat) => Math.abs(i.change?.effect ?? 0);
+export const isDearer = (i: ItemStat) => !!i.change && i.change.percent >= 0.5;
+export const isCheaper = (i: ItemStat) => !!i.change && i.change.percent <= -0.5;
+export const effectSum = (items: ItemStat[], sign: 1 | -1) => items.reduce((x, i) => x + Math.max(0, sign * (i.change?.effect ?? 0)), 0);
 
 // ---- Detailed analysis ----
 export async function analyse(user: CurrentUser, s: Spend, r: ReturnType<typeof applyFilter>, f: SpendFilter, now = new Date()) {
@@ -261,8 +276,9 @@ export async function analyse(user: CurrentUser, s: Spend, r: ReturnType<typeof 
   // Price changes look at all purchases up to the end of the chosen year, for items bought in that year.
   const inYear = new Set(lines.filter((l) => l.itemNo).map((l) => l.itemNo!.toLowerCase()));
   const history = kept.filter((l) => l.itemNo && inYear.has(l.itemNo.toLowerCase()) && (r.all || l.date.getUTCFullYear() <= r.year));
-  const items = itemStats(history);
-  const dearer = items.filter((i) => i.change && i.change.percent >= 0.5).sort((a, b) => priceEffect(b) - priceEffect(a));
+  const items = itemStats(history, (l) => r.all || l.date.getUTCFullYear() === r.year);
+  const cheaper = items.filter(isCheaper).sort((a, b) => priceEffect(b) - priceEffect(a));
+  const dearer = items.filter(isDearer).sort((a, b) => priceEffect(b) - priceEffect(a));
   const single = itemStats(lines).filter((i) => i.suppliers === 1 && i.purchases > 1);
 
   // Suppliers with many small orders
@@ -323,5 +339,5 @@ export async function analyse(user: CurrentUser, s: Spend, r: ReturnType<typeof 
   }
   risks.sort((a, b) => b.value - a.value);
 
-  return { sum, supplierCount: totals.size, bands, byTerm, averageDays, cash, regions, currencies, dearer, small, fresh, unused, totals, costCentres: compare((l) => l.costCentre), buyers: compare((l) => l.buyerId), buyerName: new Map(buyerIds.map((id) => [id, s.buyers.get(id) ?? "A former user"] as const).sort((x, y) => x[1].localeCompare(y[1]))), risks };
+  return { sum, supplierCount: totals.size, bands, byTerm, averageDays, cash, regions, currencies, dearer, cheaper, small, fresh, unused, totals, costCentres: compare((l) => l.costCentre), buyers: compare((l) => l.buyerId), buyerName: new Map(buyerIds.map((id) => [id, s.buyers.get(id) ?? "A former user"] as const).sort((x, y) => x[1].localeCompare(y[1]))), risks };
 }

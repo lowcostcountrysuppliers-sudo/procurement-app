@@ -11,7 +11,7 @@ export default async function SpendLinesPage({ searchParams }: { searchParams: P
   const user = await requireUser();
   if (!canViewSpend(user)) return <p className="text-slate-600">You do not have access to Spend analysis.</p>;
   const f = await searchParams;
-  const s = await loadSpend(user), r = applyFilter(s, f);
+  const s = await loadSpend(user, f.in), r = applyFilter(s, f);
   const byDate = f.sort === "date";
   const lines = [...r.lines].sort((a, b) => (byDate ? b.date.getTime() - a.date.getTime() : b.value - a.value));
   const pages = Math.max(1, Math.ceil(lines.length / PAGE_SIZE)), page = Math.min(pages, Math.max(1, Number(f.page) || 1));
@@ -19,8 +19,8 @@ export default async function SpendLinesPage({ searchParams }: { searchParams: P
   const link = (extra: Record<string, string>) => `/spend/lines${query}&${new URLSearchParams({ sort: byDate ? "date" : "amount", ...extra })}`;
   const openPOs = canViewAllPOs(user), openSuppliers = canOpenSuppliers(user);
   return (
-    <div className="max-w-6xl space-y-5">
-      <SpendHeader active="" manage={canManageSpend(user)} filter={f} toSort={unsortedCount(s)} intro="The purchases behind the numbers."><a href={`/spend/export${query}`} className={secondary}>Export Excel</a></SpendHeader>
+    <div className="max-w-7xl space-y-5">
+      <SpendHeader active="" s={s} path="/spend/lines" manage={canManageSpend(user)} filter={f} toSort={unsortedCount(s)} intro="The purchases behind the numbers."><a href={`/spend/export${query}`} className={secondary}>Export Excel</a></SpendHeader>
       <MissingRates s={s} />
       <Filters s={s} r={r} f={f} path="/spend/lines" search />
       <p className="text-sm text-slate-700"><b>{money(total(lines), s.currency)}</b> in {lines.length.toLocaleString("en-GB")} purchase{lines.length === 1 ? "" : "s"} from {new Set(lines.map((l) => l.supplierId)).size} supplier{new Set(lines.map((l) => l.supplierId)).size === 1 ? "" : "s"}. Sorted by {byDate ? <Link href={link({ sort: "amount" })} className="text-blue-700 hover:underline">date (change to amount)</Link> : <Link href={link({ sort: "date" })} className="text-blue-700 hover:underline">amount (change to date)</Link>}.</p>

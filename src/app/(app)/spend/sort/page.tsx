@@ -11,10 +11,10 @@ const FIELD: Record<SpendRuleField, string> = { CATEGORY_TEXT: "Category in the 
 const input = "rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm";
 const values = (ls: SpendLine[], get: (l: SpendLine) => string | null) => [...new Set(ls.map(get).filter((x): x is string => !!x))];
 
-export default async function SortPage({ searchParams }: { searchParams: Promise<{ msg?: string; error?: string }> }) {
+export default async function SortPage({ searchParams }: { searchParams: Promise<{ msg?: string; error?: string; in?: string }> }) {
   const user = await requireUser();
   if (!canViewSpend(user)) return <p className="text-slate-600">You do not have access to Spend analysis.</p>;
-  const manage = canManageSpend(user), sp = await searchParams, s = await loadSpend(user);
+  const manage = canManageSpend(user), sp = await searchParams, s = await loadSpend(user, sp.in);
   const groups = new Map<string, SpendLine[]>();
   for (const l of s.lines) if (!l.categoryId) { if (!groups.has(l.supplierId)) groups.set(l.supplierId, []); groups.get(l.supplierId)!.push(l); }
   const rows = [...groups].map(([supplierId, ls]) => {
@@ -28,8 +28,8 @@ export default async function SortPage({ searchParams }: { searchParams: Promise
   const active = s.categories.filter((c) => c.isActive), admin = hasPermission(user, "admin.settings");
   const rules = [...s.rules].map((x) => ({ ...x, label: x.field === "SUPPLIER" ? s.supplier.get(x.value)?.name ?? "?" : x.value })).sort((a, b) => a.field.localeCompare(b.field) || a.label.localeCompare(b.label));
   return (
-    <div className="max-w-6xl space-y-5">
-      <SpendHeader active="sort" manage={manage} toSort={rows.length} intro="Purchases the app could not put in a category by itself." />
+    <div className="max-w-7xl space-y-5">
+      <SpendHeader active="sort" s={s} path="/spend/sort" filter={{ in: sp.in }} manage={manage} toSort={rows.length} intro="Purchases the app could not put in a category by itself." />
       <Notice msg={sp.msg} error={sp.error} />
       <MissingRates s={s} />
       {!active.length && <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">There are no categories yet. {admin ? <Link href="/settings/categories" className="font-medium underline">Add them in Settings</Link> : "Ask your company admin to add them in Settings."}</p>}

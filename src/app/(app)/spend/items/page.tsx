@@ -1,60 +1,71 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/auth";
-import { applyFilter, canManageSpend, canViewSpend, filterQuery, itemStats, loadSpend, priceEffect, type ItemStat, type Spend, type SpendFilter, type SpendLine } from "@/lib/spend";
+import { applyFilter, canManageSpend, canViewSpend, effectSum, filterQuery, isCheaper, isDearer, itemStats, loadSpend, priceEffect, type ItemStat, type Spend, type SpendFilter, type SpendLine } from "@/lib/spend";
 import { formatDate } from "@/lib/po";
-import { Filters, MissingRates, NoSpend, SpendHeader, card, money, price, unsortedCount } from "../ui";
+import { Filters, MissingRates, NoSpend, SpendHeader, card, money, price, short, unsortedCount } from "../ui";
+import { Change, Messages, PriceLine } from "../charts";
 
-const LIMIT = 200;
-const SHOW = [["", "All items"], ["dearer", "More expensive"], ["cheaper", "Cheaper"], ["several", "Several suppliers"], ["single", "Only one supplier"]] as const;
+const LIMIT = 100;
+const TITLE: Record<string, string> = { dearer: "More expensive items", cheaper: "Cheaper items", several: "Items with several suppliers", single: "Items with only one supplier" };
 
 export default async function SpendItemsPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const user = await requireUser();
   if (!canViewSpend(user)) return <p className="text-slate-600">You do not have access to Spend analysis.</p>;
   const f: SpendFilter = await searchParams, manage = canManageSpend(user);
-  const s = await loadSpend(user);
-  const header = <SpendHeader active="items" manage={manage} filter={f} toSort={unsortedCount(s)} intro="Prices per item number: who you buy from and how the price changes." />;
+  const s = await loadSpend(user, f.in);
+  const header = <SpendHeader active="items" s={s} path="/spend/items" keep={f.show ? { show: f.show } : {}} manage={manage} filter={f} toSort={unsortedCount(s)} intro="Prices per item number: who you buy from and how the price changes." />;
   if (f.item) {
     const item = itemStats(s.lines.filter((l) => l.itemNo?.toLowerCase() === f.item!.toLowerCase()))[0];
-    return <div className="max-w-6xl space-y-5">{header}<Link href="/spend/items" className="text-sm text-blue-700 hover:underline">← All items</Link>{item ? <OneItem item={item} s={s} /> : <p className="text-sm text-slate-600">No purchases with this item number.</p>}</div>;
+    return <div className="max-w-7xl space-y-5">{header}<Link href={`/spend/items${filterQuery({ in: f.in })}`} className="text-sm text-blue-700 hover:underline">← All items</Link>{item ? <OneItem item={item} s={s} /> : <p className="text-sm text-slate-600">No purchases with this item number.</p>}</div>;
   }
   const r = applyFilter(s, f), show = f.show ?? "";
   // The list shows items bought in the chosen year; the price change looks back to earlier years too.
   const now = new Map(itemStats(r.lines).map((i) => [i.itemNo.toLowerCase(), i]));
-  const history = itemStats(r.kept.filter((l) => l.itemNo && now.has(l.itemNo.toLowerCase()) && (r.all || l.date.getUTCFullYear() <= r.year)));
-  const rows = history.map((h) => ({ ...now.get(h.itemNo.toLowerCase())!, change: h.change })).filter((i) =>
-    show === "dearer" ? i.change && i.change.percent >= 0.5 : show === "cheaper" ? i.change && i.change.percent <= -0.5 : show === "several" ? i.suppliers > 1 : show === "single" ? i.suppliers === 1 && i.purchases > 1 : true)
-    .sort((a, b) => (show === "dearer" || show === "cheaper" ? priceEffect(b) - priceEffect(a) : b.value - a.value));
-  const query = filterQuery(f, { year: r.all ? "all" : String(r.year) });
+  const history = itemStats(r.kept.filter((l) => l.itemNo && now.has(l.itemNo.toLowerCase()) && (r.all || l.date.getUTCFullYear() <= r.year)), (l) => r.all || l.date.getUTCFullYear() === r.year);
+  const all = history.map((h) => ({ ...now.get(h.itemNo.toLowerCase())!, change: h.change }));
+  const test: Record<string, (i: ItemStat) => boolean> = { dearer: isDearer, cheaper: isCheaper, several: (i) => i.suppliers > 1, single: (i) => i.suppliers === 1 && i.purchases > 1 };
+  const rows = all.filter(test[show] ?? (() => true)).sort((a, b) => (show === "dearer" || show === "cheaper" ? priceEffect(b) - priceEffect(a) : b.value - a.value));
+  const query = filterQuery(f, { year: r.all ? "all" : String(r.year) }), c = s.currency, max = Math.max(1, ...rows.slice(0, LIMIT).map((i) => i.value));
+  const count = (k: string) => { const n = all.filter(test[k]).length; return `${n.toLocaleString("en-GB")} item${n === 1 ? "" : "s"}`; };
+  const go = (k: string) => ({ href: `/spend/items${query}${show === k ? "" : `&show=${k}`}`, on: show === k, link: show === k ? "Show all items" : "Show them" });
+  const extra = effectSum(all.filter(isDearer), 1), saved = effectSum(all.filter(isCheaper), -1);
   return (
-    <div className="max-w-6xl space-y-5">
+    <div className="max-w-7xl space-y-5">
       {header}
       <MissingRates s={s} />
       {!s.lines.length ? <NoSpend manage={manage} /> : (
         <>
-          <Filters s={s} r={r} f={f} path="/spend/items" />
-          <div className="flex w-fit max-w-full gap-1 overflow-x-auto rounded-xl bg-slate-200/70 p-1">
-            {SHOW.map(([k, label]) => <Link key={k} href={`/spend/items${query}${k ? `&show=${k}` : ""}`} aria-current={show === k ? "true" : undefined} className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-sm ${show === k ? "bg-white font-medium text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"}`}>{label}</Link>)}
-          </div>
-          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-slate-50 text-xs text-slate-500"><tr>{["Item", "Suppliers", "Purchases", "First price", "Last price", "Change", `Spend ${r.label}`].map((h, i) => <th key={h} className={`whitespace-nowrap px-3 py-3 font-medium ${i ? "text-right" : ""} ${i === 2 || i === 3 ? "hidden xl:table-cell" : ""}`}>{h}</th>)}</tr></thead>
+          <Filters s={s} r={r} f={f} path="/spend/items" search keep={show ? { show } : {}} />
+          <Messages items={[
+            { icon: "↗", tone: "red", big: count("dearer"), text: extra > 0 ? `became more expensive. Extra cost about ${short(extra, c)}.` : "became more expensive.", ...go("dearer") },
+            { icon: "↘", tone: "green", big: count("cheaper"), text: saved > 0 ? `became cheaper. Saved about ${short(saved, c)}.` : "became cheaper.", ...go("cheaper") },
+            { icon: "⇄", tone: "blue", big: count("several"), text: "have several suppliers, so you can compare prices.", ...go("several") },
+            { icon: "1", tone: "amber", big: count("single"), text: "have only one supplier and no second source.", ...go("single") },
+          ]} />
+          <section className={card}>
+            <h2 className="font-semibold text-slate-900">{TITLE[show] ?? "All items"} <span className="font-normal text-slate-500">({rows.length.toLocaleString("en-GB")})</span></h2>
+            <div className="overflow-x-auto"><table className="mt-2 w-full text-left text-sm">
+              <thead className="text-xs text-slate-500"><tr><th className="py-2 pr-3 font-medium">Item</th><th className="hidden px-3 py-2 font-medium sm:table-cell">Price over time</th><th className="px-3 py-2 text-right font-medium">Last price</th><th className="px-3 py-2 text-right font-medium">Change</th><th className="hidden px-3 py-2 font-medium lg:table-cell">Suppliers</th><th className="py-2 pl-3 font-medium">Spend {r.label}</th></tr></thead>
               <tbody className="divide-y divide-slate-100">
-                {rows.slice(0, LIMIT).map((i) => (
-                  <tr key={i.itemNo} className="hover:bg-slate-50">
-                    <td className="px-3 py-2"><Link href={`/spend/items?item=${encodeURIComponent(i.itemNo)}`} className="font-medium text-blue-700 hover:underline">{i.itemNo}</Link>{i.description && <span className="line-clamp-2 max-w-sm text-xs text-slate-600" title={i.description}>{i.description}</span>}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{i.suppliers}</td><td className="hidden px-3 py-2 text-right tabular-nums xl:table-cell">{i.purchases}</td>
-                    <td className="hidden whitespace-nowrap px-3 py-2 text-right tabular-nums xl:table-cell">{i.change ? price(i.change.first.unitPrice!, i.change.currency) : "–"}</td>
-                    <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{i.change ? price(i.change.last.unitPrice!, i.change.currency) : i.latest ? price(i.latest.unitPrice!, i.latest.currency) : "–"}</td>
-                    <td className={`whitespace-nowrap px-3 py-2 text-right font-medium tabular-nums ${!i.change || Math.abs(i.change.percent) < 0.05 ? "text-slate-500" : i.change.percent > 0 ? "text-red-700" : "text-green-700"}`}>{i.change ? `${i.change.percent >= 0 ? "+" : "−"}${Math.abs(i.change.percent).toFixed(1)}%` : "–"}</td>
-                    <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{money(i.value, s.currency)}</td>
-                  </tr>
-                ))}
-                {!rows.length && <tr><td colSpan={7} className="px-4 py-10 text-center text-slate-500">{show ? "No items here." : "No purchases with an item number. Add item numbers on your PO lines or in the uploaded file."}</td></tr>}
+                {rows.slice(0, LIMIT).map((i) => {
+                  const last = i.change?.last ?? i.latest, one = `/spend/items${filterQuery({ item: i.itemNo, in: f.in })}`;
+                  return (
+                    <tr key={i.itemNo} className="hover:bg-slate-50">
+                      <td className="py-2 pr-3"><Link href={one} className="font-semibold text-blue-700 hover:underline">{i.itemNo}</Link>{i.description && <span className="line-clamp-2 max-w-xs text-xs text-slate-600" title={i.description}>{i.description}</span>}</td>
+                      <td className="hidden px-3 py-2 sm:table-cell">{i.change ? <Link href={one} title={`${price(i.change.first.unitPrice!, i.change.currency)} → ${price(i.change.last.unitPrice!, i.change.currency)}`}><PriceLine up={i.change.percent > 0} prices={i.change.prices.map((l) => ({ t: l.date.getTime(), v: l.unitPrice! }))} /></Link> : <span className="text-xs text-slate-500">{i.purchases === 1 ? "bought once" : "not comparable"}</span>}</td>
+                      <td className="whitespace-nowrap px-3 py-2 text-right font-semibold tabular-nums">{last ? price(last.unitPrice!, last.currency) : "–"}</td>
+                      <td className="px-3 py-2 text-right">{i.change ? <Change percent={i.change.percent} /> : "–"}</td>
+                      <td className="hidden whitespace-nowrap px-3 py-2 text-slate-700 lg:table-cell">{i.suppliers} supplier{i.suppliers === 1 ? "" : "s"}</td>
+                      <td className="py-2 pl-3"><span className="flex items-center gap-2"><span className="hidden w-20 shrink-0 xl:block"><span className="block h-3 rounded-r bg-[#257de0]" style={{ width: `${Math.max(2, (Math.max(0, i.value) / max) * 100)}%` }} /></span><span className="whitespace-nowrap font-semibold tabular-nums" title={money(i.value, c)}>{short(i.value, c)}</span></span></td>
+                    </tr>
+                  );
+                })}
+                {!rows.length && <tr><td colSpan={6} className="px-4 py-10 text-center text-slate-500">{show || f.q ? "No items here." : "No purchases with an item number. Add item numbers on your PO lines or in the uploaded file."}</td></tr>}
               </tbody>
-            </table>
-          </div>
-          {rows.length > LIMIT && <p className="text-sm text-slate-500">The first {LIMIT} of {rows.length} items are shown. Use the filters to see others.</p>}
-          <p className="text-xs text-slate-500">Prices are compared within the same supplier and currency. If an item has several suppliers, you see the one with the largest change. A price that is more than 4 times higher or lower is not shown, because it is usually another unit or a general item number. Uploaded files need a quantity column to show prices.</p>
+            </table></div>
+          </section>
+          {rows.length > LIMIT && <p className="text-sm text-slate-500">The first {LIMIT} of {rows.length.toLocaleString("en-GB")} items are shown. Use the filters or the search to see others.</p>}
+          <p className="text-xs text-slate-500">Prices are compared within the same supplier and currency. If an item has several suppliers, you see the one with the largest change. When one item number is used for many different things, only purchases with the same description are compared. A price that is more than 4 times higher or lower is not shown, because it is usually another unit. Uploaded files need a quantity column to show prices.</p>
         </>
       )}
     </div>
