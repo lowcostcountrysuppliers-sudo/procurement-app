@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { requireUser, hasPermission } from "@/lib/auth";
+import { canOpenSuppliers, requireUser, hasPermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { STATUS_STYLE } from "@/lib/suppliers";
 import { SupplierForm } from "../supplier-form";
@@ -11,7 +11,7 @@ import { SupplierEvaluations } from "./evaluations";
 
 export default async function SupplierPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ saved?: string; msg?: string; error?: string }> }) {
   const user = await requireUser();
-  if (!hasPermission(user, "supplier.read")) return <p className="text-slate-600">You do not have access to the Supplier Master.</p>;
+  if (!canOpenSuppliers(user)) return <p className="text-slate-600">You do not have access to the Supplier Master.</p>;
   const { id } = await params;
   const { saved, msg, error } = await searchParams;
   const manage = hasPermission(user, "supplier.manage");

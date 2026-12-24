@@ -70,6 +70,9 @@ export async function requireUser() {
   return user;
 }
 
+// The Supplier Master (menu, list, supplier page, export) is for the people who manage suppliers: buyers and company admins.
+export const canOpenSuppliers = (user: CurrentUser) => hasPermission(user, "supplier.manage");
+
 export function hasPermission(user: CurrentUser, permission: string, companyId?: string) {
   // A module the customer does not have switched on gives nobody access.
   const mod = PERMISSION_MODULE[permission];

@@ -1,6 +1,6 @@
 import { canViewContracts } from "@/lib/contracts";
 import Link from "next/link";
-import { requireUser, hasPermission } from "@/lib/auth";
+import { canOpenSuppliers, requireUser, hasPermission } from "@/lib/auth";
 import { logout } from "../(auth)/actions";
 
 import { isPlatformAdmin } from "@/lib/platform";
@@ -12,7 +12,7 @@ import type { CurrentUser } from "@/lib/auth";
 // Each menu item is shown only to users whose role allows it. Modules not built yet are shown (greyed) to admins only.
 const NAV: { href: string; label: string; soon?: boolean; show: (u: CurrentUser) => boolean | Promise<boolean> }[] = [
   { href: "/dashboard", label: "Dashboard", show: () => true },
-  { href: "/suppliers", label: "Supplier Master", show: (u) => hasPermission(u, "supplier.manage") },
+  { href: "/suppliers", label: "Supplier Master", show: canOpenSuppliers },
   { href: "/evaluations", label: "Vendor evaluation", show: canViewEvaluations },
   { href: "/purchase-orders", label: "Purchase orders", show: canViewPOs },
   { href: "/approvals", label: "Approvals", show: (u) => hasPermission(u, "approval.decide") || hasPermission(u, "finance.export") },
