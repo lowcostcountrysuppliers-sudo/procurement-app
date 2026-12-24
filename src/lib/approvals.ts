@@ -17,11 +17,15 @@ export type ChainStep = { stepNo: number; label: string; roleId: string | null; 
 
 // Works out who must approve: every active rule that matches adds its steps, lowest amount tier first.
 // With no matching rule, any user who may approve decides.
+// For expenses and trips, `submitter` is the person whose money it is: their own manager can be a step, and
+// a step that only they could decide goes to the company admin instead.
 export async function buildChain(opts: {
   companyId: string; docType: ApprovalDocType; amount: number | null; categoryIds: string[]; departmentId: string | null;
+  submitter?: { id: string; managerId: string | null };
 }): Promise<ChainStep[]> {
+  const docType = opts.docType === "EXPENSE_TRIP" ? "EXPENSE" : opts.docType; // trips follow the rules for expenses
   const rules = await db.approvalRule.findMany({
-    where: { companyId: opts.companyId, docType: opts.docType, isActive: true },
+    where: { companyId: opts.companyId, docType, isActive: true },
     include: { steps: { orderBy: { stepNo: "asc" } } },
     orderBy: [{ minAmount: "asc" }, { sortOrder: "asc" }],
   });
@@ -37,10 +41,29 @@ export async function buildChain(opts: {
   ]);
   const chain: ChainStep[] = [];
   const seen = new Set<string>();
+  const self = opts.submitter?.id;
+  const toAdmin = async (stepNo: number, why: string) => {
+    if (seen.has("admin")) return;
+    seen.add("admin");
+    const company = await db.company.findUniqueOrThrow({ where: { id: opts.companyId }, select: { tenantId: true } });
+    const admin = await db.role.findFirst({ where: { tenantId: company.tenantId, key: "admin" } });
+    chain.push({ stepNo, label: `Company admin (${why})`, roleId: admin?.id ?? null, userId: null });
+  };
+  const toManager = async (stepNo: number) => {
+    if (!opts.submitter) return void chain.push({ stepNo, label: "Own manager of the employee", roleId: null, userId: null });
+    const id = opts.submitter.managerId;
+    const manager = id && id !== self ? await db.membership.findFirst({ where: { companyId: opts.companyId, userId: id, user: { isActive: true } }, include: { user: true } }) : null;
+    if (!manager) return toAdmin(stepNo, "no own manager is set");
+    if (seen.has(`u:${manager.userId}`)) return;
+    seen.add(`u:${manager.userId}`);
+    chain.push({ stepNo, label: `${manager.user.name} (own manager)`, roleId: null, userId: manager.userId });
+  };
   for (const rule of matching) {
     for (const s of rule.steps) {
       const stepNo = chain.length ? chain[chain.length - 1].stepNo + 1 : 1;
-      if (s.approverType === "USER" && s.userId) {
+      if (s.approverType === "MANAGER") await toManager(stepNo);
+      else if (s.approverType === "USER" && s.userId && s.userId === self) await toAdmin(stepNo, "nobody approves their own expenses");
+      else if (s.approverType === "USER" && s.userId) {
         if (seen.has(`u:${s.userId}`)) continue;
         seen.add(`u:${s.userId}`);
         chain.push({ stepNo, label: users.find((u) => u.id === s.userId)?.name ?? "Approver", roleId: null, userId: s.userId });
@@ -49,18 +72,20 @@ export async function buildChain(opts: {
         seen.add(`r:${s.roleId}:${s.mode}`);
         const roleName = roles.find((r) => r.id === s.roleId)?.name ?? "Approver";
         const members = await db.membership.findMany({ where: { companyId: opts.companyId, roleId: s.roleId, user: { isActive: true } }, include: { user: true } });
-        if (!members.length) {
+        if (self && members.length && members.every((m) => m.userId === self)) await toAdmin(stepNo, `nobody else has the ${roleName} role`);
+        else if (!members.length) {
           // Nobody has this role: the company admin decides instead, so the document never gets stuck.
           const admin = await db.role.findFirst({ where: { tenantId: rules[0].tenantId, key: "admin" } });
           chain.push({ stepNo, label: `Company admin (nobody has the ${roleName} role)`, roleId: admin?.id ?? null, userId: null });
         } else if (s.mode === "ALL") {
-          for (const m of members) chain.push({ stepNo, label: `${m.user.name} (${roleName})`, roleId: null, userId: m.userId });
+          for (const m of members) if (m.userId !== self) chain.push({ stepNo, label: `${m.user.name} (${roleName})`, roleId: null, userId: m.userId });
         } else {
           chain.push({ stepNo, label: `Any ${roleName}`, roleId: s.roleId, userId: null });
         }
       }
     }
   }
+  if (!chain.length && docType === "EXPENSE" && opts.submitter?.managerId) await toManager(1);
   return chain.length ? chain : [{ stepNo: 1, label: "Any approver (no workflow rule matches)", roleId: null, userId: null }];
 }
 

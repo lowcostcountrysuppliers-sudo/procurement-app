@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { activeStep, myPendingTasks } from "@/lib/approvals";
 import { docTypesOn } from "@/lib/modules";
 import { formatDate, formatMoney } from "@/lib/po";
+import { pendingExpenseDocs } from "@/lib/expenses";
 
 export default async function ApprovalsPage() {
   const user = await requireUser();
@@ -19,6 +20,7 @@ export default async function ApprovalsPage() {
   const docs = [
     ...pos.map((p) => ({ id: p.id, href: `/purchase-orders/${p.id}`, label: p.number, kind: "PO", supplier: p.supplier.name, by: p.buyer.name, amount: formatMoney(p.netTotal, p.currencyCode), submitted: p.submittedAt })),
     ...contracts.map((c) => ({ id: c.id, href: `/contracts/${c.id}`, label: `${c.number} ${c.name}`, kind: "Contract", supplier: c.supplier.name, by: c.owner.name, amount: formatMoney(c.totalValue, c.currencyCode), submitted: c.submittedAt })),
+    ...(await pendingExpenseDocs(user, tasks)),
   ];
   const allTasks = await db.approvalTask.findMany({
     where: { docId: { in: docs.map((p) => p.id) }, round: { in: [...new Set(tasks.map((t) => t.round))] } },
@@ -34,6 +36,8 @@ export default async function ApprovalsPage() {
   const recentPos = [
     ...(await db.purchaseOrder.findMany({ where: { id: { in: recent.map((r) => r.docId) } }, select: { id: true, number: true } })).map((p) => ({ ...p, href: `/purchase-orders/${p.id}` })),
     ...(await db.contract.findMany({ where: { id: { in: recent.map((r) => r.docId) } }, select: { id: true, number: true } })).map((c) => ({ ...c, href: `/contracts/${c.id}` })),
+    ...(await db.expenseClaim.findMany({ where: { id: { in: recent.map((r) => r.docId) } }, select: { id: true, number: true } })).map((c) => ({ ...c, href: `/expenses/claims/${c.id}` })),
+    ...(await db.expenseTrip.findMany({ where: { id: { in: recent.map((r) => r.docId) } }, select: { id: true, number: true } })).map((t) => ({ ...t, href: `/expenses/trips/${t.id}` })),
   ];
 
   return (
@@ -42,7 +46,7 @@ export default async function ApprovalsPage() {
       <section className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
         <table className="w-full text-left text-sm">
           <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-            <tr>{["Document", "Approval workflow", "Supplier", "Requested by", "Value", "Submitted"].map((h) => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr>
+            <tr>{["Document", "Approval workflow", "Supplier or title", "Requested by", "Value", "Submitted"].map((h) => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {docs.map((p) => (

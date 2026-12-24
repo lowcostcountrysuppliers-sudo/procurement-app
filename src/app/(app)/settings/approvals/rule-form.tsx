@@ -3,7 +3,7 @@
 import { useState } from "react";
 
 type Opt = { value: string; label: string };
-type Step = { approverType: "ROLE" | "USER"; roleId: string; userId: string; mode: "ANY" | "ALL" };
+type Step = { approverType: "ROLE" | "USER" | "MANAGER"; roleId: string; userId: string; mode: "ANY" | "ALL" };
 export type RuleValue = {
   id?: string; name: string; minAmount: string; maxAmount: string; categoryId: string; departmentId: string; isActive: boolean; steps: Step[];
 };
@@ -14,7 +14,7 @@ export function RuleForm({ action, value, companyId, docType, currency, roles, u
   action: (fd: FormData) => void; value: RuleValue; companyId: string; docType: string; currency: string;
   roles: Opt[]; users: Opt[]; categories: Opt[]; departments: Opt[]; onDelete?: (fd: FormData) => void;
 }) {
-  const [steps, setSteps] = useState<Step[]>(value.steps.length ? value.steps : [{ approverType: "ROLE", roleId: "", userId: "", mode: "ANY" }]);
+  const [steps, setSteps] = useState<Step[]>(value.steps.length ? value.steps : [{ approverType: docType === "EXPENSE" ? "MANAGER" : "ROLE", roleId: "", userId: "", mode: "ANY" }]);
   const setStep = (i: number, patch: Partial<Step>) => setSteps((s) => s.map((x, j) => (j === i ? { ...x, ...patch } : x)));
   return (
     <form action={action} className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 text-sm">
@@ -27,7 +27,7 @@ export function RuleForm({ action, value, companyId, docType, currency, roles, u
         {value.id && <label className="flex items-center gap-1 text-xs text-slate-600"><input type="checkbox" name="isActive" defaultChecked={value.isActive} /> Active</label>}
       </div>
       <div className="flex flex-wrap items-center gap-2 text-slate-700">
-        <span>Applies when the net amount is above</span>
+        <span>Applies when the {docType === "EXPENSE" ? "claim or trip total" : "net amount"} is above</span>
         <input name="minAmount" type="number" min={0} step="0.01" defaultValue={value.minAmount === "0" ? "" : value.minAmount} placeholder="0" aria-label="Above amount" className={`${ic} w-28`} />
         <span>{currency}, up to</span>
         <input name="maxAmount" type="number" min={0} step="0.01" defaultValue={value.maxAmount} placeholder="no limit" aria-label="Up to amount" className={`${ic} w-28`} />
@@ -45,9 +45,9 @@ export function RuleForm({ action, value, companyId, docType, currency, roles, u
           <li key={i} className="flex flex-wrap items-center gap-2 rounded-md bg-slate-50 px-3 py-2">
             <span className="w-14 font-medium text-slate-600">Step {i + 1}</span>
             <select value={s.approverType} onChange={(e) => setStep(i, { approverType: e.target.value as Step["approverType"] })} aria-label={`Step ${i + 1} approver type`} className={ic}>
-              <option value="ROLE">Role</option><option value="USER">Person</option>
+              <option value="ROLE">Role</option><option value="USER">Person</option>{docType === "EXPENSE" && <option value="MANAGER">Own manager</option>}
             </select>
-            {s.approverType === "ROLE" ? (
+            {s.approverType === "MANAGER" ? <span className="text-slate-600">The manager chosen for each person under Settings → Users</span> : s.approverType === "ROLE" ? (
               <>
                 <select value={s.roleId} onChange={(e) => setStep(i, { roleId: e.target.value })} aria-label={`Step ${i + 1} role`} className={ic}>
                   <option value="">Choose role…</option>{roles.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}

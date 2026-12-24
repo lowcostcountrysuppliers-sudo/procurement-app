@@ -69,6 +69,10 @@ model Tenant {
   savings         Saving[]
   savingTargets   SavingTarget[]
 
+  expenses      Expense[]
+  expenseClaims ExpenseClaim[]
+  expenseTrips  ExpenseTrip[]
+
   evalCriteria          EvalCriterion[]
   supplierEvaluations   SupplierEvaluation[]
   improvementActions    ImprovementAction[]
@@ -157,6 +161,12 @@ model Company {
   contracts      Contract[]
   savings        Saving[]
 
+  expenseSettings ExpenseSettings?
+  expenseTypes    ExpenseType[]
+  expenses        Expense[]
+  expenseClaims   ExpenseClaim[]
+  expenseTrips    ExpenseTrip[]
+
   @@index([tenantId])
 }
 
@@ -171,6 +181,12 @@ model User {
   lastLoginAt  DateTime?
   createdAt    DateTime  @default(now())
 
+  managerId      String? // approves this person's expenses when a rule says "own manager"
+  employeeNumber String? // for the accounting export
+
+  manager User?  @relation("manager", fields: [managerId], references: [id], onDelete: SetNull)
+  team    User[] @relation("manager")
+
   tenant             Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   memberships        Membership[]
   sessions           Session[]
@@ -181,6 +197,9 @@ model User {
   improvementActions ImprovementAction[]
   savings            Saving[]
   savingTargets      SavingTarget[]
+  expenses           Expense[]
+  expenseClaims      ExpenseClaim[]
+  expenseTrips       ExpenseTrip[]
 
   @@index([tenantId])
 }
@@ -249,6 +268,8 @@ model Department {
   purchaseOrders PurchaseOrder[]
   contracts      Contract[]
   approvalRules  ApprovalRule[]
+  expenseClaims  ExpenseClaim[]
+  expenseTrips   ExpenseTrip[]
 
   @@unique([companyId, name])
   @@index([tenantId])
@@ -262,9 +283,10 @@ model GlAccount {
   name      String
   isActive  Boolean @default(true)
 
-  tenant  Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  company Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  poLines PurchaseOrderLine[]
+  tenant       Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company      Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  poLines      PurchaseOrderLine[]
+  expenseTypes ExpenseType[]
 
   @@unique([companyId, code])
   @@index([tenantId])
@@ -278,9 +300,10 @@ model CostCentre {
   name      String
   isActive  Boolean @default(true)
 
-  tenant  Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  company Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  poLines PurchaseOrderLine[]
+  tenant   Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company  Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  poLines  PurchaseOrderLine[]
+  expenses Expense[]
 
   @@unique([companyId, code])
   @@index([tenantId])
@@ -392,13 +415,14 @@ model Category {
   kind     SpendKind? // direct or indirect spend; empty = not decided yet
   glCode   String? // code of the GL account filled in on PO lines of this category
 
-  tenant     Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  suppliers  Supplier[]
-  poLines    PurchaseOrderLine[]
-  contracts  Contract[]
-  spendRows  SpendRow[]
-  spendRules SpendRule[]
-  savings    Saving[]
+  tenant       Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  suppliers    Supplier[]
+  poLines      PurchaseOrderLine[]
+  contracts    Contract[]
+  spendRows    SpendRow[]
+  spendRules   SpendRule[]
+  savings      Saving[]
+  expenseTypes ExpenseType[]
 
   @@unique([tenantId, code])
 }
@@ -661,11 +685,13 @@ enum ApprovalDocType {
   PURCHASE_ORDER
   CONTRACT
   EXPENSE
+  EXPENSE_TRIP // follows the rules for expenses
 }
 
 enum ApproverType {
   ROLE
   USER
+  MANAGER // the own manager of the person who sends the document
 }
 
 enum ApprovalMode {
@@ -1355,4 +1381,246 @@ model SavingTarget {
 
   @@unique([userId, year])
   @@index([tenantId, year])
+}
+
+// ---------- Expenses ----------
+
+enum ExpensePayMode {
+  MONTHLY
+  WEEKLY
+  DAYS
+}
+
+// Set by Finance, one row per company. Created with the defaults when the module is first opened.
+model ExpenseSettings {
+  companyId         String         @id
+  distanceRate      Decimal        @default(0.3) @db.Decimal(8, 4) // company currency per km or mile
+  distanceUnit      String         @default("km") // km or mile
+  receiptFrom       Decimal        @default(0) @db.Decimal(18, 2) // a receipt is needed from this amount (0 = always)
+  allowOverLimit    Boolean        @default(true) // with a reason; false = cannot be sent
+  noApprovalUpTo    Decimal        @default(0) @db.Decimal(18, 2) // claims up to this without warnings need no approval (0 = off)
+  oldReceiptDays    Int            @default(60) // warning for older receipts (0 = off)
+  approverRemind    Int            @default(3) // reminder to approvers every n days (0 = off)
+  unsentRemind      Int            @default(14) // reminder to employees about receipts not sent (0 = off)
+  aiReading         Boolean        @default(true)
+  companyCards      Boolean        @default(true)
+  tripApproval      Boolean        @default(false)
+  tripApprovalAbove Decimal        @default(500) @db.Decimal(18, 2)
+  advances          Boolean        @default(false)
+  advanceMax        Decimal        @default(300) @db.Decimal(18, 2)
+  payMode           ExpensePayMode @default(MONTHLY)
+  payDay            Int            @default(31) // MONTHLY: day of the month, 31 = last day
+  payCutoff         Int            @default(25) // MONTHLY: approved by this day of the month
+  payWeekday        Int            @default(5) // WEEKLY: 1 = Monday … 7 = Sunday
+  payAfterDays      Int            @default(14) // DAYS: this many days after the approval
+  nextClaimNumber   Int            @default(1)
+  nextTripNumber    Int            @default(1)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+}
+
+enum ExpenseLimitPer {
+  EXPENSE
+  NIGHT
+  DAY
+  PERSON
+}
+
+model ExpenseType {
+  id          String          @id @default(cuid())
+  companyId   String
+  name        String
+  limitAmount Decimal?        @db.Decimal(18, 2) // company currency
+  limitPer    ExpenseLimitPer @default(EXPENSE)
+  glAccountId String?
+  categoryId  String?
+  needsGuests Boolean         @default(false)
+  isDistance  Boolean         @default(false) // the "own car" type, one per company
+  sortOrder   Int             @default(0)
+  isActive    Boolean         @default(true)
+
+  company   Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  glAccount GlAccount? @relation(fields: [glAccountId], references: [id])
+  category  Category?  @relation(fields: [categoryId], references: [id])
+  expenses  Expense[]
+
+  @@unique([companyId, name])
+}
+
+enum ExpensePaidWith {
+  OWN // paid back to the employee
+  CARD // company card
+  COMPANY // paid by the company, e.g. an invoice for a flight
+}
+
+enum ReceiptReading {
+  NONE
+  READING
+  DONE
+  FAILED
+}
+
+model Expense {
+  id            String          @id @default(cuid())
+  tenantId      String
+  companyId     String
+  userId        String
+  claimId       String?
+  tripId        String?
+  typeId        String?
+  spentOn       DateTime?       @db.Date
+  merchant      String?
+  note          String?
+  currencyCode  String          @db.Char(3)
+  amount        Decimal?        @db.Decimal(18, 2) // total on the receipt, VAT included
+  privateAmount Decimal         @default(0) @db.Decimal(18, 2) // not paid back
+  vat           Json            @default("[]") // [{ rate, amount, taxCodeId }], one entry per VAT rate
+  paidWith      ExpensePaidWith @default(OWN)
+  units         Int             @default(1) // nights or persons, for the limit
+  guests        String?
+  reason        String? // why it is over the limit
+  distance      Decimal?        @db.Decimal(10, 1)
+  distanceRate  Decimal?        @db.Decimal(8, 4)
+  distanceUnit  String?
+  fromPlace     String?
+  toPlace       String?
+  costCentreId  String?
+  projectNo     String?
+
+  // Reading of the receipt by AI
+  reading   ReceiptReading @default(NONE)
+  readAt    DateTime?
+  readValue Json? // what the AI read, to count the corrections
+  unsure    String[]       @default([]) // fields the person still has to check
+
+  // Fixed when the claim is sent
+  companyAmount Decimal? @db.Decimal(18, 2) // without the private part, company currency
+  companyVat    Decimal? @db.Decimal(18, 2)
+  overLimit     Decimal? @db.Decimal(18, 2)
+  warnings      String[] @default([])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant     Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company    Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user       User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  claim      ExpenseClaim? @relation(fields: [claimId], references: [id], onDelete: SetNull)
+  trip       ExpenseTrip?  @relation(fields: [tripId], references: [id], onDelete: SetNull)
+  type       ExpenseType?  @relation(fields: [typeId], references: [id])
+  costCentre CostCentre?   @relation(fields: [costCentreId], references: [id])
+  file       ExpenseFile?
+
+  @@index([tenantId, userId])
+  @@index([claimId])
+  @@index([tripId])
+  @@index([companyId, spentOn])
+}
+
+model ExpenseFile {
+  expenseId String @id
+  fileName  String
+  mime      String
+  size      Int
+  hash      String // SHA-256, finds the same file uploaded twice
+  data      Bytes
+
+  expense Expense @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+
+  @@index([hash])
+}
+
+enum ExpenseClaimStatus {
+  DRAFT // taken back, or sent back by an approver
+  IN_APPROVAL
+  REJECTED
+  APPROVED // waiting for payment
+  PAID
+}
+
+model ExpenseClaim {
+  id           String             @id @default(cuid())
+  tenantId     String
+  companyId    String
+  userId       String
+  departmentId String?
+  number       String
+  title        String
+  status       ExpenseClaimStatus @default(DRAFT)
+  currencyCode String             @db.Char(3) // company currency
+  total        Decimal            @default(0) @db.Decimal(18, 2)
+  payable      Decimal            @default(0) @db.Decimal(18, 2) // own money, before the advance
+  advance      Decimal            @default(0) @db.Decimal(18, 2) // deducted advance
+  advances     Json               @default("[]") // [{ tripId, amount }]
+  comment      String? // why it was sent back or rejected
+  autoApproved Boolean            @default(false)
+  submittedAt  DateTime?
+  approvedAt   DateTime?
+  dueOn        DateTime?          @db.Date // planned payment date
+  paidOn       DateTime?          @db.Date
+  paidById     String?
+  exportedAt   DateTime?
+  createdAt    DateTime           @default(now())
+
+  tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company    Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  department Department? @relation(fields: [departmentId], references: [id])
+  expenses   Expense[]
+
+  @@unique([companyId, number])
+  @@index([tenantId, status])
+  @@index([userId])
+}
+
+enum ExpenseTripStatus {
+  DRAFT
+  IN_APPROVAL
+  REJECTED
+  APPROVED
+  CANCELLED
+}
+
+model ExpenseTrip {
+  id              String            @id @default(cuid())
+  tenantId        String
+  companyId       String
+  userId          String
+  departmentId    String?
+  number          String
+  title           String
+  startsOn        DateTime          @db.Date
+  endsOn          DateTime          @db.Date
+  estimates       Json              @default("[]") // [{ typeId, note, amount }]
+  estimate        Decimal           @default(0) @db.Decimal(18, 2)
+  currencyCode    String            @db.Char(3) // company currency
+  status          ExpenseTripStatus @default(DRAFT)
+  comment         String?
+  submittedAt     DateTime?
+  advanceAsked    Decimal           @default(0) @db.Decimal(18, 2)
+  advancePaidOn   DateTime?         @db.Date
+  advancePaidById String?
+  advanceReturned Decimal           @default(0) @db.Decimal(18, 2) // given back by the employee
+  createdAt       DateTime          @default(now())
+
+  tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company    Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  department Department? @relation(fields: [departmentId], references: [id])
+  expenses   Expense[]
+
+  @@unique([companyId, number])
+  @@index([tenantId, status])
+  @@index([userId])
+}
+
+// Reminder emails already sent.
+model ExpenseReminder {
+  id        String   @id @default(cuid())
+  kind      String // approver, unsent
+  refId     String // claim, trip or user
+  sentOn    DateTime @db.Date
+  createdAt DateTime @default(now())
+
+  @@unique([kind, refId, sentOn])
 }

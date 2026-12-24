@@ -211,6 +211,14 @@ async function departmentId(companyId: string, tenantId: string, name: string) {
   return d.id;
 }
 
+// The own manager (approves expenses) and the employee number (for the accounts). A manager must be another active colleague.
+async function personFields(fd: FormData, tenantId: string, userId?: string) {
+  if (!fd.has("managerId")) return {};
+  const managerId = String(fd.get("managerId") ?? "") || null;
+  if (managerId && (managerId === userId || !(await db.user.count({ where: { id: managerId, tenantId, isActive: true } })))) return null;
+  return { managerId, employeeNumber: String(fd.get("employeeNumber") ?? "").trim().slice(0, 40) || null };
+}
+
 export type UserFormState = { error?: string; message?: string; password?: string };
 
 export async function addUser(_prev: UserFormState, formData: FormData): Promise<UserFormState> {
@@ -224,7 +232,9 @@ export async function addUser(_prev: UserFormState, formData: FormData): Promise
   if (await db.user.count({ where: { email: d.email } })) return { error: `${d.email} already has an account.` };
   const full = await seatError(admin.tenant);
   if (full) return { error: full };
-  const user = await db.user.create({ data: { tenantId: admin.tenantId, name: d.name, email: d.email, passwordHash: await hashPassword(d.password) } });
+  const person = await personFields(formData, admin.tenantId);
+  if (!person) return { error: "Choose an active colleague as own manager." };
+  const user = await db.user.create({ data: { ...person, tenantId: admin.tenantId, name: d.name, email: d.email, passwordHash: await hashPassword(d.password) } });
   await db.membership.create({
     data: { tenantId: admin.tenantId, userId: user.id, companyId: d.companyId, roleId: d.roleId, departmentId: await departmentId(d.companyId, admin.tenantId, d.department) },
   });
@@ -292,9 +302,11 @@ export async function updateMembership(formData: FormData) {
     const full = await seatError(admin.tenant);
     if (full) return back(path, { error: full });
   }
+  const person = await personFields(formData, admin.tenantId, m.userId);
+  if (!person) return back(path, { error: "Choose another active colleague as own manager." });
   await db.$transaction([
     db.membership.update({ where: { id }, data: { roleId, departmentId: await departmentId(m.companyId, admin.tenantId, deptName(formData).slice(0, 100)) } }),
-    db.user.update({ where: { id: m.userId }, data: { isActive } }),
+    db.user.update({ where: { id: m.userId }, data: { isActive, ...person } }),
     ...(isActive ? [] : [db.session.deleteMany({ where: { userId: m.userId } })]),
   ]);
   await audit({ tenantId: admin.tenantId, userId: admin.id, action: "user.updated", entityType: "User", entityId: m.userId, details: { role: role.key, isActive } });
@@ -311,7 +323,7 @@ const ruleSchema = z.object({
   categoryId: z.string().transform((v) => v || null),
   departmentId: z.string().transform((v) => v || null),
   steps: z.array(z.object({
-    approverType: z.enum(["ROLE", "USER"]),
+    approverType: z.enum(["ROLE", "USER", "MANAGER"]),
     roleId: z.string().nullable().optional(),
     userId: z.string().nullable().optional(),
     mode: z.enum(["ANY", "ALL"]).default("ANY"),
@@ -333,6 +345,7 @@ export async function saveRule(formData: FormData) {
     db.membership.findMany({ where: { companyId: r.companyId }, select: { userId: true } }),
   ]);
   for (const s of r.steps) {
+    if (s.approverType === "MANAGER" && r.docType !== "EXPENSE") return back(path, { error: "Own manager can only approve expenses and trips." });
     if (s.approverType === "ROLE" && !roles.some((x) => x.id === s.roleId)) return back(path, { error: "Choose a role for every step." });
     if (s.approverType === "USER" && !members.some((x) => x.userId === s.userId)) return back(path, { error: "Choose a person for every step." });
   }
@@ -343,7 +356,7 @@ export async function saveRule(formData: FormData) {
     isActive: id ? formData.get("isActive") === "on" : true,
   };
   const stepRows = r.steps.map((s, i) => ({
-    stepNo: i + 1, approverType: s.approverType, mode: s.approverType === "USER" ? ("ANY" as const) : s.mode,
+    stepNo: i + 1, approverType: s.approverType, mode: s.approverType === "ROLE" ? s.mode : ("ANY" as const),
     roleId: s.approverType === "ROLE" ? s.roleId ?? null : null, userId: s.approverType === "USER" ? s.userId ?? null : null,
   }));
   if (id) {

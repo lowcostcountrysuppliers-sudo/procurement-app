@@ -6,6 +6,7 @@ import { latestRoundsFor, myPendingTasks } from "@/lib/approvals";
 import { canManageContracts, canViewContracts } from "@/lib/contracts";
 import { atRisk, renewalItems, weekStart } from "@/lib/renewals";
 import { contractValueSummary, valueByCategory } from "@/lib/contract-stats";
+import { expenseAccess, expensesOn, pendingExpenseDocs } from "@/lib/expenses";
 import { ApprovalMini } from "@/components/approval-stepper";
 import { EvaluationTasks } from "./evaluation-tasks";
 import { AT_RISK_NOTE, AtRiskList, CategoryDonut, RenewalCalendar } from "@/components/renewal-calendar";
@@ -19,6 +20,9 @@ const ACTION_LABEL: Record<string, string> = {
   "questionnaire.sent": "Questionnaire sent to supplier", "questionnaire.answered": "Supplier answered a questionnaire", "improvement.created": "Improvement action added", "improvement.done": "Improvement action done", "user.login": "Signed in", "contract.signer_signed": "A signer signed a contract", "contract.sent_for_signature": "Contract sent for signature",
   "contract.shared": "Contract sent for review", "contract.terms_updated": "Contract variables updated", "contract.version_added": "New contract version", "contract.items_imported": "Contract items imported",
   "saving.created": "Savings project added", "saving.updated": "Savings project changed", "saving.step": "Savings project moved", "saving.deleted": "Savings project deleted", "saving.targets_changed": "Savings targets changed",
+  "expense.submitted": "Expenses sent for approval", "expense.auto_approved": "Expenses approved automatically", "expense.approved": "Expenses approved", "expense.rejected": "Expenses rejected", "expense.sent_back": "Expenses sent back",
+  "expense.taken_back": "Expenses taken back", "expense.paid": "Expenses paid", "expense.payment_undone": "Expense payment undone", "expense.exported": "Expenses exported for the accounts", "expense.settings_changed": "Expense settings changed",
+  "trip.submitted": "Trip sent for approval", "trip.approved": "Trip approved", "trip.rejected": "Trip rejected", "trip.sent_back": "Trip sent back", "trip.cancelled": "Trip cancelled", "trip.advance_paid": "Money in advance paid", "trip.advance_returned": "Advance given back",
 };
 
 export default async function DashboardPage() {
@@ -42,7 +46,10 @@ export default async function DashboardPage() {
   const pending = [
     ...poDocs.map((p) => ({ id: p.id, docType: "PURCHASE_ORDER" as const, href: `/purchase-orders/${p.id}`, label: p.number, kind: "PO", supplier: p.supplier.name, by: p.buyer.name, amount: formatMoney(p.netTotal, p.currencyCode), submitted: p.submittedAt })),
     ...contractDocs.map((c) => ({ id: c.id, docType: "CONTRACT" as const, href: `/contracts/${c.id}`, label: c.number, kind: "Contract", supplier: c.supplier.name, by: c.owner.name, amount: formatMoney(c.totalValue || c.annualValue, c.currencyCode), submitted: c.submittedAt })),
+    ...(await pendingExpenseDocs(user, tasks)),
   ];
+  const withExpenses = expensesOn(user), access = withExpenses ? await expenseAccess(user) : null;
+  const toPay = access?.finance ? await db.expenseClaim.count({ where: { companyId: access.companyId, status: "APPROVED" } }) + await db.expenseTrip.count({ where: { companyId: access.companyId, status: "APPROVED", advanceAsked: { gt: 0 }, advancePaidOn: null } }) : null;
   const flows = await latestRoundsFor(pending.map((p) => ({ docType: p.docType, docId: p.id })));
   const renewals = showContracts ? await renewalItems(user, 400) : null;
   const risk = renewals ? atRisk(renewals.items) : [];
@@ -68,6 +75,7 @@ export default async function DashboardPage() {
         <div className="flex gap-2">
           {hasPermission(user, "po.manage") && <Link href="/purchase-orders/new" className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700">+ Purchase order</Link>}
           {showContracts && canManageContracts(user) && <Link href="/contracts/new" className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50">+ Contract</Link>}
+          {withExpenses && <Link href="/expenses" className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50">+ Expense</Link>}
         </div>
       </div>
 
@@ -76,6 +84,7 @@ export default async function DashboardPage() {
         {showPOs && <Tile icon="✉" tone="indigo" label="Orders awaiting supplier confirmation" value={String(n("SENT"))} href="/purchase-orders?status=SENT" note={overdueAck ? `${overdueAck} overdue` : undefined} />}
         {showContracts && <Tile icon="▤" tone="green" label="Active contracts" value={String(activeContracts)} href="/contracts?status=ACTIVE" />}
         {showContracts ? <Tile icon="🔔" tone="orange" label="Renewal decisions due in 90 days" value={String(due90)} href="/contracts/renewals" note={risk.length ? `${risk.length} at risk` : undefined} /> : canOpenSuppliers(user) && <Tile icon="◎" tone="indigo" label="Suppliers" value={String(suppliers)} href="/suppliers" />}
+        {toPay !== null && <Tile icon="€" tone="green" label="Expenses to pay" value={String(toPay)} href="/expenses/pay" />}
       </div>
 
       {cv && renewals && (

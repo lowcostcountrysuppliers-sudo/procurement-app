@@ -5,6 +5,7 @@ export async function register() {
   const { runDeliveryReminders, runContractReminders } = await import("@/lib/reminders");
   const { runEvaluationReminders } = await import("@/lib/evaluation-mail");
   const { runSubscriptionNotices } = await import("@/lib/subscription-mail");
+  const { runExpenseReminders } = await import("@/lib/expense-mail");
   const tick = async () => {
     const h = new Date().getUTCHours();
     if ((h < 5 || h >= 17) && !process.env.REMINDERS_ALL_DAY) return;
@@ -21,6 +22,12 @@ export async function register() {
       if (sent) console.log(`Evaluation reminders sent: ${sent}`);
     } catch (e) {
       console.error("Evaluation reminders failed:", e instanceof Error ? e.message : e);
+    }
+    try {
+      const { sent } = await runExpenseReminders();
+      if (sent) console.log(`Expense reminders sent: ${sent}`);
+    } catch (e) {
+      console.error("Expense reminders failed:", e instanceof Error ? e.message : e);
     }
     try {
       const { sent } = await runSubscriptionNotices();

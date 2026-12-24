@@ -1,0 +1,21 @@
+import "server-only";
+import { createHash } from "node:crypto";
+
+export const MAX_RECEIPT_MB = 10;
+
+// Looks at the first bytes, because the name and type that a browser sends can be wrong.
+function sniff(b: Uint8Array) {
+  const at = (i: number, s: string) => [...s].every((c, j) => b[i + j] === c.charCodeAt(0));
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
+  if (b[0] === 0x89 && at(1, "PNG")) return "image/png";
+  if (at(0, "RIFF") && at(8, "WEBP")) return "image/webp";
+  if (at(0, "%PDF-")) return "application/pdf";
+  return null;
+}
+
+export async function receiptFile(f: File) {
+  if (f.size > MAX_RECEIPT_MB * 1024 * 1024) return { error: `${f.name} is larger than ${MAX_RECEIPT_MB} MB.` };
+  const data = new Uint8Array(await f.arrayBuffer()), mime = sniff(data);
+  if (!mime) return { error: `${f.name} is not a photo (JPG, PNG, WebP) or PDF. Save it in one of these formats and try again.` };
+  return { fileName: f.name.slice(-150) || "receipt", mime, size: data.length, hash: createHash("sha256").update(data).digest("hex"), data };
+}
