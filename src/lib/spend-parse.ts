@@ -1,0 +1,165 @@
+// Reads purchase lists exported from other systems: finds the columns, numbers and dates, whatever the language or format.
+
+export const FIELDS = [
+  { key: "supplier", label: "Supplier", required: true },
+  { key: "date", label: "Date", required: true },
+  { key: "amount", label: "Amount without VAT", required: true },
+  { key: "currency", label: "Currency", required: true },
+  { key: "supplierNumber", label: "Supplier number", required: false },
+  { key: "country", label: "Supplier country", required: false },
+  { key: "category", label: "Category", required: false },
+  { key: "description", label: "Description", required: false },
+  { key: "itemNo", label: "Item number", required: false },
+  { key: "materialGroup", label: "Material group", required: false },
+  { key: "quantity", label: "Quantity", required: false },
+  { key: "glCode", label: "GL account", required: false },
+  { key: "costCentre", label: "Cost centre", required: false },
+  { key: "department", label: "Department", required: false },
+  { key: "invoiceNo", label: "Invoice number", required: false },
+  { key: "poNo", label: "PO number", required: false },
+] as const;
+export type Field = (typeof FIELDS)[number]["key"];
+export type Columns = Partial<Record<Field, number>>;
+
+// Headings people use, in English, German and Turkish; compared without spaces, signs and accents.
+const NAMES: Record<Field, string> = {
+  supplier: "supplier suppliername vendor vendorname nameofsupplier nameofvendor creditor creditorname company lieferant lieferantenname kreditor tedarikci tedarikciadi tedarikciunvani satici cari cariadi cariunvan unvan firma firmaadi name1 name",
+  date: "date invoicedate postingdate purchasedate orderdate documentdate bookingdate datum rechnungsdatum buchungsdatum belegdatum bestelldatum tarih faturatarihi siparistarihi kayittarihi",
+  amount: "amountwithoutvat amountexcludingvat amountexclvat amountexvat netamount netvalue netvalueamount amountnet net nettotal nettobetrag nettowert netto nettutar kdvharictutar kdvsiztutar matrah amount value total spend betrag wert tutar toplam toplamtutar",
+  currency: "currency currencycode curr ccy crcy waehrung wahrung wrg parabirimi doviz dovizcinsi dovizkodu kur",
+  supplierNumber: "suppliernumber supplierno supplierid suppliercode vendornumber vendorno vendorid vendorcode vendor# erpnumber erpsuppliernumber lieferantennummer lieferantennr kreditornummer tedarikcino tedarikcikodu carikod carikodu saticikodu",
+  country: "country countrycode suppliercountry vendorcountry land ulke ulkekodu",
+  category: "category categorycode categoryname commodity spendcategory purchasingcategory kategorie warenkategorie kategori kategoriadi",
+  description: "description text itemdescription itemtext linedescription details shorttext materialdescription bezeichnung beschreibung kurztext aciklama tanim malzemeaciklamasi urunadi stokadi",
+  itemNo: "itemno itemnumber item itemcode material materialnumber materialno sku partnumber partno article articleno artikelnummer artikelnr materialnummer malzemeno malzemekodu stokkodu urunkodu",
+  materialGroup: "materialgroup matlgroup itemgroup productgroup warengruppe materialgruppe malzemegrubu stokgrubu urungrubu",
+  quantity: "quantity qty quantityordered menge anzahl miktar adet",
+  glCode: "glaccount gl glcode glaccountcode generalledgeraccount ledgeraccount accountcode account nominalcode sachkonto konto hesap hesapkodu muhasebekodu",
+  costCentre: "costcentre costcenter costcentrecode costcentercode cc kostenstelle masrafmerkezi masrafyeri",
+  department: "department dept businessunit abteilung departman bolum birim",
+  invoiceNo: "invoicenumber invoiceno invoice documentnumber documentno rechnungsnummer rechnungsnr belegnummer faturano faturanumarasi belgeno",
+  poNo: "ponumber pono po purchaseorder purchaseordernumber purchaseorderno purchasingdocument ordernumber orderno bestellnummer bestellung siparisno siparisnumarasi",
+};
+const LOOKUP = new Map<string, Field>();
+for (const [f, names] of Object.entries(NAMES)) for (const n of names.split(" ")) if (!LOOKUP.has(n)) LOOKUP.set(n, f as Field);
+
+// Lower case without accents: "Tedarikçi" → "tedarikci", "Größe" → "grosse".
+export const plain = (s: string) =>
+  s.replace(/[İIı]/g, "i").toLowerCase().replace(/ß/g, "ss").replace(/ø/g, "o").replace(/ł/g, "l").replace(/æ/g, "ae").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+const heading = (s: string) => plain(s).replace(/\(.*?\)/g, "").replace(/[^a-z0-9#]/g, "");
+
+// The heading row is the one among the first rows with the most names we know.
+export function findColumns(rows: string[][]): { headerRow: number; columns: Columns } {
+  let best = { headerRow: 0, columns: {} as Columns, n: 0 };
+  rows.slice(0, 15).forEach((r, headerRow) => {
+    const columns: Columns = {}, rank: Partial<Record<Field, number>> = {};
+    r.forEach((cell, i) => {
+      const h = heading(cell), f = LOOKUP.get(h);
+      if (!f) return;
+      const pos = NAMES[f].split(" ").indexOf(h); // "Net amount" wins over "Total" when a file has both
+      if (columns[f] === undefined || pos < rank[f]!) { columns[f] = i; rank[f] = pos; }
+    });
+    const n = Object.keys(columns).length;
+    if (n > best.n) best = { headerRow, columns, n };
+  });
+  return { headerRow: best.headerRow, columns: best.columns };
+}
+
+// ---- Numbers ----
+// Decides from the whole column whether "." or "," marks the decimals.
+export function decimalSign(values: string[], isCsv: boolean): "." | "," {
+  let dot = 0, comma = 0, threeDot = 0, threeComma = 0;
+  for (const raw of values) {
+    const v = raw.replace(/[^\d.,]/g, "");
+    const d = v.lastIndexOf("."), c = v.lastIndexOf(",");
+    if (d < 0 && c < 0) continue;
+    if (d >= 0 && c >= 0) { if (d > c) dot++; else comma++; continue; }
+    const sign = d >= 0 ? "." : ",", parts = v.split(sign);
+    if (parts.length > 2) { if (sign === ".") comma++; else dot++; } // 1.234.567
+    else if (parts[1].length !== 3 || parts[0] === "0" || parts[0].length > 3) { if (sign === ".") dot++; else comma++; }
+    else if (sign === ".") threeDot++; else threeComma++;
+  }
+  if (dot !== comma) return dot > comma ? "." : ",";
+  // Only values like "1.234": thousands in a text file, decimals in a real Excel number.
+  if (threeDot && !threeComma) return isCsv ? "," : ".";
+  return ".";
+}
+export function readNumber(raw: string, decimal: "." | ","): number | null {
+  let v = raw.trim();
+  if (!v) return null;
+  if (/^-?\d+(\.\d+)?e[+-]?\d+$/i.test(v)) return Number(v);
+  const negative = /^\(.*\)$/.test(v) || /^[^\d]*-/.test(v) || /-$/.test(v);
+  v = v.replace(/[()\s\u00a0'’+-]/g, "").replace(/^[^\d.,]+|[^\d.,]+$/g, "");
+  if (!/^[\d.,]*\d[\d.,]*$/.test(v)) return null;
+  const other = decimal === "." ? "," : ".";
+  v = v.split(other).join("");
+  if (v.split(decimal).length > 2) return null;
+  const n = Number(v.replace(decimal, "."));
+  return Number.isFinite(n) ? (negative ? -n : n) : null;
+}
+
+// ---- Dates ----
+export type DayOrder = "dmy" | "mdy";
+export function dayOrder(values: string[], fallback: DayOrder): DayOrder {
+  for (const v of values) {
+    const m = v.trim().match(/^(\d{1,2})[./-](\d{1,2})[./-]\d{2,4}\b/);
+    if (m && +m[1] > 12) return "dmy";
+    if (m && +m[2] > 12) return "mdy";
+  }
+  return fallback;
+}
+const utc = (y: number, m: number, d: number) => {
+  const t = new Date(Date.UTC(y, m - 1, d));
+  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d ? t : null;
+};
+export function readDate(raw: string, order: DayOrder): Date | null {
+  const v = raw.trim();
+  let m = v.match(/^(\d{4})[-./](\d{1,2})[-./](\d{1,2})(?:\D|$)/) ?? v.match(/^(\d{4})(\d{2})(\d{2})$/);
+  if (m) return utc(+m[1], +m[2], +m[3]);
+  if (/^\d{5}(\.\d+)?$/.test(v)) return new Date(Date.UTC(1899, 11, 30) + Math.floor(Number(v)) * 86_400_000); // Excel's own date number
+  m = v.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4}|\d{2})(?:\D|$)/);
+  if (m) {
+    const y = m[3].length === 2 ? 2000 + +m[3] : +m[3];
+    // A dot is never used for month-first dates.
+    return order === "mdy" && !v.includes(".") ? utc(y, +m[1], +m[2]) : utc(y, +m[2], +m[1]);
+  }
+  if (!/[a-z]/i.test(v) || !/\d{4}/.test(v)) return null;
+  const d = new Date(v); // "3 Jan 2025"
+  return Number.isNaN(d.getTime()) ? null : utc(d.getFullYear(), d.getMonth() + 1, d.getDate());
+}
+
+const CURRENCY_WORDS: Record<string, string> = { "€": "EUR", EURO: "EUR", EUROS: "EUR", $: "USD", US$: "USD", DOLLAR: "USD", USDOLLAR: "USD", "£": "GBP", POUND: "GBP", STG: "GBP", "₺": "TRY", TL: "TRY", TRL: "TRY", LIRA: "TRY", RMB: "CNY" };
+export const readCurrency = (raw: string) => { const v = raw.trim().toUpperCase().replace(/[\s.]/g, ""); return CURRENCY_WORDS[v] ?? v; };
+
+// ---- Supplier names ----
+const LEGAL = new Set("ltd limited gmbh mbh ag kg kgaa ohg ug inc incorporated llc llp lp plc corp corporation co company bv nv sa sas sarl srl spa ab as oy aps sp zoo z o a s ltdsti sti san tic ve ticaret sanayi anonim sirketi limitedsirketi the und and".split(" "));
+export const aliasKey = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ").slice(0, 200);
+export function nameKey(s: string) {
+  const words = plain(s).replace(/&/g, " and ").replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(" ");
+  const core = words.filter((w) => !LEGAL.has(w));
+  return (core.length ? core : words).join(" ");
+}
+const pairs = (s: string) => { const t = s.replace(/ /g, ""), out = new Set<string>(); for (let i = 0; i < t.length - 1; i++) out.add(t.slice(i, i + 2)); return out; };
+
+// Finds the supplier with the most similar name. Only good matches are returned; the user always confirms them.
+export function nameMatcher(suppliers: { id: string; names: string[] }[]) {
+  const list = suppliers.flatMap((s) => s.names.map((n) => nameKey(n)).filter((k) => k.length > 1).map((key) => ({ id: s.id, key, pairs: pairs(key) })));
+  return (name: string): string | null => {
+    const key = nameKey(name), mine = pairs(key);
+    let best: { id: string; score: number } | null = null;
+    for (const s of list) {
+      let score: number;
+      if (s.key === key) score = 1;
+      else {
+        const small = Math.min(mine.size, s.pairs.size), big = Math.max(mine.size, s.pairs.size);
+        if (!small || small / big < 0.4) { if (!(small >= 4 && (s.key.startsWith(`${key} `) || key.startsWith(`${s.key} `)))) continue; }
+        let same = 0;
+        for (const p of mine) if (s.pairs.has(p)) same++;
+        score = (2 * same) / (mine.size + s.pairs.size);
+        if (small >= 4 && (s.key.startsWith(key) || key.startsWith(s.key))) score = Math.max(score, 0.8);
+      }
+      if (score >= 0.72 && (!best || score > best.score)) best = { id: s.id, score };
+    }
+    return best?.id ?? null;
+  };
+}

@@ -10,6 +10,8 @@ import { isPlatformAdmin } from "@/lib/platform";
 import { seatError } from "@/lib/subscription";
 import { audit } from "@/lib/audit";
 import { APP_URL, nameCase, sendMail } from "@/lib/email";
+import { ALL_COUNTRIES } from "@/lib/suppliers";
+import { readSheet } from "@/lib/sheet-import";
 
 async function requireAdmin() {
   const user = await requireUser();
@@ -25,12 +27,14 @@ const isUniqueError = (e: unknown) => typeof e === "object" && e !== null && "co
 const categorySchema = z.object({
   code: z.string().trim().min(1, "Code is required").max(20, "Code is at most 20 characters"),
   name: z.string().trim().min(2, "Name is required").max(100),
+  kind: z.enum(["DIRECT", "INDIRECT", ""]).catch("").transform((v) => v || null),
+  glCode: z.string().trim().max(20).catch("").transform((v) => v || null),
 });
 
 export async function saveCategory(formData: FormData) {
   const user = await requireAdmin();
   const path = "/settings/categories";
-  const parsed = categorySchema.safeParse({ code: formData.get("code"), name: formData.get("name") });
+  const parsed = categorySchema.safeParse({ code: formData.get("code"), name: formData.get("name"), kind: formData.get("kind") ?? "", glCode: formData.get("glCode") ?? "" });
   if (!parsed.success) return back(path, { error: parsed.error.issues[0].message });
   const id = String(formData.get("id") ?? "");
   const isActive = id ? formData.get("isActive") === "on" : true;
@@ -393,7 +397,7 @@ export async function addSuggestedCategories() {
     if (names.has(name.toLowerCase())) continue;
     while (codes.has(String(code))) code += 10;
     codes.add(String(code));
-    data.push({ tenantId: user.tenantId, code: String(code), name });
+    data.push({ tenantId: user.tenantId, code: String(code), name, kind: name === "Raw material" || name === "Label" ? ("DIRECT" as const) : ("INDIRECT" as const) });
   }
   if (data.length) await db.category.createMany({ data });
   await audit({ tenantId: user.tenantId, userId: user.id, action: "category.suggested_added", entityType: "Category", details: { count: data.length } });
@@ -535,4 +539,96 @@ export async function saveClauseTemplate(formData: FormData) {
   await audit({ tenantId: user.tenantId, userId: user.id, action: id ? "contract_template.updated" : "contract_template.created", entityType: "ContractTemplate", details: { name, clauses: chosen.length } });
   revalidatePath(path);
   back(path, { saved: name });
+}
+
+// ---------- GL accounts and cost centres ----------
+
+const codeSchema = z.object({
+  code: z.string().trim().min(1, "Code is required").max(20, "Code is at most 20 characters"),
+  name: z.string().trim().min(1, "Name is required").max(100, "Name is at most 100 characters"),
+});
+type CodeRow = z.infer<typeof codeSchema>;
+const CODES = {
+  gl: {
+    label: "GL account",
+    all: (companyId: string) => db.glAccount.findMany({ where: { companyId } }),
+    create: (tenantId: string, companyId: string, rows: CodeRow[]) => db.glAccount.createMany({ data: rows.map((r) => ({ ...r, tenantId, companyId })) }),
+    update: (companyId: string, id: string, data: Partial<CodeRow> & { isActive?: boolean }) => db.glAccount.updateMany({ where: { id, companyId }, data }),
+  },
+  cc: {
+    label: "cost centre",
+    all: (companyId: string) => db.costCentre.findMany({ where: { companyId } }),
+    create: (tenantId: string, companyId: string, rows: CodeRow[]) => db.costCentre.createMany({ data: rows.map((r) => ({ ...r, tenantId, companyId })) }),
+    update: (companyId: string, id: string, data: Partial<CodeRow> & { isActive?: boolean }) => db.costCentre.updateMany({ where: { id, companyId }, data }),
+  },
+};
+
+export async function codeAction(formData: FormData) {
+  const user = await requireAdmin();
+  const companyId = String(formData.get("companyId") ?? "");
+  const list = formData.get("list") === "cc" ? "cc" : "gl";
+  const back = (msg: Record<string, string>) => { revalidatePath("/settings/codes"); redirect(`/settings/codes?${new URLSearchParams({ company: companyId, list, ...msg })}`); };
+  if (!user.memberships.some((m) => m.companyId === companyId)) return back({ error: "Company not found." });
+  const kind = CODES[list], op = String(formData.get("op") ?? "");
+  const log = (action: string, details: Record<string, string | number | boolean>) => audit({ tenantId: user.tenantId, userId: user.id, action, entityType: list === "gl" ? "GlAccount" : "CostCentre", details });
+
+  if (op === "required") {
+    const required = formData.get("required") === "on";
+    await db.company.update({ where: { id: companyId }, data: list === "gl" ? { glRequired: required } : { costCentreRequired: required } });
+    await log("codes.required_changed", { list, required });
+    return back({ saved: "the setting" });
+  }
+  if (op === "upload") {
+    const file = formData.get("file");
+    if (!(file instanceof File) || !file.size) return back({ error: "Choose an Excel or CSV file." });
+    if (file.size > 2 * 1024 * 1024) return back({ error: "The file is larger than 2 MB." });
+    if (!/\.(xlsx|csv|txt)$/i.test(file.name)) return back({ error: "Please use an .xlsx or .csv file. In Excel choose File → Save as." });
+    let sheet: string[][];
+    try { sheet = await readSheet(file); } catch { return back({ error: "The file could not be read. Save it again as .xlsx or .csv." }); }
+    const rows = new Map<string, CodeRow>();
+    for (const [i, r] of sheet.entries()) {
+      const code = (r[0] ?? "").trim(), name = (r[1] ?? "").trim();
+      if (!code && !name) continue;
+      if (i === 0 && !/\d/.test(code)) continue; // the heading row
+      const p = codeSchema.safeParse({ code, name: name || code });
+      if (!p.success) return back({ error: `Row ${i + 1}: ${p.error.issues[0].message}. Nothing was saved.` });
+      rows.set(p.data.code.toLowerCase(), p.data);
+    }
+    if (!rows.size) return back({ error: "No codes found. Put the code in the first column and the name in the second." });
+    if (rows.size > 5000) return back({ error: "Please upload at most 5,000 codes." });
+    const existing = new Map((await kind.all(companyId)).map((x) => [x.code.toLowerCase(), x]));
+    const fresh = [...rows].filter(([k]) => !existing.has(k)).map(([, v]) => v);
+    const renamed = [...rows].filter(([k, v]) => existing.has(k) && existing.get(k)!.name !== v.name);
+    if (fresh.length) await kind.create(user.tenantId, companyId, fresh);
+    for (const [k, v] of renamed) await kind.update(companyId, existing.get(k)!.id, { name: v.name });
+    await log("codes.uploaded", { added: fresh.length, renamed: renamed.length });
+    return back({ saved: `${fresh.length} new and ${renamed.length} renamed` });
+  }
+  const parsed = codeSchema.safeParse({ code: formData.get("code"), name: formData.get("name") });
+  if (!parsed.success) return back({ error: parsed.error.issues[0].message });
+  const id = String(formData.get("id") ?? "");
+  try {
+    if (id) await kind.update(companyId, id, { ...parsed.data, isActive: formData.get("isActive") === "on" });
+    else await kind.create(user.tenantId, companyId, [parsed.data]);
+  } catch (e) {
+    if (isUniqueError(e)) return back({ error: `Code "${parsed.data.code}" is already used.` });
+    throw e;
+  }
+  await log(id ? "codes.updated" : "codes.created", parsed.data);
+  return back({ saved: parsed.data.code });
+}
+
+// ---------- Spend analysis ----------
+
+export async function saveSpendSettings(formData: FormData) {
+  const user = await requireAdmin();
+  const path = "/settings/spend";
+  const bands = [...new Set(formData.getAll("band").map((v) => Number(v)).filter((n) => Number.isFinite(n) && n >= 1 && n <= 2_000_000_000).map(Math.round))].sort((a, b) => a - b);
+  if (!bands.length) return back(path, { error: "Enter at least one limit for the supplier size groups." });
+  const known = new Set(ALL_COUNTRIES.map((c) => c.code));
+  const lowCostCountries = formData.getAll("country").map(String).filter((c) => known.has(c));
+  await db.tenant.update({ where: { id: user.tenantId }, data: { spendBands: bands, lowCostCountries } });
+  await audit({ tenantId: user.tenantId, userId: user.id, action: "spend.settings_changed", entityType: "Tenant", details: { bands, lowCostCountries } });
+  revalidatePath(path);
+  back(path, { saved: "the settings" });
 }

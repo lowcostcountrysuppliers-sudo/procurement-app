@@ -13,7 +13,7 @@ export default async function EditPoPage({ params }: { params: Promise<{ id: str
   if (!po) notFound();
   if (!hasPermission(user, "po.manage", po.companyId)) return <p className="text-slate-600">You do not have permission to edit this PO.</p>;
   if (po.status !== "DRAFT" && po.status !== "REJECTED") redirect(`/purchase-orders/${id}`);
-  const data = await poFormData(user, { paymentTermId: po.paymentTermId });
+  const data = await poFormData(user, { paymentTermId: po.paymentTermId, glAccountIds: po.lines.flatMap((l) => l.glAccountId ?? []), costCentreIds: po.lines.flatMap((l) => l.costCentreId ?? []) });
   const str = (v: unknown) => (v == null ? "" : v instanceof Date ? formatDate(v) : String(v));
   const header = Object.fromEntries(
     ["id", "companyId", "supplierId", "currencyCode", "orderDate", "quoteNo", "quoteDate", "ackDueDate", "shipTo", "incoterm", "incotermPlace",
@@ -24,7 +24,7 @@ export default async function EditPoPage({ params }: { params: Promise<{ id: str
     lineNo: String(l.lineNo), itemNo: str(l.itemNo), itemRevision: str(l.itemRevision), description: l.description, supplierPartNo: str(l.supplierPartNo),
     categoryId: str(l.categoryId), drawingRefs: str(l.drawingRefs), material: str(l.material), quantity: String(Number(l.quantity)), uom: l.uom,
     unitPrice: String(Number(l.unitPrice)), taxCodeId: str(l.taxCodeId), unitWeightKg: l.unitWeightKg == null ? "" : String(Number(l.unitWeightKg)),
-    dueDate: str(l.dueDate), projectNo: str(l.projectNo),
+    dueDate: str(l.dueDate), projectNo: str(l.projectNo), glAccountId: str(l.glAccountId), costCentreId: str(l.costCentreId),
   }));
   return (
     <div className="max-w-5xl space-y-4">

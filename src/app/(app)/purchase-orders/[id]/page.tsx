@@ -42,6 +42,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
     db.auditLog.findMany({ where: { tenantId: user.tenantId, entityType: "PurchaseOrder", entityId: id }, orderBy: { createdAt: "desc" }, take: 30 }),
     po.approvedById ? db.user.findUnique({ where: { id: po.approvedById }, select: { name: true } }) : null,
   ]);
+  const lineInfo = await db.purchaseOrderLine.findMany({ where: { poId: id }, orderBy: { lineNo: "asc" }, select: { id: true, lineNo: true, itemNo: true, description: true, quantity: true, uom: true, dueDate: true, deliveredOn: true, category: { select: { name: true } }, glAccount: { select: { code: true, name: true } }, costCentre: { select: { code: true, name: true } } } });
   const h = await headers();
   const origin = `${h.get("x-forwarded-proto") ?? "http"}://${h.get("host")}`;
   const ackUrl = po.ackToken ? `${origin}/ack/${po.ackToken}` : null;
@@ -83,7 +84,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
           : po.status === "PENDING_APPROVAL" ? (decide ? "Your approval is needed." : `Waiting for approval${active[0] ? ` by ${active[0].label}` : ""}.`)
           : po.status === "APPROVED" ? (manage ? "Approved. Send it to the supplier." : "Approved, waiting to be sent to the supplier.")
           : po.status === "SENT" ? `Waiting for the supplier to confirm${po.ackDueDate ? ` by ${formatDate(po.ackDueDate)}` : ""}.`
-          : po.status === "ACKNOWLEDGED" ? "Confirmed by the supplier. Close it when everything is delivered." : null;
+          : po.status === "ACKNOWLEDGED" ? "Confirmed by the supplier. Enter the delivery dates below when the goods arrive, then close it." : null;
         return next ? <div className="rounded-2xl border border-blue-100 bg-gradient-to-r from-blue-50 to-indigo-50 px-5 py-3 text-sm text-slate-800"><span className="mr-2 font-semibold text-blue-800">Next step</span>{next}</div> : null;
       })()}
 
@@ -150,6 +151,8 @@ export default async function PoPage({ params, searchParams }: { params: Promise
 
       <div className="overflow-x-auto rounded-xl border border-slate-200 shadow-sm"><PoDocument doc={doc} /></div>
 
+      <LineDetails id={id} lines={lineInfo} sent={["SENT", "ACKNOWLEDGED", "CLOSED"].includes(po.status)} manage={manage} />
+
       <section className="rounded-xl border border-slate-200 bg-white p-4 text-sm">
         <h2 className="font-semibold text-slate-900">Attachments</h2>
         <ul className="mt-2 divide-y divide-slate-100">
@@ -180,12 +183,64 @@ export default async function PoPage({ params, searchParams }: { params: Promise
         <ul className="mt-2 divide-y divide-slate-100">
           {history.map((x) => (
             <li key={x.id} className="flex justify-between py-1.5">
-              <span className="text-slate-700">{x.action.replace("po.", "").replace("_", " ")}{(x.details as { version?: number } | null)?.version ? ` (v${(x.details as { version: number }).version})` : ""}</span>
+              <span className="text-slate-700">{x.action.replace("po.", "").replaceAll("_", " ")}{(x.details as { version?: number } | null)?.version ? ` (v${(x.details as { version: number }).version})` : ""}</span>
               <span className="text-slate-500">{x.createdAt.toISOString().slice(0, 16).replace("T", " ")} UTC</span>
             </li>
           ))}
         </ul>
       </section>
     </div>
+  );
+}
+
+type LineInfo = {
+  id: string; lineNo: number; itemNo: string | null; description: string; quantity: unknown; uom: string; dueDate: Date | null; deliveredOn: Date | null;
+  category: { name: string } | null; glAccount: { code: string; name: string } | null; costCentre: { code: string; name: string } | null;
+};
+
+// Codes and delivery dates of the lines. Only for the buyer's company, never on the supplier's copy.
+function LineDetails({ id, lines, sent, manage }: { id: string; lines: LineInfo[]; sent: boolean; manage: boolean }) {
+  const codes = lines.some((l) => l.category || l.glAccount || l.costCentre);
+  if (!sent && !codes) return null;
+  const today = formatDate(new Date());
+  const edit = sent && manage;
+  const table = (
+    <div className="mt-2 overflow-x-auto">
+      <table className="w-full text-left">
+        <thead className="text-xs text-slate-500"><tr>{["Line", "Item", "Quantity", ...(codes ? ["Category", "GL account", "Cost centre"] : []), "Agreed date", ...(sent ? ["Delivered on", ""] : [])].map((x, i) => <th key={i} className="whitespace-nowrap py-2 pr-4 font-medium">{x}</th>)}</tr></thead>
+        <tbody className="divide-y divide-slate-100">
+          {lines.map((l) => {
+            const late = l.dueDate ? Math.round(((l.deliveredOn ?? new Date(today)).getTime() - l.dueDate.getTime()) / 86_400_000) : 0;
+            return (
+              <tr key={l.id}>
+                <td className="py-2 pr-4">{l.lineNo}</td>
+                <td className="py-2 pr-4">{[l.itemNo, l.description].filter(Boolean).join(" · ")}</td>
+                <td className="whitespace-nowrap py-2 pr-4">{Number(l.quantity).toLocaleString("en-GB")} {l.uom}</td>
+                {codes && <><td className="py-2 pr-4">{l.category?.name ?? "–"}</td><td className="py-2 pr-4">{l.glAccount ? `${l.glAccount.code} ${l.glAccount.name}` : "–"}</td><td className="py-2 pr-4">{l.costCentre ? `${l.costCentre.code} ${l.costCentre.name}` : "–"}</td></>}
+                <td className="whitespace-nowrap py-2 pr-4">{formatDate(l.dueDate) || "–"}</td>
+                {sent && <td className="whitespace-nowrap py-2 pr-4">{edit ? <input type="date" name={`d_${l.id}`} max={today} defaultValue={formatDate(l.deliveredOn)} aria-label={`Line ${l.lineNo} delivered on`} className="rounded-md border border-slate-300 px-2 py-1" /> : formatDate(l.deliveredOn) || "–"}</td>}
+                {sent && <td className="whitespace-nowrap py-2 text-xs font-medium">{l.deliveredOn ? (!l.dueDate ? <span className="text-green-700">Delivered</span> : late > 0 ? <span className="text-red-700">{late} day{late === 1 ? "" : "s"} late</span> : <span className="text-green-700">On time</span>) : late > 0 ? <span className="text-amber-700">Overdue {late} day{late === 1 ? "" : "s"}</span> : null}</td>}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+  return (
+    <section id="deliveries" className="rounded-xl border border-slate-200 bg-white p-4 text-sm">
+      <h2 className="font-semibold text-slate-900">{sent ? "Deliveries" : "Codes"}</h2>
+      <p className="text-xs text-slate-500">{edit ? "Enter the day each line had completely arrived. " : ""}Only your company sees this. It is not printed on the PO.</p>
+      {edit ? (
+        <form action={poAction}>
+          <input type="hidden" name="id" value={id} /><input type="hidden" name="op" value="deliver" />
+          {table}
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <SubmitButton className={btn}>Save delivery dates</SubmitButton>
+            {lines.some((l) => !l.deliveredOn) && lines.length > 1 && <SubmitButton name="all" value={today} className="text-sm text-blue-700 hover:underline">All open lines arrived today</SubmitButton>}
+          </div>
+        </form>
+      ) : table}
+    </section>
   );
 }
