@@ -47,7 +47,7 @@ const TONE = { red: "bg-red-50 text-red-700", amber: "bg-amber-100 text-amber-80
 export type Message = { icon: string; tone: keyof typeof TONE; big: string; text: string; link: string; href: string; on?: boolean };
 export function Messages({ items }: { items: Message[] }) {
   return (
-    <div className={`grid gap-3 sm:grid-cols-2 ${["", "lg:grid-cols-1", "lg:grid-cols-2", "lg:grid-cols-3"][items.length] ?? "lg:grid-cols-4"}`}>
+    <div className={`grid gap-3 sm:grid-cols-2 ${["", "lg:grid-cols-1", "lg:grid-cols-2", "lg:grid-cols-3", "lg:grid-cols-4", "lg:grid-cols-5"][items.length] ?? "lg:grid-cols-4"}`}>
       {items.map((m) => (
         <Link key={m.text} href={m.href} aria-current={m.on ? "true" : undefined} className={`flex flex-col items-start rounded-2xl border bg-white p-4 hover:border-blue-400 ${m.on ? "border-blue-600 ring-1 ring-blue-600" : "border-slate-200"}`}>
           <span aria-hidden className={`grid size-9 place-items-center rounded-lg text-lg font-bold ${TONE[m.tone]}`}>{m.icon}</span>

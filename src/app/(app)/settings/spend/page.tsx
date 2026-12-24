@@ -36,6 +36,15 @@ export default async function SpendSettingsPage({ searchParams }: { searchParams
           </div>
         </section>
         <section className="rounded-xl border border-slate-200 bg-white p-5 text-sm">
+          <h2 className="font-semibold text-slate-900">Estimates for opportunities</h2>
+          <p className="text-slate-600">The app uses these percentages to estimate possible savings. Use the results you usually get.</p>
+          <div className="mt-3 flex flex-wrap gap-6">
+            {([["contractSavingPct", "New contract with a supplier", user.tenant.contractSavingPct], ["bundleSavingPct", "Fewer suppliers in a category", user.tenant.bundleSavingPct]] as const).map(([name, label, value]) => (
+              <label key={name} className="text-slate-700">{label}<span className="mt-1 flex items-center gap-2"><input name={name} type="number" min="0" max="50" step="0.1" required defaultValue={Number(value)} className={`${cell} w-24`} /> % of the spend</span></label>
+            ))}
+          </div>
+        </section>
+        <section className="rounded-xl border border-slate-200 bg-white p-5 text-sm">
           <h2 className="font-semibold text-slate-900">Low cost countries</h2>
           <p className="text-slate-600">Tick the countries that count as low cost for your company.</p>
           {REGIONS.map((region) => {

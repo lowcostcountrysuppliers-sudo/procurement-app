@@ -44,13 +44,14 @@ export async function recentUserIds(tenantId?: string) {
   return new Set(rows.map((r) => r.userId));
 }
 
-// Bytes of uploaded files (PO attachments, contract versions and evaluation files) per customer.
+// Bytes of uploaded files (PO attachments, contract versions, evaluation files and proofs of savings) per customer.
 export async function storageByTenant() {
   const rows = await db.$queryRaw<{ tenantId: string; bytes: number }[]>`
     SELECT "tenantId", sum(size)::float8 AS bytes FROM (
       SELECT p."tenantId", a.size FROM "PoAttachment" a JOIN "PurchaseOrder" p ON p.id = a."poId"
       UNION ALL SELECT c."tenantId", coalesce(v.size, 0) FROM "ContractVersion" v JOIN "Contract" c ON c.id = v."contractId"
       UNION ALL SELECT e."tenantId", coalesce(s."fileSize", 0) FROM "EvaluationScore" s JOIN "SupplierEvaluation" e ON e.id = s."evaluationId"
+      UNION ALL SELECT v."tenantId", f.size FROM "SavingFile" f JOIN "Saving" v ON v.id = f."savingId"
     ) f GROUP BY 1`;
   return new Map(rows.map((r) => [r.tenantId, r.bytes]));
 }

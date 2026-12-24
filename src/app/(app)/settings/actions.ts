@@ -628,8 +628,11 @@ export async function saveSpendSettings(formData: FormData) {
   const known = new Set(ALL_COUNTRIES.map((c) => c.code));
   const lowCostCountries = formData.getAll("country").map(String).filter((c) => known.has(c));
   const spendCurrency = CURRENCIES.find((c) => c.code === formData.get("spendCurrency"))?.code ?? null;
-  await db.tenant.update({ where: { id: user.tenantId }, data: { spendBands: bands, lowCostCountries, spendCurrency } });
-  await audit({ tenantId: user.tenantId, userId: user.id, action: "spend.settings_changed", entityType: "Tenant", details: { bands, lowCostCountries, spendCurrency } });
+  const pct = (name: string) => Number(formData.get(name));
+  const contractSavingPct = pct("contractSavingPct"), bundleSavingPct = pct("bundleSavingPct");
+  if ([contractSavingPct, bundleSavingPct].some((n) => !(n >= 0 && n <= 50))) return back(path, { error: "The estimates for savings must be between 0 and 50 %." });
+  await db.tenant.update({ where: { id: user.tenantId }, data: { spendBands: bands, lowCostCountries, spendCurrency, contractSavingPct, bundleSavingPct } });
+  await audit({ tenantId: user.tenantId, userId: user.id, action: "spend.settings_changed", entityType: "Tenant", details: { bands, lowCostCountries, spendCurrency, contractSavingPct, bundleSavingPct } });
   revalidatePath(path);
   revalidatePath("/spend", "layout");
   back(path, { saved: "the settings" });
