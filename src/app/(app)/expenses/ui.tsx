@@ -50,8 +50,8 @@ export function Tile({ label, value, note, href }: { label: string; value: strin
 }
 
 // Shows the photo or PDF of a receipt beside the numbers.
-export function Receipt({ id, mime, fileName, tall }: { id: string; mime: string; fileName: string; tall?: boolean }) {
-  const src = `/expenses/${id}/receipt`;
+export function Receipt({ id, mime, fileName, size, tall }: { id: string; mime: string; fileName: string; size: number; tall?: boolean }) {
+  const src = `/expenses/${id}/receipt?v=${size}`; // a new address when the picture was turned, so the browser does not show the old one
   return (
     <figure className="space-y-2">
       {mime === "application/pdf"

@@ -113,7 +113,7 @@ export default async function ClaimPage({ params, searchParams }: { params: Prom
             {!c.expenses.length && <li className="px-4 py-8 text-center text-sm text-slate-500">This claim has no expenses any more.</li>}
           </ul>
         </section>
-        {show?.file && <aside className={`${card} h-fit lg:sticky lg:top-4`}><p className="mb-2 text-sm font-medium text-slate-900">{describe(show)}</p><Receipt id={show.id} mime={show.file.mime} fileName={show.file.fileName} tall /></aside>}
+        {show?.file && <aside className={`${card} h-fit lg:sticky lg:top-4`}><p className="mb-2 text-sm font-medium text-slate-900">{describe(show)}</p><Receipt id={show.id} mime={show.file.mime} fileName={show.file.fileName} size={show.file.size} tall /></aside>}
       </div>
 
       {tasks.length > 0 && !draft && <ApprovalStepper tasks={tasks} names={names} waitingFor={waiting?.users.map((u) => u.name)} />}

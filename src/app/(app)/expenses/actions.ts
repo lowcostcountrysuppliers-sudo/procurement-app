@@ -14,7 +14,7 @@ import { cents, longDate, plural, readVat, sum } from "@/lib/expense-rules";
 import { formatMoney } from "@/lib/po";
 import { CURRENCIES } from "@/lib/reference-data";
 import { readReceipt, startReading } from "@/lib/receipt-ai";
-import { receiptFile } from "@/lib/receipt-file";
+import { receiptFile, turnReceipt } from "@/lib/receipt-file";
 
 const text = (fd: FormData, k: string, max = 500) => String(fd.get(k) ?? "").trim().slice(0, max) || null;
 const number = (fd: FormData, k: string) => { const v = String(fd.get(k) ?? "").trim().replace(",", "."); return v === "" ? null : Number(v); };
@@ -116,6 +116,12 @@ export async function expenseAction(fd: FormData) {
     await db.expense.update({ where: { id }, data: { reading: "NONE", unsure: [] } });
     refresh();
     return go(`/expenses/${id}`, { msg: "Receipt removed." });
+  }
+  if (op === "turn" && e.file) {
+    const file = await db.expenseFile.findUnique({ where: { expenseId: id } }), turned = file && (await turnReceipt(file, 90, true));
+    if (!turned) return go(`/expenses/${id}`, { error: "This file cannot be turned." });
+    await db.expenseFile.update({ where: { expenseId: id }, data: turned });
+    return refresh(); // no redirect, so what the person typed stays
   }
   if (op === "read_again" && e.file && !e.claimId && (await startReading(access.companyId))) {
     await db.expense.update({ where: { id }, data: { reading: "READING" } });
