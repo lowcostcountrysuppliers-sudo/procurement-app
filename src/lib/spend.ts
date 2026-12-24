@@ -155,6 +155,13 @@ export function sumBy<K>(lines: SpendLine[], key: (l: SpendLine) => K) {
   for (const l of lines) { const k = key(l); m.set(k, (m.get(k) ?? 0) + l.value); }
   return m;
 }
+// How many of the largest suppliers together make 80% of the spend. The values are sorted, largest first.
+export function countFor80(values: number[]) {
+  const sum = values.reduce((a, b) => a + Math.max(0, b), 0);
+  let run = 0;
+  for (let i = 0; i < values.length; i++) if ((run += Math.max(0, values[i])) >= sum * 0.8) return i + 1;
+  return values.length;
+}
 export const total = (lines: SpendLine[]) => lines.reduce((s, l) => s + l.value, 0);
 
 const matches = (s: Spend, f: SpendFilter) => {
