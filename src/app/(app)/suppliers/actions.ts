@@ -185,6 +185,8 @@ export async function changeSupplierStatus(formData: FormData) {
   if (op === "delete") {
     const pos = await db.purchaseOrder.count({ where: { supplierId: id } });
     if (pos) return back(`error=${encodeURIComponent(`${s.name} has ${pos} purchase order(s), so it cannot be deleted. Deactivate it instead: it stays in the history but cannot be chosen on new POs.`)}`);
+    const evaluations = (await db.supplierEvaluation.count({ where: { supplierId: id } })) + (await db.questionnaireRequest.count({ where: { supplierId: id } })) + (await db.improvementAction.count({ where: { supplierId: id } }));
+    if (evaluations) return back(`error=${encodeURIComponent(`${s.name} has evaluations, questionnaires or improvement actions, so it cannot be deleted. Deactivate it instead: it stays in the history but cannot be chosen on new POs.`)}`);
     await db.supplier.delete({ where: { id } });
     await audit({ tenantId: user.tenantId, userId: user.id, action: "supplier.deleted", entityType: "Supplier", entityId: id, details: { name: s.name, number: s.number } });
     revalidatePath("/suppliers");

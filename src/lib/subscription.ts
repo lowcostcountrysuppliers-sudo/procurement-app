@@ -1,15 +1,10 @@
 import "server-only";
 import { db } from "@/lib/db";
+import { addMonths, today } from "@/lib/dates";
+
+export { addMonths, today };
 
 const DAY = 86_400_000;
-export const today = () => { const n = new Date(); return new Date(Date.UTC(n.getUTCFullYear(), n.getUTCMonth(), n.getUTCDate())); };
-
-// Same day n months later, or the last day of that month (31 Jan + 1 month = 28 Feb).
-export function addMonths(d: Date, n: number) {
-  const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + n + 1, 0)).getUTCDate();
-  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + n, Math.min(d.getUTCDate(), last)));
-}
-
 // The platform owner's login emails come from the server's .env file, so no customer admin can grant this access.
 export const platformEmails = () => (process.env.PLATFORM_ADMIN_EMAILS ?? "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
 // Where the owner reads notices about customers and gets their replies; the login emails unless another address is set.

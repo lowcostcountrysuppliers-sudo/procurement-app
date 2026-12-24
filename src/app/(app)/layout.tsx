@@ -6,12 +6,14 @@ import { logout } from "../(auth)/actions";
 import { isPlatformAdmin } from "@/lib/platform";
 import { lockDate, subscriptionState } from "@/lib/subscription";
 import { canViewPOs, formatDate } from "@/lib/po";
+import { canViewEvaluations } from "@/lib/evaluations";
 import type { CurrentUser } from "@/lib/auth";
 
 // Each menu item is shown only to users whose role allows it. Modules not built yet are shown (greyed) to admins only.
-const NAV: { href: string; label: string; soon?: boolean; show: (u: CurrentUser) => boolean }[] = [
+const NAV: { href: string; label: string; soon?: boolean; show: (u: CurrentUser) => boolean | Promise<boolean> }[] = [
   { href: "/dashboard", label: "Dashboard", show: () => true },
   { href: "/suppliers", label: "Supplier Master", show: (u) => hasPermission(u, "supplier.manage") },
+  { href: "/evaluations", label: "Vendor evaluation", show: canViewEvaluations },
   { href: "/purchase-orders", label: "Purchase orders", show: canViewPOs },
   { href: "/approvals", label: "Approvals", show: (u) => hasPermission(u, "approval.decide") || hasPermission(u, "finance.export") },
   { href: "/contracts", label: "Contracts", show: canViewContracts },
@@ -23,6 +25,7 @@ const NAV: { href: string; label: string; soon?: boolean; show: (u: CurrentUser)
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await requireUser();
+  const shown = await Promise.all(NAV.map((item) => item.show(user)));
   // Company admins are told in good time that the trial or paid period is ending.
   const sub = subscriptionState(user.tenant, isPlatformAdmin(user));
   const what = sub.state === "TRIAL" ? "free trial" : "subscription";
@@ -38,7 +41,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           <p className="truncate text-xs text-slate-500">{user.tenant.name}</p>
         </div>
         <nav className="flex gap-1 overflow-x-auto px-3 pb-3 md:flex-col">
-          {NAV.filter((item) => item.show(user)).map((item) =>
+          {NAV.filter((_, i) => shown[i]).map((item) =>
             item.soon ? (
               <span key={item.label} className="cursor-default whitespace-nowrap rounded-md px-3 py-2 text-sm text-slate-400">
                 {item.label}<span className="ml-2 text-xs">soon</span>
