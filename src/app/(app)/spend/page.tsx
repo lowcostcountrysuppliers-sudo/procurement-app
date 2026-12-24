@@ -1,7 +1,9 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { requireUser, hasPermission } from "@/lib/auth";
 import { ALL_COUNTRIES } from "@/lib/suppliers";
 import { analyse, applyFilter, canManageSpend, canViewSpend, effectSum, filterQuery, loadSpend, sumBy, total, type SpendLine } from "@/lib/spend";
+import { canViewSavings } from "@/lib/savings";
 import { Concentration, Messages, Ring, Spark, SupplierMap, Treemap, Trend, type Cell, type Message } from "./charts";
 import { Filters, MONTHS, MissingRates, NoSpend, Notice, SpendHeader, card, change, money, percent, primary, secondary, short, unsortedCount } from "./ui";
 
@@ -9,6 +11,7 @@ const COUNTRY = new Map(ALL_COUNTRIES.map((c) => [c.code, c.name]));
 
 export default async function SpendPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const user = await requireUser();
+  if (!canViewSpend(user) && canViewSavings(user)) redirect("/spend/kpis");
   if (!canViewSpend(user)) return <p className="text-slate-600">You do not have access to Spend analysis.</p>;
   const manage = canManageSpend(user), f = await searchParams;
   const s = await loadSpend(user, f.in), r = applyFilter(s, f), a = await analyse(user, s, r, f);

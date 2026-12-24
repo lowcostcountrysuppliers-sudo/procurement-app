@@ -54,9 +54,11 @@ model Tenant {
   auditReminderDays Int     @default(30) // reminder this many days before a planned supplier audit (0 = off)
 
   // Spend analysis settings
-  lowCostCountries String[] @default(["AL", "AM", "AZ", "BA", "BD", "BG", "BY", "CN", "CZ", "EE", "GE", "HR", "HU", "ID", "IN", "KH", "KZ", "LA", "LK", "LT", "LV", "MD", "ME", "MK", "MM", "MN", "MY", "NP", "PH", "PK", "PL", "RO", "RS", "SI", "SK", "TH", "TR", "UA", "UZ", "VN", "XK"]) // ISO codes the admin counts as low cost
-  spendBands       Int[]    @default([1000, 10000, 50000]) // limits of the supplier size groups, per year, main currency
-  spendCurrency    String?  @db.Char(3) // currency of Spend analysis; empty = the company currency
+  lowCostCountries  String[] @default(["AL", "AM", "AZ", "BA", "BD", "BG", "BY", "CN", "CZ", "EE", "GE", "HR", "HU", "ID", "IN", "KH", "KZ", "LA", "LK", "LT", "LV", "MD", "ME", "MK", "MM", "MN", "MY", "NP", "PH", "PK", "PL", "RO", "RS", "SI", "SK", "TH", "TR", "UA", "UZ", "VN", "XK"]) // ISO codes the admin counts as low cost
+  spendBands        Int[]    @default([1000, 10000, 50000]) // limits of the supplier size groups, per year, main currency
+  spendCurrency     String?  @db.Char(3) // currency of Spend analysis; empty = the company currency
+  contractSavingPct Decimal  @default(3) @db.Decimal(4, 1) // estimated saving when a supplier gets a contract, % of the spend
+  bundleSavingPct   Decimal  @default(5) @db.Decimal(4, 1) // estimated saving with fewer suppliers in a category, % of the spend
 
   glAccounts      GlAccount[]
   spendImports    SpendImport[]
@@ -64,6 +66,8 @@ model Tenant {
   spendRows       SpendRow[]
   spendRules      SpendRule[]
   supplierAliases SupplierAlias[]
+  savings         Saving[]
+  savingTargets   SavingTarget[]
 
   evalCriteria          EvalCriterion[]
   supplierEvaluations   SupplierEvaluation[]
@@ -151,6 +155,7 @@ model Company {
   termsTemplates TermsTemplate[]
   approvalRules  ApprovalRule[]
   contracts      Contract[]
+  savings        Saving[]
 
   @@index([tenantId])
 }
@@ -174,6 +179,8 @@ model User {
   contractsOwned     Contract[]          @relation("contractOwner")
   contractsBusiness  Contract[]          @relation("contractBusinessOwner")
   improvementActions ImprovementAction[]
+  savings            Saving[]
+  savingTargets      SavingTarget[]
 
   @@index([tenantId])
 }
@@ -391,6 +398,7 @@ model Category {
   contracts  Contract[]
   spendRows  SpendRow[]
   spendRules SpendRule[]
+  savings    Saving[]
 
   @@unique([tenantId, code])
 }
@@ -452,6 +460,7 @@ model Supplier {
   questionnaireRequests QuestionnaireRequest[]
   spendRows             SpendRow[]
   aliases               SupplierAlias[]
+  savings               Saving[]
 
   @@unique([tenantId, number])
   @@index([tenantId, name])
@@ -1264,4 +1273,86 @@ model SupplierAlias {
   supplier Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
 
   @@unique([tenantId, name])
+}
+
+// ---- Savings ----
+
+enum SavingStep {
+  IDEA
+  IN_PROGRESS
+  AGREED
+  DONE
+  DROPPED
+}
+
+enum SavingType {
+  REDUCTION // the price is lower than before
+  AVOIDANCE // a price increase was stopped or made smaller
+  CASH // later payment: helps the bank balance, not the price
+}
+
+// One savings project of one person. The savings of a year are the ones that start in it.
+model Saving {
+  id           String     @id @default(cuid())
+  tenantId     String
+  companyId    String
+  ownerId      String
+  createdById  String
+  title        String
+  type         SavingType @default(REDUCTION)
+  step         SavingStep @default(IDEA)
+  supplierId   String?
+  categoryId   String?
+  itemNo       String?
+  currencyCode String     @db.Char(3)
+  oldPrice     Decimal?   @db.Decimal(18, 4) // for an avoided increase: the price the supplier asked for
+  newPrice     Decimal?   @db.Decimal(18, 4)
+  yearlyQty    Decimal?   @db.Decimal(18, 4)
+  expected     Decimal    @default(0) @db.Decimal(18, 2) // per year
+  achieved     Decimal?   @db.Decimal(18, 2) // entered by hand; empty = calculated from purchases
+  startsOn     DateTime?  @db.Date // purchases of the 12 months from this day count
+  sourceKey    String? // the opportunity it was started from
+  note         String?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  tenant   Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company  Company      @relation(fields: [companyId], references: [id])
+  owner    User         @relation(fields: [ownerId], references: [id])
+  supplier Supplier?    @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  category Category?    @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  files    SavingFile[]
+
+  @@index([tenantId, ownerId])
+}
+
+// Proof of a saving, for example the new price list.
+model SavingFile {
+  id           String   @id @default(cuid())
+  savingId     String
+  fileName     String
+  mime         String
+  size         Int
+  data         Bytes
+  uploadedById String
+  createdAt    DateTime @default(now())
+
+  saving Saving @relation(fields: [savingId], references: [id], onDelete: Cascade)
+
+  @@index([savingId])
+}
+
+model SavingTarget {
+  id           String  @id @default(cuid())
+  tenantId     String
+  userId       String
+  year         Int
+  amount       Decimal @db.Decimal(18, 2)
+  currencyCode String  @db.Char(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, year])
+  @@index([tenantId, year])
 }

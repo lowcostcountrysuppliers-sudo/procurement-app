@@ -11,7 +11,7 @@ export const secondary = "inline-flex items-center whitespace-nowrap rounded-lg 
 export const money = (v: number, currency: string) => new Intl.NumberFormat("en-GB", { style: "currency", currency, maximumFractionDigits: 0, minimumFractionDigits: 0 }).format(Math.round(v) || 0);
 // Large numbers are shortened (€34.3M); the exact number is in the hint.
 export const short = (v: number, currency: string) => (Math.abs(v) < 1e6 ? money(v, currency) : new Intl.NumberFormat("en-US", { style: "currency", currency, notation: "compact", minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(v));
-export const price = (v: number, currency: string) => new Intl.NumberFormat("en-GB", { style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(v);
+export const price = (v: number, currency: string) => new Intl.NumberFormat("en-GB", { style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: Math.abs(v) < 10 ? 4 : 2 }).format(v);
 export const percent = (v: number, of: number) => (of > 0 ? (v > 0 && v / of < 0.005 ? "<1%" : `${Math.round((v / of) * 100)}%`) : "–");
 
 export function change(now: number, before: number) {
@@ -24,11 +24,15 @@ const TABS = [
   { key: "overview", href: "/spend", label: "Overview" },
   { key: "analysis", href: "/spend/analysis", label: "Analysis" },
   { key: "items", href: "/spend/items", label: "Items and prices" },
+  { key: "opportunities", href: "/spend/opportunities", label: "Opportunities" },
+  { key: "savings", href: "/spend/savings", label: "Savings", all: true },
+  { key: "kpis", href: "/spend/kpis", label: "KPIs", all: true },
   { key: "sort", href: "/spend/sort", label: "To sort" },
   { key: "uploads", href: "/spend/upload", label: "Uploads", manage: true },
 ];
 
-export function SpendHeader({ active, manage, filter = {}, toSort, intro, s, path, keep = {}, children }: { s?: Spend; path?: string; keep?: Record<string, string>; active: string; manage: boolean; filter?: SpendFilter; toSort?: number; intro: string; children?: React.ReactNode }) {
+// full = false: managers and directors see only Savings and KPIs.
+export function SpendHeader({ full = true, active, manage, filter = {}, toSort, intro, s, path, keep = {}, children }: { s?: Spend; path?: string; keep?: Record<string, string>; full?: boolean; active: string; manage: boolean; filter?: SpendFilter; toSort?: number; intro: string; children?: React.ReactNode }) {
   const year = filterQuery({ year: filter.year, in: filter.in }), inOnly = filterQuery({ in: filter.in });
   const to = (code: string) => { const q = new URLSearchParams(filterQuery(filter, { in: code === s!.ownCurrency ? undefined : code })); for (const [k, v] of Object.entries(keep)) if (v) q.set(k, v); return `${path}${q.size ? `?${q}` : ""}`; };
   return (
@@ -45,8 +49,8 @@ export function SpendHeader({ active, manage, filter = {}, toSort, intro, s, pat
         </div>
       </div>
       <nav className="flex gap-1 overflow-x-auto overflow-y-hidden border-b border-slate-200">
-        {TABS.filter((t) => manage || !t.manage).map((t) => (
-          <Link key={t.key} href={`${t.href}${["overview", "analysis", "items"].includes(t.key) ? year : inOnly}`} aria-current={t.key === active ? "page" : undefined} className={`-mb-px whitespace-nowrap border-b-2 px-3 py-2.5 text-sm font-semibold ${t.key === active ? "border-blue-700 text-blue-700" : "border-transparent text-slate-600 hover:text-slate-900"}`}>
+        {TABS.filter((t) => (full ? manage || !t.manage : t.all)).map((t) => (
+          <Link key={t.key} href={`${t.href}${["overview", "analysis", "items", "opportunities"].includes(t.key) ? year : inOnly}`} aria-current={t.key === active ? "page" : undefined} className={`-mb-px whitespace-nowrap border-b-2 px-3 py-2.5 text-sm font-semibold ${t.key === active ? "border-blue-700 text-blue-700" : "border-transparent text-slate-600 hover:text-slate-900"}`}>
             {t.label}{t.key === "sort" && toSort ? <span className="ml-2 rounded-full bg-amber-500 px-1.5 text-xs text-white">{toSort}</span> : null}
           </Link>
         ))}
@@ -58,12 +62,12 @@ export function SpendHeader({ active, manage, filter = {}, toSort, intro, s, pat
 // Suppliers with purchases that have no category, over all years.
 export const unsortedCount = (s: Spend) => new Set(s.lines.filter((l) => !l.categoryId).map((l) => l.supplierId)).size;
 
-export function Filters({ s, r, f, path, search, buyers, keep = {} }: { keep?: Record<string, string>; s: Spend; r: ReturnType<typeof applyFilter>; f: SpendFilter; path: string; search?: boolean; buyers?: Map<string, string> }) {
+export function Filters({ s, r, f, path, search, buyers, keep = {}, oneYear }: { oneYear?: boolean; keep?: Record<string, string>; s: Spend; r: ReturnType<typeof applyFilter>; f: SpendFilter; path: string; search?: boolean; buyers?: Map<string, string> }) {
   const used = new Set(s.lines.map((l) => l.supplierId)), cats = new Set(s.lines.map((l) => l.categoryId));
   const ccs = [...new Set(s.lines.map((l) => l.costCentre).filter((x): x is string => !!x))].sort();
   const first = (label: string) => ({ value: "", label });
   const selects = [
-    { name: "year", label: "Year", value: r.all ? "all" : String(r.year), options: [...(r.years.length ? r.years : [r.year]).map((y) => ({ value: String(y), label: String(y) })), { value: "all", label: "All years" }] },
+    { name: "year", label: "Year", value: r.all ? "all" : String(r.year), options: [...(r.years.length ? r.years : [r.year]).map((y) => ({ value: String(y), label: String(y) })), ...(oneYear ? [] : [{ value: "all", label: "All years" }])] },
     { name: "kind", label: "Direct or indirect", value: f.kind ?? "", options: [first("Direct and indirect"), { value: "DIRECT", label: "Direct" }, { value: "INDIRECT", label: "Indirect" }] },
     { name: "category", label: "Category", value: f.category ?? "", options: [first("All categories"), ...s.categories.filter((c) => cats.has(c.id)).map((c) => ({ value: c.id, label: `${c.code} ${c.name}` })), ...(cats.has(null) ? [{ value: "none", label: "Not sorted yet" }] : [])] },
     { name: "supplier", label: "Supplier", value: f.supplier ?? "", options: [first("All suppliers"), ...(f.supplier?.includes(",") ? [{ value: f.supplier, label: "Selected suppliers" }] : []), ...s.suppliers.filter((x) => used.has(x.id)).sort((a, b) => a.name.localeCompare(b.name)).map((x) => ({ value: x.id, label: x.name }))] },

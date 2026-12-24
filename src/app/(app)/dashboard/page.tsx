@@ -18,6 +18,7 @@ const ACTION_LABEL: Record<string, string> = {
   "evaluation.started": "Supplier evaluations started", "evaluation.scored": "Supplier scores submitted", "evaluation.finished": "Supplier evaluation finished", "evaluation.sent_to_supplier": "Evaluation result sent to supplier",
   "questionnaire.sent": "Questionnaire sent to supplier", "questionnaire.answered": "Supplier answered a questionnaire", "improvement.created": "Improvement action added", "improvement.done": "Improvement action done", "user.login": "Signed in", "contract.signer_signed": "A signer signed a contract", "contract.sent_for_signature": "Contract sent for signature",
   "contract.shared": "Contract sent for review", "contract.terms_updated": "Contract variables updated", "contract.version_added": "New contract version", "contract.items_imported": "Contract items imported",
+  "saving.created": "Savings project added", "saving.updated": "Savings project changed", "saving.step": "Savings project moved", "saving.deleted": "Savings project deleted", "saving.targets_changed": "Savings targets changed",
 };
 
 export default async function DashboardPage() {

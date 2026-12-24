@@ -34,8 +34,8 @@ const DAY = 86_400_000;
 const NO_COVER = /\bnda\b|non.?disclosure|confidential|employment/i; // these contracts do not cover purchases
 
 // Every purchase of the customer: lines of sent POs and rows of saved files, in one list with one currency.
-export async function loadSpend(user: CurrentUser, shownIn?: string) {
-  const t = user.tenantId, companyIds = spendCompanyIds(user);
+export async function loadSpend(user: CurrentUser, shownIn?: string, companyIds = spendCompanyIds(user)) {
+  const t = user.tenantId;
   const scope = { tenantId: t, companyId: { in: companyIds } };
   const [companies, poLines, rows, rules, categories, suppliers, contracts, terms, users] = await Promise.all([
     db.company.findMany({ where: { id: { in: companyIds } }, select: { id: true, name: true, currencyCode: true }, orderBy: { createdAt: "asc" } }),
@@ -214,6 +214,9 @@ export function applyFilter(s: Spend, f: SpendFilter, now = new Date()) {
   return { lines, before, kept, elsewhere, years, year, all, running, label: all ? "all years" : String(year), beforeLabel: running ? `the same period in ${year - 1}` : String(year - 1) };
 }
 
+// An item number such as "Spare parts" is used for many different things.
+export const isGeneral = (ls: SpendLine[]) => new Set(ls.map((l) => l.description?.trim().toLowerCase() ?? "")).size > Math.max(2, ls.length * 0.3);
+
 // ---- Items: price history and number of suppliers ----
 export function itemStats(lines: SpendLine[], counts: (l: SpendLine) => boolean = () => true) {
   const by = new Map<string, SpendLine[]>();
@@ -223,7 +226,7 @@ export function itemStats(lines: SpendLine[], counts: (l: SpendLine) => boolean 
     // Prices are compared only within one supplier and one currency, so exchange rates never look like a price change.
     const series = new Map<string, SpendLine[]>();
     // A number such as "Spare parts" is used for many different things. Then only purchases with the same description are compared.
-    const texts = new Set(ls.map((l) => l.description?.trim().toLowerCase() ?? "")), general = texts.size > Math.max(2, ls.length * 0.3);
+    const general = isGeneral(ls);
     for (const l of ls) if (l.unitPrice && l.unitPrice > 0 && (l.quantity ?? 0) > 0) { const k = `${l.supplierId}|${l.currency}${general ? `|${l.description?.trim().toLowerCase() ?? ""}` : ""}`; if (!series.has(k)) series.set(k, []); series.get(k)!.push(l); }
     let change: { supplierId: string; currency: string; first: SpendLine; last: SpendLine; percent: number; prices: SpendLine[]; effect: number } | null = null;
     for (const p of series.values()) {
