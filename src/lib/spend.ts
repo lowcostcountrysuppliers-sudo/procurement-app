@@ -9,12 +9,12 @@ import { aliasKey, readTerm, spendCurrencyOf, termKey, termName } from "@/lib/sp
 import type { SpendRuleField } from "@/generated/prisma/client";
 
 const on = (u: CurrentUser) => moduleOn(u.tenant, "spend");
-// Company admins, buyers and finance see all spend. Only admins and buyers upload and sort.
+// Company admins and buyers see all spend, upload and sort.
 export const canManageSpend = (u: CurrentUser) => on(u) && hasPermission(u, "supplier.manage");
-export const canViewSpend = (u: CurrentUser) => canManageSpend(u) || (on(u) && hasPermission(u, "finance.export"));
+export const canViewSpend = (u: CurrentUser) => canManageSpend(u);
 
 export const spendCompanyIds = (u: CurrentUser) =>
-  [...new Set(u.memberships.filter((m) => hasPermission(u, "supplier.manage", m.companyId) || hasPermission(u, "finance.export", m.companyId)).map((m) => m.companyId))];
+  [...new Set(u.memberships.filter((m) => hasPermission(u, "supplier.manage", m.companyId)).map((m) => m.companyId))];
 
 export type SpendLine = {
   id: string; source: "po" | "file"; poId: string | null; poNo: string | null; invoiceNo: string | null; date: Date; companyId: string;

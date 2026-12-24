@@ -12,7 +12,7 @@ import { SettingsHeader, cell, saveBtn } from "../ui";
 
 const ROLE_HELP: Record<string, string> = {
   admin: "everything, including Settings", buyer: "suppliers and purchase orders", manager: "approves", director: "approves",
-  legal: "approves contracts", finance: "reports and exports", approver: "approves", requester: "raises requests", viewer: "read only",
+  legal: "approves contracts", finance: "expenses: approval, payment, settings", approver: "approves", requester: "raises requests", viewer: "read only",
 };
 
 export default async function UsersPage({ searchParams }: { searchParams: Promise<{ error?: string; saved?: string }> }) {

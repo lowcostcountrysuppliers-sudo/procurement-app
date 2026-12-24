@@ -38,19 +38,23 @@ export const canViewAllPOs = (u: CurrentUser) =>
 const onlyLegal = (u: CurrentUser) => u.memberships.length > 0 && u.memberships.every((m) => m.role.key === "legal");
 export const canViewPOs = (u: CurrentUser) =>
   canViewAllPOs(u) || (moduleOn(u.tenant, "purchase_orders") && hasPermission(u, "approval.decide") && !onlyLegal(u));
+// A step open to "any approver" belongs to everyone who may approve.
+export const anyApprover = (u: CurrentUser) => (hasPermission(u, "approval.decide") ? [{ userId: null, roleId: null }] : []);
+// Finance opens only the orders and contracts that an approval rule sends to Finance.
+export const approvesByRule = (u: CurrentUser) => hasPermission(u, "approval.decide") || hasPermission(u, "finance.export");
 // Orders whose approval workflow has (or had) a step for this user: by name, by role, or "any approver".
 export async function myApprovalPoIds(u: CurrentUser) {
   const { db } = await import("@/lib/db");
   const roleIds = u.memberships.map((m) => m.roleId);
   const tasks = await db.approvalTask.findMany({
-    where: { tenantId: u.tenantId, docType: "PURCHASE_ORDER", OR: [{ decidedById: u.id }, { userId: u.id }, { roleId: { in: roleIds } }, { userId: null, roleId: null }] },
+    where: { tenantId: u.tenantId, docType: "PURCHASE_ORDER", OR: [{ decidedById: u.id }, { userId: u.id }, { roleId: { in: roleIds } }, ...anyApprover(u)] },
     select: { docId: true },
   });
   return [...new Set(tasks.map((t) => t.docId))];
 }
 export async function canOpenPO(u: CurrentUser, poId: string) {
   if (canViewAllPOs(u)) return true;
-  if (!moduleOn(u.tenant, "purchase_orders") || !hasPermission(u, "approval.decide")) return false;
+  if (!moduleOn(u.tenant, "purchase_orders") || !approvesByRule(u)) return false;
   return (await myApprovalPoIds(u)).includes(poId);
 }
 

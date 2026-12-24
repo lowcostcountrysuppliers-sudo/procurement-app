@@ -7,7 +7,7 @@ import { canOpenSuppliers, requireUser, hasPermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { activeDeciders, activeStep, canDecide, latestRound } from "@/lib/approvals";
 import {
-  approvalReadiness, clauseTitles, CLAUSE_STATUS, asTermValues, canManageContracts, canViewContracts, contractVisibleWhere, CONTRACT_STAGES, CONTRACT_STATUS_LABEL, CONTRACT_STATUS_STYLE, daysUntil, noticeDeadline, termKey,
+  approvalReadiness, clauseTitles, CLAUSE_STATUS, asTermValues, canManageContracts, canViewContracts, canOpenContract, contractVisibleWhere, CONTRACT_STAGES, CONTRACT_STATUS_LABEL, CONTRACT_STATUS_STYLE, daysUntil, noticeDeadline, termKey,
 } from "@/lib/contracts";
 import { APP_URL } from "@/lib/email";
 import { formatDate, formatMoney } from "@/lib/po";
@@ -33,7 +33,7 @@ function Op({ id, op, label, cls = btn, hint }: { id: string; op: string; label:
 
 export default async function ContractPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ msg?: string; error?: string; tab?: string }> }) {
   const user = await requireUser();
-  if (!canViewContracts(user)) return <p className="text-slate-600">You do not have access to contracts.</p>;
+  if (!canOpenContract(user)) return <p className="text-slate-600">You do not have access to contracts.</p>;
   const { id } = await params;
   const sp = await searchParams;
   const c = await db.contract.findFirst({
@@ -103,7 +103,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
 
   return (
     <div className="max-w-6xl space-y-5">
-      <Link href="/contracts" className="text-sm text-blue-700 hover:underline">← Contracts</Link>
+      <Link href={canViewContracts(user) ? "/contracts" : "/approvals"} className="text-sm text-blue-700 hover:underline">← {canViewContracts(user) ? "Contracts" : "Approvals"}</Link>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex items-start gap-4">
           <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-blue-600 text-xl font-semibold text-white">{c.supplier.name.slice(0, 1).toUpperCase()}</div>

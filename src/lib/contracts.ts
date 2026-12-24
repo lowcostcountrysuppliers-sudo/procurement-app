@@ -3,7 +3,8 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { hasPermission, type CurrentUser } from "@/lib/auth";
 import type { ContractStatus, Prisma } from "@/generated/prisma/client";
-import { formatDate, formatMoney } from "@/lib/po";
+import { anyApprover, approvesByRule, formatDate, formatMoney } from "@/lib/po";
+import { moduleOn } from "@/lib/modules";
 
 export const CONTRACT_STATUSES = ["DRAFT", "NEGOTIATION", "AGREED", "PENDING_APPROVAL", "REJECTED", "APPROVED", "SIGNING", "ACTIVE", "ENDED", "TERMINATED"] as const;
 export const CONTRACT_STATUS_LABEL: Record<ContractStatus, string> = {
@@ -36,6 +37,8 @@ export const SUGGESTED_CATEGORIES = [
 ];
 
 export const canViewContracts = (u: CurrentUser) => hasPermission(u, "contract.read") || hasPermission(u, "contract.manage");
+// One contract: also for Finance when a contract is sent to them for approval (see contractVisibleWhere).
+export const canOpenContract = (u: CurrentUser) => canViewContracts(u) || (moduleOn(u.tenant, "contracts") && approvesByRule(u));
 export const canManageContracts = (u: CurrentUser, companyId?: string) => hasPermission(u, "contract.manage", companyId);
 // Contracts still being prepared (draft, negotiation, agreed) are only for the people who manage contracts
 // and the contract's own owners. Approvers and viewers see them once they go for approval.
@@ -48,7 +51,7 @@ export async function contractVisibleWhere(u: CurrentUser) {
     const { db } = await import("@/lib/db");
     const roleIds = u.memberships.map((m) => m.roleId);
     const tasks = await db.approvalTask.findMany({
-      where: { tenantId: u.tenantId, docType: "CONTRACT", OR: [{ decidedById: u.id }, { userId: u.id }, { roleId: { in: roleIds } }, { userId: null, roleId: null }] },
+      where: { tenantId: u.tenantId, docType: "CONTRACT", OR: [{ decidedById: u.id }, { userId: u.id }, { roleId: { in: roleIds } }, ...anyApprover(u)] },
       select: { docId: true },
     });
     return { OR: [{ id: { in: [...new Set(tasks.map((t) => t.docId))] }, status: { notIn: [...PREPARING_STATUSES] } }, ...mine] };
