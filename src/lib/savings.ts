@@ -31,13 +31,17 @@ export const savingYear = (s: { startsOn: Date | null; createdAt: Date }) => (s.
 // With an item number and both prices the achieved saving is calculated, unless an amount was entered by hand.
 export const isAuto = (s: { itemNo: string | null; oldPrice: unknown; newPrice: unknown; achieved: unknown; type: SavingType }) => counts(s) && !!s.itemNo && s.oldPrice !== null && s.newPrice !== null && s.achieved === null;
 
+const canOwnSavings = (u: { isActive: boolean; memberships: { role: { permissions: string[] } }[] }) => u.isActive && u.memberships.some((m) => m.role.permissions.includes("supplier.manage"));
+
 // The purchases of everything this user may see savings of, and the savings themselves with what they achieved so far.
 export async function loadSavings(user: CurrentUser, shownIn?: string) {
   const companyIds = [...new Set([...spendCompanyIds(user), ...allSavingsCompanyIds(user)])];
-  const [s, rows, targets] = await Promise.all([
+  const allIds = allSavingsCompanyIds(user);
+  const [s, rows, targets, users] = await Promise.all([
     loadSpend(user, shownIn, companyIds),
     db.saving.findMany({ where: savingsWhere(user), include, orderBy: { createdAt: "desc" } }),
     db.savingTarget.findMany({ where: { tenantId: user.tenantId } }),
+    allIds.length ? db.user.findMany({ where: { tenantId: user.tenantId, memberships: { some: { companyId: { in: allIds } } } }, select: { id: true, name: true, isActive: true, memberships: { where: { companyId: { in: allIds } }, select: { role: { select: { permissions: true } } } } } }) : [],
   ]);
   const wanted = new Set(rows.filter((r) => isAuto(r)).map((r) => r.itemNo!.toLowerCase())), byItem = new Map<string, SpendLine[]>();
   if (wanted.size) for (const l of s.lines) { const k = l.itemNo?.toLowerCase(); if (k && wanted.has(k)) { if (!byItem.has(k)) byItem.set(k, []); byItem.get(k)!.push(l); } }
@@ -49,7 +53,13 @@ export async function loadSavings(user: CurrentUser, shownIn?: string) {
   };
   // The target as the admin typed it, for the form. It is converted only when the currency of Spend analysis changed since then.
   const stored = (year: number) => new Map(targets.filter((t) => t.year === year).map((t) => [t.userId, t.currencyCode === s.ownCurrency ? Number(t.amount) : Math.round(convert(Number(t.amount), t.currencyCode, s.ownCurrency, new Date(Date.UTC(year, 0, 1))) ?? 0)]));
-  return { s, savings, target, stored };
+  // Everybody whose savings this user can choose, also before their first saving: the buyers, and who has a target or savings.
+  const people = new Map([
+    ...users.filter((u) => canOwnSavings(u) || targets.some((t) => t.userId === u.id)).map((u) => [u.id, u.name] as const),
+    ...savings.map((x) => [x.ownerId, x.owner.name] as const),
+  ]);
+  const targetYears = targets.filter((t) => people.has(t.userId)).map((t) => t.year);
+  return { s, savings, target, stored, people, targetYears };
 }
 
 function track(r: SavingRow, lines: SpendLine[], s: Spend, convert: Awaited<ReturnType<typeof loadConverter>>): TrackedSaving {
@@ -106,7 +116,7 @@ export async function loadKpis(user: CurrentUser, wantedYear?: string, shownIn?:
   const rows: KpiRow[] = users.flatMap((u) => {
     const mine = ofYear.filter((x) => x.ownerId === u.id), goal = target(u.id, year);
     // The people who can own savings, and everybody else who has a target or savings in this year.
-    if (!(u.isActive && u.memberships.some((m) => m.role.permissions.includes("supplier.manage"))) && goal === null && !mine.length) return [];
+    if (!canOwnSavings(u) && goal === null && !mine.length) return [];
     return [{ id: u.id, name: u.name, role: [...new Set(u.memberships.map((m) => m.role.name))].join(", "), target: goal, ...facts(lines.filter((l) => l.buyerId === u.id), deliveries.filter((d) => d.po.buyerId === u.id), mine) }];
   });
   const own = everybody ? lines : lines.filter((l) => l.buyerId === user.id), goals = rows.filter((x) => x.target !== null);
