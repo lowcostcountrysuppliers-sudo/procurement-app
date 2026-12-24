@@ -45,7 +45,7 @@ export default async function SpendPage({ searchParams }: { searchParams: Promis
     ...(s.hasContracts && bare > 0 && bareSuppliers ? [{ icon: "!", tone: "red" as const, big: short(bare, c), text: `is bought without a contract, from ${bareSuppliers} supplier${bareSuppliers === 1 ? "" : "s"}.`, link: "Show purchases", href: lines({ contract: "0" }) }] : []),
     ...(a.dearer.length ? [{ icon: "↗", tone: "amber" as const, big: `${a.dearer.length.toLocaleString("en-GB")} item${a.dearer.length === 1 ? "" : "s"}`, text: `became more expensive. Extra cost about ${short(extra, c)}.`, link: "Show prices", href: `/spend/items${query()}&show=dearer` }] : []),
     ...(a.cash ? [{ icon: "€", tone: "green" as const, big: short(a.cash.value, c), text: `more cash in your bank if ${s.supplier.get(a.cash.supplierId)?.name ?? "one supplier"} moves to your average payment time.`, link: "Show payment terms", href: `/spend/analysis${query()}#payment` }] : []),
-    ...(small.suppliers ? [{ icon: "≡", tone: "blue" as const, big: `${small.suppliers} supplier${small.suppliers === 1 ? "" : "s"}`, text: `with less than ${money(s.bands[0], c)} make${small.suppliers === 1 ? "s" : ""} only ${percent(small.value, sum)} of the spend.`, link: "Show small suppliers", href: lines({ band: "0" }) }] : []),
+    ...(small.suppliers ? [{ icon: "≡", tone: "blue" as const, big: `${small.suppliers} supplier${small.suppliers === 1 ? "" : "s"}`, text: `with less than ${money(s.bands[0], c)} make${small.suppliers === 1 ? "s" : ""} only ${percent(small.value, sum)} of the spend.`, link: "Show small suppliers", href: `/spend/suppliers${query({ band: "0" })}` }] : []),
   ];
   return (
     <div className="max-w-7xl space-y-5">
@@ -81,14 +81,14 @@ export default async function SpendPage({ searchParams }: { searchParams: Promis
           <div className="grid gap-4 *:min-w-0 lg:grid-cols-[5fr_4fr]">
             <section className={card}>
               <h2 className="font-semibold text-slate-900">Where the money goes</h2>
-              <Treemap cells={cells} currency={c} />
-              <p className="mt-2 text-xs text-slate-500">A bigger box means more spend. Click a box to see its purchases.{cells.some((x) => x.group === "UNSORTED") && manage ? " Click a purple box to sort it." : ""}</p>
+              <Treemap cells={cells} list={sorted} currency={c} />
+              <p className="mt-2 text-xs text-slate-500">A bigger box means more spend. Small boxes have only a number: find it in the list. Click a box or a row to see its purchases.{cells.some((x) => x.group === "UNSORTED") && manage ? " Purple ones open To sort." : ""}</p>
             </section>
             <section className={card}>
               <h2 className="font-semibold text-slate-900">Where your suppliers are</h2>
               <div className="mt-1 flex gap-4 text-xs text-slate-600"><span><span className="mr-1.5 inline-block size-2.5 rounded-full bg-[#f47230]" />Low cost country</span><span><span className="mr-1.5 inline-block size-2.5 rounded-full bg-[#257de0]" />Other country</span></div>
               {countries.length ? <SupplierMap places={countries} currency={c} /> : <p className="my-8 text-sm text-slate-500">Your suppliers have no country yet. Add it in the Supplier Master.</p>}
-              <div className="mt-3 grid grid-cols-2 gap-x-6 text-sm">{countries.slice(0, 6).map((x) => <Link key={x.code} href={x.href} className="flex justify-between gap-2 border-t border-slate-100 py-1.5 hover:bg-slate-50"><span className="truncate text-slate-700">{x.name}</span><span className="font-semibold tabular-nums text-slate-900">{percent(x.value, sum)}</span></Link>)}</div>
+              <div className="mt-3 grid grid-cols-2 gap-x-6 text-sm">{countries.slice(0, 18).map((x) => <Link key={x.code} href={x.href} className="flex justify-between gap-2 border-t border-slate-100 py-1.5 hover:bg-slate-50"><span className="truncate text-slate-700">{x.name}</span><span className="font-semibold tabular-nums text-slate-900">{percent(x.value, sum)}</span></Link>)}</div>
               <p className="mt-2 text-xs text-slate-500">{countries.length > 0 && `${percent(a.regions.low.value, sum)} of the spend is in low cost countries. ${countries.length} countr${countries.length === 1 ? "y" : "ies"} in total.`}{a.regions.unknown > 0 && ` ${percent(a.regions.unknown, sum)} is with suppliers without a country.`}</p>
             </section>
             <section className={card}>
@@ -107,9 +107,9 @@ export default async function SpendPage({ searchParams }: { searchParams: Promis
                   );
                 })}
               </ul>
-              {rest.length > 0 && <p className="mt-2 text-xs text-slate-500">{rest.length} other{rest.length === 1 ? "" : "s"}: {short(rest.reduce((x, [, v]) => x + v, 0), c)}. <Link href={`/spend/analysis${query()}`} className="text-blue-700 hover:underline">Open Analysis</Link></p>}
+              {rest.length > 0 && <p className="mt-2 text-xs text-slate-500">{rest.length} other{rest.length === 1 ? "" : "s"}: {short(rest.reduce((x, [, v]) => x + v, 0), c)}. <Link href={`/spend/suppliers${query()}`} className="text-blue-700 hover:underline">Show all suppliers</Link></p>}
             </section>
-            <section className={card}><h2 className="font-semibold text-slate-900">How many suppliers really matter?</h2><Concentration values={[...a.totals.values()]} /></section>
+            <section className={card}><h2 className="font-semibold text-slate-900">How many suppliers really matter?</h2><Concentration values={[...a.totals.values()]} href={`/spend/suppliers${query()}&show=top`} /></section>
           </div>
           {s.hasContracts && <p className="text-xs text-slate-500">Under contract means the supplier had a signed contract on the day of the purchase. NDAs and employment contracts do not count.</p>}
         </>

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { LAND, MAP_HEIGHT, MAP_WIDTH, PLACES } from "@/lib/world-map";
-import { short } from "./ui";
+import { countFor80 } from "@/lib/spend";
+import { percent, short } from "./ui";
 
 const n1 = (v: number) => Number(v.toFixed(1));
 
@@ -89,25 +90,41 @@ const GROUPS: Record<string, { label: string; box: string }> = {
   DIRECT: { label: "Direct", box: "bg-[#1b64be] hover:bg-[#1757ac] text-white" }, INDIRECT: { label: "Indirect", box: "bg-[#00806a] hover:bg-[#00705a] text-white" },
   OPEN: { label: "Not marked as direct or indirect", box: "bg-slate-600 hover:bg-slate-700 text-white" }, UNSORTED: { label: "Not sorted yet", box: "bg-[#6a4ce2] hover:bg-[#5a3dcb] text-white" },
 };
-export function Treemap({ cells, currency }: { cells: Cell[]; currency: string }) {
+// Every box has the number of its row in the list below, so small boxes without a name can be found too.
+export function Treemap({ cells, list, currency }: { cells: Cell[]; list: Cell[]; currency: string }) {
   const W = 150, H = 96;
   const groups = Object.keys(GROUPS).map((key) => { const items = cells.filter((c) => c.group === key && c.value > 0); return { key, items, value: items.reduce((a, b) => a + b.value, 0) }; }).filter((g) => g.value > 0);
-  const all = groups.reduce((a, g) => a + g.value, 0);
+  const all = groups.reduce((a, g) => a + g.value, 0), number = new Map(list.map((c, i) => [c.key, i + 1]));
   const boxes = squarify(groups, 0, 0, W, H).flatMap((g) => squarify(g.item.items, g.x, g.y, g.w, g.h));
   return (
     <>
       <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">{groups.map((g) => <span key={g.key}><span className={`mr-1.5 inline-block size-2.5 rounded-sm ${GROUPS[g.key].box}`} />{GROUPS[g.key].label}</span>)}</div>
       <div className="relative mt-3 h-80 overflow-hidden rounded-lg">
         {boxes.map(({ item, x, y, w, h }) => {
-          const style = { left: `${(x / W) * 100}%`, top: `${(y / H) * 100}%`, width: `${(w / W) * 100}%`, height: `${(h / H) * 100}%` }, big = w > 20 && h > 13;
-          const body = <span className={`block size-full overflow-hidden rounded-md ${big ? "px-2.5 py-1.5" : ""} ${GROUPS[item.group].box}`}>{big && <><span className="line-clamp-2 break-words text-[13px] font-semibold leading-tight">{item.label}</span><span className="block truncate text-sm font-bold">{short(item.value, currency)}</span></>}</span>;
+          const style = { left: `${(x / W) * 100}%`, top: `${(y / H) * 100}%`, width: `${(w / W) * 100}%`, height: `${(h / H) * 100}%` }, big = w > 20 && h > 13, no = number.get(item.key);
+          const body = <span className={`size-full overflow-hidden rounded-md ${big ? "block px-2.5 py-1.5" : "flex items-center justify-center text-xs font-semibold"} ${GROUPS[item.group].box}`}>{!big && w > 5 && h > 5 && no}{big && <><span className="line-clamp-2 break-words text-[13px] font-semibold leading-tight">{no ? `${no}. ` : ""}{item.label}</span><span className="block truncate text-sm font-bold">{short(item.value, currency)}</span></>}</span>;
           const title = `${item.label}: ${short(item.value, currency)}, ${Math.round((item.value / all) * 100)}%`;
           return item.href ? <Link key={item.key} href={item.href} title={title} aria-label={title} style={style} className="absolute p-px">{body}</Link> : <span key={item.key} title={title} style={style} className="absolute p-px">{body}</span>;
         })}
       </div>
+      <CategoryRows cells={list.slice(0, 10)} from={1} all={all} currency={currency} />
+      {list.length > 10 && <details><summary className="mt-2 w-fit cursor-pointer text-xs text-blue-700 hover:underline">Show {list.length - 10} more</summary><CategoryRows cells={list.slice(10)} from={11} all={all} currency={currency} /></details>}
     </>
   );
 }
+const CategoryRows = ({ cells, from, all, currency }: { cells: Cell[]; from: number; all: number; currency: string }) => (
+  <ol className="mt-3 grid text-sm">
+    {cells.map((c, i) => (
+      <li key={c.key} className="min-w-0 border-t border-slate-100">
+        <Link href={c.href ?? "#"} title={`${c.label}: ${short(c.value, currency)}`} className="flex items-center gap-2 py-1.5 hover:bg-slate-50">
+          <span className={`flex h-5 min-w-5 shrink-0 items-center justify-center rounded px-1 text-xs font-semibold ${GROUPS[c.group].box}`}>{from + i}</span>
+          <span className="min-w-0 flex-1 truncate text-slate-700">{c.label}</span>
+          <span className="font-semibold tabular-nums text-slate-900">{short(c.value, currency)}</span><span className="w-9 text-right text-xs tabular-nums text-slate-500">{percent(c.value, all)}</span>
+        </Link>
+      </li>
+    ))}
+  </ol>
+);
 
 // ---- World map ----
 export function SupplierMap({ places, currency }: { places: { code: string; name: string; value: number; low: boolean; href: string }[]; currency: string }) {
@@ -127,16 +144,16 @@ export function SupplierMap({ places, currency }: { places: { code: string; name
 }
 
 // ---- How few suppliers make most of the spend ----
-export function Concentration({ values }: { values: number[] }) {
+export function Concentration({ values, href }: { values: number[]; href: string }) {
   const sorted = values.filter((v) => v > 0).sort((a, b) => b - a), sum = sorted.reduce((a, b) => a + b, 0);
   if (sorted.length < 5) return <p className="mt-3 text-sm text-slate-500">This picture needs at least 5 suppliers.</p>;
-  const share = sorted.reduce<number[]>((a, v) => [...a, (a.at(-1) ?? 0) + v / sum], []), at = share.findIndex((v) => v >= 0.8) + 1;
+  const share = sorted.reduce<number[]>((a, v) => [...a, (a.at(-1) ?? 0) + v / sum], []), at = countFor80(sorted);
   const W = 400, H = 300, L = 38, R = 8, T = 10, B = 38, x = (i: number) => L + (i / sorted.length) * (W - L - R), y = (v: number) => T + (1 - v) * (H - T - B);
   const step = Math.max(1, Math.floor(share.length / 150));
   const line = (n: number) => `M${x(0)},${y(0)}${share.slice(0, n).map((v, i) => (i % step && i !== n - 1 && i > 30 ? "" : `L${n1(x(i + 1))},${n1(y(v))}`)).join("")}`;
   return (
     <>
-      <p className="text-sm text-slate-600"><b className="text-slate-900">{at} supplier{at === 1 ? "" : "s"}</b> of {sorted.length} make{at === 1 ? "s" : ""} 80% of your spend.</p>
+      <p className="text-sm text-slate-600"><Link href={href} className="font-semibold text-blue-700 hover:underline">{at} supplier{at === 1 ? "" : "s"}</Link> of {sorted.length} make{at === 1 ? "s" : ""} 80% of your spend.</p>
       <svg viewBox={`0 0 ${W} ${H}`} className="mt-2 w-full" role="img" aria-label={`${at} of ${sorted.length} suppliers make 80% of the spend`}>
         {[0, 0.5, 1].map((v) => <g key={v}><line x1={L} x2={W - R} y1={y(v)} y2={y(v)} className="stroke-slate-200" /><text x={L - 6} y={y(v) + 4} textAnchor="end" fontSize="11" className="fill-slate-500">{v * 100}%</text></g>)}
         <path d={`${line(share.length)}L${W - R},${y(0)}Z`} className="fill-blue-50" /><path d={`${line(at)}L${n1(x(at))},${y(0)}Z`} className="fill-blue-300" />
@@ -145,6 +162,7 @@ export function Concentration({ values }: { values: number[] }) {
         <text x={x(at) + (at / sorted.length > 0.6 ? -12 : 12)} y={y(share[at - 1]) + 18} textAnchor={at / sorted.length > 0.6 ? "end" : "start"} fontSize="12" fontWeight="600" className="fill-slate-900">{at} = 80%</text>
         <text x={x(0)} y={H - 20} fontSize="11" className="fill-slate-500">0</text><text x={W - R} y={H - 20} textAnchor="end" fontSize="11" className="fill-slate-500">{sorted.length}</text><text x={(W + L) / 2} y={H - 6} textAnchor="middle" fontSize="11" className="fill-slate-500">Number of suppliers, largest first</text>
       </svg>
+      <Link href={href} className="mt-2 inline-block text-sm font-semibold text-blue-700 hover:underline">{at === 1 ? "Show this supplier" : `Show these ${at} suppliers`} →</Link>
     </>
   );
 }
