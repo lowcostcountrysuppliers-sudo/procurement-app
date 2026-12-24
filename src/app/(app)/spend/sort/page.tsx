@@ -21,6 +21,10 @@ export default async function SortPage({ searchParams }: { searchParams: Promise
     const facts = ([["CATEGORY_TEXT", values(ls, (l) => l.categoryText)], ["ITEM", values(ls, (l) => l.itemNo)], ["MATERIAL_GROUP", values(ls, (l) => l.materialGroup)], ["GL", values(ls, (l) => l.gl)], ["COST_CENTRE", values(ls, (l) => l.costCentre)]] as [SpendRuleField, string[]][]).filter(([, v]) => v.length);
     return { supplierId, name: s.supplier.get(supplierId)?.name ?? "?", facts, texts: values(ls, (l) => l.description).slice(0, 2), count: ls.length, value: total(ls) };
   }).sort((a, b) => b.value - a.value);
+  // One choice per category name from the files sorts many suppliers at once.
+  const byText = new Map<string, SpendLine[]>();
+  for (const ls of groups.values()) for (const l of ls) if (l.categoryText) { const k = l.categoryText.toLowerCase(); if (!byText.has(k)) byText.set(k, []); byText.get(k)!.push(l); }
+  const texts = [...byText].map(([key, ls]) => ({ key, name: ls[0].categoryText!, count: ls.length, suppliers: new Set(ls.map((l) => l.supplierId)).size, value: total(ls) })).sort((a, b) => b.value - a.value).slice(0, 50);
   const active = s.categories.filter((c) => c.isActive), admin = hasPermission(user, "admin.settings");
   const rules = [...s.rules].map((x) => ({ ...x, label: x.field === "SUPPLIER" ? s.supplier.get(x.value)?.name ?? "?" : x.value })).sort((a, b) => a.field.localeCompare(b.field) || a.label.localeCompare(b.label));
   return (
@@ -32,6 +36,23 @@ export default async function SortPage({ searchParams }: { searchParams: Promise
       {rows.length ? (
         <>
           <p className="text-sm text-slate-700">{rows.length} supplier{rows.length === 1 ? "" : "s"}, {money(rows.reduce((x, y) => x + y.value, 0), s.currency)} in total, all years. {manage && "Choose a category once, and the app sorts the same purchases next time."}</p>
+          {manage && texts.length > 0 && (
+            <section className={`${card} text-sm`}>
+              <h2 className="font-semibold text-slate-900">Categories in your files</h2>
+              <p className="text-slate-600">Start here: say once which of your categories each name means. This sorts many suppliers at the same time.</p>
+              <ul className="mt-2 divide-y divide-slate-100">
+                {texts.map((x) => (
+                  <li key={x.key} className="flex flex-wrap items-center gap-3 py-2">
+                    <span className="min-w-48 flex-1"><span className="font-medium text-slate-900">{x.name}</span><span className="block text-xs text-slate-500">{x.count.toLocaleString("en-GB")} purchase{x.count === 1 ? "" : "s"}, {x.suppliers} supplier{x.suppliers === 1 ? "" : "s"}</span></span>
+                    <span className="tabular-nums">{money(x.value, s.currency)}</span>
+                    <form action={saveRule} className="flex gap-2"><input type="hidden" name="target" value={`CATEGORY_TEXT|${x.name}`} />
+                      <select name="categoryId" required defaultValue="" aria-label={`Category for the name ${x.name}`} className={`${input} w-44`}><option value="" disabled>Choose…</option>{active.map((c) => <option key={c.id} value={c.id}>{c.code} {c.name}</option>)}</select>
+                      <SubmitButton className="rounded-md bg-blue-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-800">Save</SubmitButton></form>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
             <table className="w-full text-left text-sm">
               <thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="px-4 py-3 font-medium">Supplier</th><th className="px-4 py-3 font-medium">What the app knows</th><th className="px-4 py-3 text-right font-medium">Amount</th>{manage && <th className="px-4 py-3 font-medium">Category, and remember it for</th>}</tr></thead>

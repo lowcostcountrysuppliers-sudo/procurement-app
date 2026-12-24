@@ -59,6 +59,7 @@ model Tenant {
 
   glAccounts      GlAccount[]
   spendImports    SpendImport[]
+  spendLayouts    SpendLayout[]
   spendRows       SpendRow[]
   spendRules      SpendRule[]
   supplierAliases SupplierAlias[]
@@ -1157,8 +1158,12 @@ model SpendImport {
   fileName    String
   fileHash    String
   headerRow   Int               @default(0) // index of the heading row in the sheet
-  sheet       Json? // the cells of the file, until it is saved
-  options     Json              @default("{}") // chosen columns and default currency
+  sheets      Json              @default("[]") // the sheets of the file: name and number of rows
+  sheetName   String            @default("")
+  data        Bytes? // the cells of the chosen sheet, compressed, until it is saved
+  file        Bytes? // the file itself when it has several sheets, until it is saved
+  headKey     String            @default("") // fingerprint of the headings
+  options     Json              @default("{}") // chosen columns, default currency and rows to leave out
   rowCount    Int               @default(0) // rows saved
   skipped     Int               @default(0) // rows left out on purpose (already in the app)
   problems    Int               @default(0) // rows left out because of a problem
@@ -1171,6 +1176,19 @@ model SpendImport {
   rows    SpendRow[]
 
   @@index([tenantId, status])
+}
+
+// The choices for a file layout, used again for the next file with the same headings.
+model SpendLayout {
+  id        String   @id @default(cuid())
+  tenantId  String
+  headKey   String
+  options   Json
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, headKey])
 }
 
 // One purchase from an uploaded file.

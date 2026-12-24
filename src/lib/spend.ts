@@ -22,6 +22,11 @@ export type SpendLine = {
   gl: string | null; costCentre: string | null; department: string | null; termId: string | null; buyerId: string | null; underContract: boolean;
 };
 
+type FileRow = {
+  id: string; companyId: string; supplierId: string; t: number; amount: number; currencyCode: string; quantity: number | null; description: string | null; categoryId: string | null; categoryText: string | null;
+  itemNo: string | null; materialGroup: string | null; glCode: string | null; costCentre: string | null; department: string | null; invoiceNo: string | null; poNo: string | null;
+};
+
 export const KIND_LABEL = { DIRECT: "Direct", INDIRECT: "Indirect" } as const;
 const DAY = 86_400_000;
 const NO_COVER = /\bnda\b|non.?disclosure|confidential|employment/i; // these contracts do not cover purchases
@@ -40,7 +45,11 @@ export async function loadSpend(user: CurrentUser) {
         po: { select: { id: true, number: true, orderDate: true, companyId: true, currencyCode: true, supplierId: true, paymentTermId: true, buyerId: true, department: { select: { name: true } } } },
       },
     }) : [],
-    db.spendRow.findMany({ where: { ...scope, import: { status: "SAVED" } }, omit: { extra: true } }),
+    // Read directly, because there can be hundreds of thousands of rows.
+    db.$queryRaw<FileRow[]>`
+      SELECT "id", "companyId", "supplierId", (extract(epoch FROM "date") * 1000)::float8 AS "t", "amount"::float8 AS "amount", "currencyCode", "quantity"::float8 AS "quantity", "description", "categoryId", "categoryText",
+        "itemNo", "materialGroup", "glCode", "costCentre", "department", "invoiceNo", "poNo"
+      FROM "SpendRow" WHERE "tenantId" = ${t} AND "companyId" = ANY(${companyIds})`,
     db.spendRule.findMany({ where: { tenantId: t } }),
     db.category.findMany({ where: { tenantId: t }, orderBy: { code: "asc" } }),
     db.supplier.findMany({ where: { tenantId: t }, select: { id: true, name: true, number: true, status: true, countryCode: true, categoryId: true, paymentTermId: true, createdAt: true } }),
@@ -86,10 +95,10 @@ export async function loadSpend(user: CurrentUser) {
     });
   }
   for (const r of rows) {
-    const quantity = r.quantity === null ? null : Number(r.quantity);
+    const { quantity } = r;
     add({
-      id: r.id, source: "file", poId: null, poNo: r.poNo, invoiceNo: r.invoiceNo, date: r.date, companyId: r.companyId, amount: Number(r.amount), currency: r.currencyCode,
-      supplierId: r.supplierId, ownCategoryId: r.categoryId, description: r.description, itemNo: r.itemNo, materialGroup: r.materialGroup, categoryText: r.categoryText, quantity, unitPrice: quantity ? Number(r.amount) / quantity : null,
+      id: r.id, source: "file", poId: null, poNo: r.poNo, invoiceNo: r.invoiceNo, date: new Date(r.t), companyId: r.companyId, amount: r.amount, currency: r.currencyCode,
+      supplierId: r.supplierId, ownCategoryId: r.categoryId, description: r.description, itemNo: r.itemNo, materialGroup: r.materialGroup, categoryText: r.categoryText, quantity, unitPrice: quantity ? r.amount / quantity : null,
       gl: r.glCode, costCentre: r.costCentre, department: r.department, termId: supplier.get(r.supplierId)?.paymentTermId ?? null, buyerId: null,
     });
   }
@@ -179,13 +188,18 @@ export function itemStats(lines: SpendLine[]) {
     for (const p of series.values()) {
       const first = p[0], last = p[p.length - 1];
       if (p.length < 2 || first.date.getTime() === last.date.getTime()) continue;
-      const percent = (last.unitPrice! / first.unitPrice! - 1) * 100;
+      // A price that is 4 times higher or lower is another unit, a placeholder price or a general item number, not a price change.
+      const ratio = last.unitPrice! / first.unitPrice!;
+      if (ratio > 4 || ratio < 0.25) continue;
+      const percent = (ratio - 1) * 100;
       if (!change || Math.abs(percent) > Math.abs(change.percent)) change = { supplierId: first.supplierId, currency: first.currency, first, last, percent };
     }
     return { itemNo: ls[ls.length - 1].itemNo!, description: ls.findLast((l) => l.description)?.description ?? "", suppliers: new Set(ls.map((l) => l.supplierId)).size, purchases: ls.length, value: total(ls), change, lines: ls };
   });
 }
 export type ItemStat = ReturnType<typeof itemStats>[number];
+// Roughly how much more (or less) the purchases cost because the price changed.
+export const priceEffect = (i: ItemStat) => (i.change ? Math.abs((i.value * i.change.percent) / (100 + i.change.percent)) : 0);
 
 // ---- Detailed analysis ----
 export async function analyse(user: CurrentUser, s: Spend, r: ReturnType<typeof applyFilter>, f: SpendFilter, now = new Date()) {
@@ -224,7 +238,7 @@ export async function analyse(user: CurrentUser, s: Spend, r: ReturnType<typeof 
   const inYear = new Set(lines.filter((l) => l.itemNo).map((l) => l.itemNo!.toLowerCase()));
   const history = kept.filter((l) => l.itemNo && inYear.has(l.itemNo.toLowerCase()) && (r.all || l.date.getUTCFullYear() <= r.year));
   const items = itemStats(history);
-  const dearer = items.filter((i) => i.change && i.change.percent >= 0.5).sort((a, b) => b.change!.percent - a.change!.percent);
+  const dearer = items.filter((i) => i.change && i.change.percent >= 0.5).sort((a, b) => priceEffect(b) - priceEffect(a));
   const single = itemStats(lines).filter((i) => i.suppliers === 1 && i.purchases > 1);
 
   // Suppliers with many small orders

@@ -4,7 +4,7 @@ import { CURRENCIES } from "@/lib/reference-data";
 
 // Daily euro reference rates of the European Central Bank: free, no key needed. Stored as 1 EUR = rate × currency.
 const ECB = process.env.ECB_RATES_URL || "https://www.ecb.europa.eu/stats/eurofxref";
-const HISTORY_FROM = "2020-01-01"; // older purchases use the first known rate
+const HISTORY_FROM = "2010-01-01"; // older purchases use the first known rate
 const DAY = 86_400_000;
 
 export function parseEcb(xml: string, codes: Set<string>, from: string) {
@@ -31,12 +31,15 @@ function expectedDate(now: Date) {
 // Called every hour. Does nothing while the stored rates are up to date.
 export async function updateRates(now = new Date()) {
   const latest = await db.exchangeRate.findFirst({ where: { base: "EUR", source: "ECB" }, orderBy: { rateDate: "desc" }, select: { rateDate: true } });
-  if (latest && latest.rateDate.getTime() >= expectedDate(now)) return { added: 0 };
-  const file = !latest || now.getTime() - latest.rateDate.getTime() > 80 * DAY ? "eurofxref-hist.xml" : "eurofxref-hist-90d.xml";
-  const res = await fetch(`${ECB}/${file}`, { cache: "no-store", signal: AbortSignal.timeout(60_000) });
-  if (!res.ok) throw new Error(`The European Central Bank answered ${res.status}`);
   const known = new Set((await db.currency.findMany({ select: { code: true } })).map((c) => c.code));
   const codes = new Set(CURRENCIES.map((c) => c.code).filter((c) => c !== "EUR" && known.has(c)));
+  // A new currency, or a longer history than before, needs the complete file once.
+  const have = await db.exchangeRate.groupBy({ by: ["quote"], where: { base: "EUR", source: "ECB", quote: { in: [...codes] } }, _min: { rateDate: true } });
+  const incomplete = have.length < codes.size || !have.some((h) => h._min.rateDate!.getTime() < Date.parse(HISTORY_FROM) + 30 * DAY);
+  if (latest && !incomplete && latest.rateDate.getTime() >= expectedDate(now)) return { added: 0 };
+  const file = !latest || incomplete || now.getTime() - latest.rateDate.getTime() > 80 * DAY ? "eurofxref-hist.xml" : "eurofxref-hist-90d.xml";
+  const res = await fetch(`${ECB}/${file}`, { cache: "no-store", signal: AbortSignal.timeout(60_000) });
+  if (!res.ok) throw new Error(`The European Central Bank answered ${res.status}`);
   const rows = parseEcb(await res.text(), codes, HISTORY_FROM);
   if (!rows.length) throw new Error("The European Central Bank's file had no rates");
   let added = 0;
@@ -51,12 +54,12 @@ export async function loadConverter(currencies: Iterable<string>) {
   const need = [...new Set(currencies)];
   const quotes = need.length > 1 ? need.filter((c) => c !== "EUR") : [];
   const rows = quotes.length
-    ? await db.exchangeRate.findMany({ where: { base: "EUR", quote: { in: quotes } }, orderBy: { rateDate: "asc" }, select: { quote: true, rate: true, rateDate: true } })
+    ? await db.$queryRaw<{ quote: string; rate: number; t: number }[]>`SELECT "quote", "rate"::float8 AS "rate", (extract(epoch FROM "rateDate") * 1000)::float8 AS "t" FROM "ExchangeRate" WHERE "base" = 'EUR' AND "quote" = ANY(${quotes}) ORDER BY "rateDate"`
     : [];
   const by = new Map<string, { t: number; rate: number }[]>();
   for (const r of rows) {
     if (!by.has(r.quote)) by.set(r.quote, []);
-    by.get(r.quote)!.push({ t: r.rateDate.getTime(), rate: Number(r.rate) });
+    by.get(r.quote)!.push({ t: r.t, rate: r.rate });
   }
   const perEuro = (c: string, t: number) => {
     if (c === "EUR") return 1;
