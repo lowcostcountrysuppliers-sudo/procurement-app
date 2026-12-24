@@ -12,9 +12,9 @@ export default async function SavingsPage({ searchParams }: { searchParams: Prom
   const user = await requireUser();
   if (!canViewSavings(user)) return <p className="text-slate-600">You do not have access to savings.</p>;
   const f: SpendFilter = await searchParams, manage = canManageSpend(user), everybody = allSavingsCompanyIds(user).length > 0;
-  const { s, savings, target } = await loadSavings(user, f.in), c = s.currency, thisYear = new Date().getUTCFullYear();
-  const years = [...new Set([thisYear, ...savings.map((x) => x.year)])].sort((a, b) => b - a), year = years.includes(Number(f.year)) ? Number(f.year) : thisYear;
-  const people = new Map(savings.map((x) => [x.ownerId, x.owner.name])), person = everybody && f.person && (people.has(f.person) || f.person === user.id) ? f.person : null;
+  const { s, savings, target, people, targetYears } = await loadSavings(user, f.in), c = s.currency, thisYear = new Date().getUTCFullYear();
+  const years = [...new Set([thisYear, ...targetYears, ...savings.map((x) => x.year), ...(/^20\d\d$/.test(f.year ?? "") ? [Number(f.year)] : [])])].sort((a, b) => b - a), year = years.includes(Number(f.year)) ? Number(f.year) : thisYear;
+  const person = everybody && f.person && (people.has(f.person) || f.person === user.id) ? f.person : null;
   const ofYear = savings.filter((x) => x.year === year && (!person || x.ownerId === person)), step = [...STEPS, "DROPPED"].find((x) => x === f.step);
   const rows = ofYear.filter((x) => (step ? x.step === step : x.step !== "DROPPED")), sums = savingSums(ofYear);
   // Without a person, the target is the sum of everybody who has one.
