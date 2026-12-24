@@ -1212,6 +1212,8 @@ model SpendRow {
   department    String?
   invoiceNo     String?
   poNo          String?
+  paymentTerm   String? // as written in the file, read by readTerm
+  buyer         String? // as written in the file
   extra         Json? // columns the app does not use yet, kept for later
 
   tenant   Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)

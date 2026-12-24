@@ -4,14 +4,12 @@ import { fileResponse } from "@/lib/files";
 import { formatDate } from "@/lib/po";
 import { regionOf } from "@/lib/suppliers";
 import { XLSX_MIME, toXlsx } from "@/lib/xlsx-write";
-import { db } from "@/lib/db";
 
 // Every purchase that matches the filters, one per row, ready for a pivot table.
 export async function GET(req: Request) {
   const user = await getCurrentUser();
   if (!user || !canViewSpend(user)) return new Response("Not allowed", { status: 403 });
   const s = await loadSpend(user), r = applyFilter(s, Object.fromEntries(new URL(req.url).searchParams));
-  const buyers = new Map((await db.user.findMany({ where: { tenantId: user.tenantId }, select: { id: true, name: true } })).map((b) => [b.id, b.name]));
   const company = new Map(s.companies.map((c) => [c.id, c.name]));
   const round = (n: number) => Math.round(n * 100) / 100;
   const rows = [...r.lines].sort((a, b) => a.date.getTime() - b.date.getTime()).map((l) => {
@@ -19,7 +17,7 @@ export async function GET(req: Request) {
     return [
       formatDate(l.date), sup?.number ?? null, sup?.name ?? null, sup?.countryCode ?? null, sup?.countryCode ? regionOf(sup.countryCode) : null, sup?.countryCode ? (s.lowCost.has(sup.countryCode) ? "Yes" : "No") : null,
       cat?.code ?? null, cat?.name ?? "Not sorted", cat?.kind ? KIND_LABEL[cat.kind] : null, l.itemNo, l.description, l.quantity, round(l.amount), l.currency, round(l.value),
-      l.gl, l.costCentre, l.department, l.termId ? s.terms.get(l.termId)?.name ?? null : null, l.underContract ? "Yes" : "No", l.poNo, l.invoiceNo, l.buyerId ? buyers.get(l.buyerId) ?? null : null, company.get(l.companyId) ?? null, l.source === "po" ? "PO in this app" : "Uploaded file",
+      l.gl, l.costCentre, l.department, l.termId ? s.terms.get(l.termId)?.name ?? null : null, l.underContract ? "Yes" : "No", l.poNo, l.invoiceNo, l.buyerId ? s.buyers.get(l.buyerId) ?? null : null, company.get(l.companyId) ?? null, l.source === "po" ? "PO in this app" : "Uploaded file",
     ];
   });
   const data = await toXlsx("Spend", [

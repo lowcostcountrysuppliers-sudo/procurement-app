@@ -55,14 +55,14 @@ export function Filters({ s, r, f, path, search, buyers }: { s: Spend; r: Return
     { name: "category", label: "Category", value: f.category ?? "", options: [first("All categories"), ...s.categories.filter((c) => cats.has(c.id)).map((c) => ({ value: c.id, label: `${c.code} ${c.name}` })), ...(cats.has(null) ? [{ value: "none", label: "Not sorted yet" }] : [])] },
     { name: "supplier", label: "Supplier", value: f.supplier ?? "", options: [first("All suppliers"), ...(f.supplier?.includes(",") ? [{ value: f.supplier, label: "Selected suppliers" }] : []), ...s.suppliers.filter((x) => used.has(x.id)).sort((a, b) => a.name.localeCompare(b.name)).map((x) => ({ value: x.id, label: x.name }))] },
     ...(ccs.length ? [{ name: "cc", label: "Cost centre", value: f.cc ?? "", options: [first("All cost centres"), ...ccs.map((c) => ({ value: c, label: c })), { value: "none", label: "No cost centre" }] }] : []),
-    ...(buyers?.size ? [{ name: "buyer", label: "Buyer", value: f.buyer ?? "", options: [first("All buyers"), ...[...buyers].map(([value, label]) => ({ value, label })), { value: "none", label: "No buyer (uploaded)" }] }] : []),
+    ...(buyers?.size ? [{ name: "buyer", label: "Buyer", value: f.buyer ?? "", options: [first("All buyers"), ...[...buyers].map(([value, label]) => ({ value, label })), { value: "none", label: "No buyer" }] }] : []),
     ...(s.companies.length > 1 ? [{ name: "company", label: "Company", value: f.company ?? "", options: [first("All companies"), ...s.companies.map((c) => ({ value: c.id, label: c.name }))] }] : []),
   ];
   const shown = new Set(selects.map((x) => x.name));
   const rest = Object.fromEntries(FILTER_KEYS.filter((k) => f[k] && !shown.has(k) && k !== "q").map((k) => [k, f[k]!]));
   const label = (k: string, v: string) => ({
     month: MONTHS[Number(v) - 1], term: v === "none" ? "Payment terms not known" : s.terms.get(v)?.name, region: v === "Unknown" ? "Country not known" : REGIONS.find((x) => x === v),
-    lowcost: v === "1" ? "Low cost countries" : "Other countries", ccy: v, contract: v === "1" ? "Under contract" : "Without a contract", band: bandLabel(s, Number(v)), item: `Item ${v}`, gl: v === "none" ? "No GL account" : `GL account ${v}`, buyer: v === "none" ? "No buyer (uploaded)" : "One buyer", cc: `Cost centre ${v}`,
+    lowcost: v === "1" ? "Low cost countries" : "Other countries", ccy: v, contract: v === "1" ? "Under contract" : "Without a contract", band: bandLabel(s, Number(v)), item: `Item ${v}`, gl: v === "none" ? "No GL account" : `GL account ${v}`, buyer: v === "none" ? "No buyer" : `Buyer ${s.buyers.get(v) ?? "unknown"}`, cc: `Cost centre ${v}`,
   } as Record<string, string | undefined>)[k] ?? v;
   const active = [...shown].some((k) => k !== "year" && f[k]) || Object.keys(rest).length > 0 || !!f.q;
   return (

@@ -4,6 +4,7 @@ import { hasPermission, type CurrentUser } from "@/lib/auth";
 import { moduleOn } from "@/lib/modules";
 import { loadConverter } from "@/lib/rates";
 import { regionOf } from "@/lib/suppliers";
+import { aliasKey, readTerm, termKey, termName } from "@/lib/spend-parse";
 import type { SpendRuleField } from "@/generated/prisma/client";
 
 const on = (u: CurrentUser) => moduleOn(u.tenant, "spend");
@@ -24,7 +25,7 @@ export type SpendLine = {
 
 type FileRow = {
   id: string; companyId: string; supplierId: string; t: number; amount: number; currencyCode: string; quantity: number | null; description: string | null; categoryId: string | null; categoryText: string | null;
-  itemNo: string | null; materialGroup: string | null; glCode: string | null; costCentre: string | null; department: string | null; invoiceNo: string | null; poNo: string | null;
+  itemNo: string | null; materialGroup: string | null; glCode: string | null; costCentre: string | null; department: string | null; invoiceNo: string | null; poNo: string | null; paymentTerm: string | null; buyer: string | null;
 };
 
 export const KIND_LABEL = { DIRECT: "Direct", INDIRECT: "Indirect" } as const;
@@ -35,7 +36,7 @@ const NO_COVER = /\bnda\b|non.?disclosure|confidential|employment/i; // these co
 export async function loadSpend(user: CurrentUser) {
   const t = user.tenantId, companyIds = spendCompanyIds(user);
   const scope = { tenantId: t, companyId: { in: companyIds } };
-  const [companies, poLines, rows, rules, categories, suppliers, contracts, terms] = await Promise.all([
+  const [companies, poLines, rows, rules, categories, suppliers, contracts, terms, users] = await Promise.all([
     db.company.findMany({ where: { id: { in: companyIds } }, select: { id: true, name: true, currencyCode: true }, orderBy: { createdAt: "asc" } }),
     // A sent PO that is being revised still counts; cancelled ones do not.
     moduleOn(user.tenant, "purchase_orders") ? db.purchaseOrderLine.findMany({
@@ -48,7 +49,7 @@ export async function loadSpend(user: CurrentUser) {
     // Read directly, because there can be hundreds of thousands of rows.
     db.$queryRaw<FileRow[]>`
       SELECT "id", "companyId", "supplierId", (extract(epoch FROM "date") * 1000)::float8 AS "t", "amount"::float8 AS "amount", "currencyCode", "quantity"::float8 AS "quantity", "description", "categoryId", "categoryText",
-        "itemNo", "materialGroup", "glCode", "costCentre", "department", "invoiceNo", "poNo"
+        "itemNo", "materialGroup", "glCode", "costCentre", "department", "invoiceNo", "poNo", "paymentTerm", "buyer"
       FROM "SpendRow" WHERE "tenantId" = ${t} AND "companyId" = ANY(${companyIds})`,
     db.spendRule.findMany({ where: { tenantId: t } }),
     db.category.findMany({ where: { tenantId: t }, orderBy: { code: "asc" } }),
@@ -57,7 +58,8 @@ export async function loadSpend(user: CurrentUser) {
       where: { ...scope, status: { in: ["ACTIVE", "ENDED", "TERMINATED"] } },
       select: { id: true, number: true, name: true, supplierId: true, status: true, startDate: true, signedAt: true, endDate: true, evergreen: true, autoRenew: true, terminatedAt: true, renewalDecision: true, type: { select: { name: true } } },
     }) : [],
-    db.paymentTerm.findMany({ where: { tenantId: t } }),
+    db.paymentTerm.findMany({ where: { tenantId: t }, select: { id: true, name: true, days: true, isActive: true } }),
+    db.user.findMany({ where: { tenantId: t }, select: { id: true, name: true } }),
   ]);
   const currency = companies[0]?.currencyCode ?? "EUR";
   const convert = await loadConverter([currency, ...poLines.map((l) => l.po.currencyCode), ...rows.map((r) => r.currencyCode)]);
@@ -79,6 +81,25 @@ export async function loadSpend(user: CurrentUser) {
     return by("ITEM", l.itemNo) ?? by("CATEGORY_TEXT", l.categoryText) ?? by("MATERIAL_GROUP", l.materialGroup) ?? by("SUPPLIER", l.supplierId) ?? by("GL", l.gl) ?? by("COST_CENTRE", l.costCentre)
       ?? supplier.get(l.supplierId)?.categoryId ?? null;
   };
+  // Payment terms in files are free texts. The same terms from the app's own list are used where they exist, others are named by their days.
+  const termOf = new Map<string, { id: string; name: string; days: number }>(terms.map((x) => [x.id, x]));
+  const ownTerms = new Map(terms.toSorted((a, b) => Number(a.isActive) - Number(b.isActive)).map((x) => [termKey({ days: x.days, endOfMonth: !!readTerm(x.name)?.endOfMonth }), x.id]));
+  const termIds = new Map<string, string | null>();
+  const fileTerm = (text: string) => {
+    if (!termIds.has(text)) {
+      const term = readTerm(text), id = term && (ownTerms.get(termKey(term)) ?? `file:${termKey(term)}`);
+      if (term && !termOf.has(id!)) termOf.set(id!, { id: id!, name: termName(term), days: term.days });
+      termIds.set(text, id);
+    }
+    return termIds.get(text)!;
+  };
+  // Buyers in files are names or initials. A name that is also a user of the app is that user.
+  const buyers = new Map(users.map((u) => [u.id, u.name])), buyerIds = new Map(users.map((u) => [aliasKey(u.name), u.id]));
+  const fileBuyer = (text: string) => {
+    const key = aliasKey(text);
+    if (!buyerIds.has(key)) { buyerIds.set(key, `file:${key}`); buyers.set(`file:${key}`, text); }
+    return buyerIds.get(key)!;
+  };
   const noRate = new Map<string, number>();
   const lines: SpendLine[] = [];
   const add = (l: Omit<SpendLine, "value" | "categoryId" | "underContract">) => {
@@ -99,12 +120,12 @@ export async function loadSpend(user: CurrentUser) {
     add({
       id: r.id, source: "file", poId: null, poNo: r.poNo, invoiceNo: r.invoiceNo, date: new Date(r.t), companyId: r.companyId, amount: r.amount, currency: r.currencyCode,
       supplierId: r.supplierId, ownCategoryId: r.categoryId, description: r.description, itemNo: r.itemNo, materialGroup: r.materialGroup, categoryText: r.categoryText, quantity, unitPrice: quantity ? r.amount / quantity : null,
-      gl: r.glCode, costCentre: r.costCentre, department: r.department, termId: supplier.get(r.supplierId)?.paymentTermId ?? null, buyerId: null,
+      gl: r.glCode, costCentre: r.costCentre, department: r.department, termId: (r.paymentTerm && fileTerm(r.paymentTerm)) || (supplier.get(r.supplierId)?.paymentTermId ?? null), buyerId: r.buyer && fileBuyer(r.buyer),
     });
   }
   return {
     lines, currency, companies, categories, category: new Map(categories.map((c) => [c.id, c])), suppliers, supplier, contracts: covering, rules, noRate,
-    terms: new Map(terms.map((x) => [x.id, x])), lowCost: new Set(user.tenant.lowCostCountries), bands: cleanBands(user.tenant.spendBands), hasContracts: moduleOn(user.tenant, "contracts"),
+    terms: termOf, buyers, lowCost: new Set(user.tenant.lowCostCountries), bands: cleanBands(user.tenant.spendBands), hasContracts: moduleOn(user.tenant, "contracts"),
   };
 }
 export type Spend = Awaited<ReturnType<typeof loadSpend>>;
@@ -266,12 +287,9 @@ export async function analyse(user: CurrentUser, s: Spend, r: ReturnType<typeof 
     return [...new Set([...a.keys(), ...b.keys()])].map((k) => ({ key: k, value: a.get(k) ?? 0, before: b.get(k) ?? 0 })).sort((x, y) => y.value - x.value);
   };
   const buyerIds = [...new Set(s.lines.map((l) => l.buyerId).filter((x): x is string => !!x))];
-  const [buyers, scores] = await Promise.all([
-    db.user.findMany({ where: { id: { in: buyerIds }, tenantId: user.tenantId }, select: { id: true, name: true } }),
-    moduleOn(user.tenant, "evaluations") ? db.supplierEvaluation.findMany({
-      where: { tenantId: user.tenantId, status: "SUBMITTED", supplierId: { in: [...totals.keys()] } }, orderBy: [{ periodTo: "desc" }, { submittedAt: "desc" }], distinct: ["supplierId"], select: { supplierId: true, total: true, amberFrom: true },
-    }) : [],
-  ]);
+  const scores = moduleOn(user.tenant, "evaluations") ? await db.supplierEvaluation.findMany({
+    where: { tenantId: user.tenantId, status: "SUBMITTED", supplierId: { in: [...totals.keys()] } }, orderBy: [{ periodTo: "desc" }, { submittedAt: "desc" }], distinct: ["supplierId"], select: { supplierId: true, total: true, amberFrom: true },
+  }) : [];
 
   // Risks
   const ranked = [...totals].sort((a, b) => b[1] - a[1]);
@@ -302,5 +320,5 @@ export async function analyse(user: CurrentUser, s: Spend, r: ReturnType<typeof 
   }
   risks.sort((a, b) => b.value - a.value);
 
-  return { sum, supplierCount: totals.size, bands, byTerm, averageDays, cash, regions, currencies, dearer, small, fresh, unused, totals, costCentres: compare((l) => l.costCentre), buyers: compare((l) => l.buyerId), buyerName: new Map(buyers.map((b) => [b.id, b.name])), risks };
+  return { sum, supplierCount: totals.size, bands, byTerm, averageDays, cash, regions, currencies, dearer, small, fresh, unused, totals, costCentres: compare((l) => l.costCentre), buyers: compare((l) => l.buyerId), buyerName: new Map(buyerIds.map((id) => [id, s.buyers.get(id) ?? "A former user"] as const).sort((x, y) => x[1].localeCompare(y[1]))), risks };
 }

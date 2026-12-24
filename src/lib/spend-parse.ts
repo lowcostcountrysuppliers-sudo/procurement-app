@@ -19,6 +19,8 @@ export const FIELDS = [
   { key: "department", label: "Department", required: false },
   { key: "invoiceNo", label: "Invoice number", required: false },
   { key: "poNo", label: "PO number", required: false },
+  { key: "paymentTerm", label: "Payment terms", required: false },
+  { key: "buyer", label: "Buyer", required: false },
 ] as const;
 export type Field = (typeof FIELDS)[number]["key"];
 export type Columns = Partial<Record<Field, number>>;
@@ -28,19 +30,21 @@ const NAMES: Record<Field, string> = {
   supplier: "supplier suppliername vendor vendorname supplierlegalname nameofsupplier nameofvendor creditor creditorname company lieferant lieferantenname kreditor tedarikci tedarikciadi tedarikciunvani satici cari cariadi cariunvan unvan firma firmaadi name1 name",
   date: "date invoicedate postingdate purchasedate orderdate podate purchaseorderdate documentdate bookingdate datum rechnungsdatum buchungsdatum belegdatum bestelldatum tarih faturatarihi siparistarihi kayittarihi",
   amount: "amountwithoutvat amountexcludingvat amountexclvat amountexvat netamount netvalue netvalueamount amountnet net nettotal nettobetrag nettowert netto nettutar kdvharictutar kdvsiztutar matrah amount value total spend spendamount totalspend pospend invoicespend invoiceamount invoicevalue lineamount linetotal linevalue ordervalue netordervalue poamount povalue extendedprice betrag wert tutar toplam toplamtutar",
-  currency: "currency currencycode curr ccy crcy waehrung wahrung wrg parabirimi doviz dovizcinsi dovizkodu kur documentcurrency transactioncurrency invoicecurrency pocurrency originalcurrency",
+  currency: "currency currencycode curr ccy crcy waehrung wahrung wrg parabirimi doviz dovizcinsi dovizkodu kur documentcurrency transactioncurrency invoicecurrency pocurrency localcurrency originalcurrency",
   supplierNumber: "suppliernumber supplierno supplierid suppliercode vendornumber vendorno vendorid vendorcode vendor# erpnumber erpsuppliernumber lieferantennummer lieferantennr kreditornummer tedarikcino tedarikcikodu carikod carikodu saticikodu",
-  country: "suppliercountry suppliercountrycode vendorcountry vendorcountrycode country countrycode land ulke ulkekodu",
+  country: "suppliercountry suppliercountrycode vendorcountry vendorcountrycode country countrycode costcompetitivecountry land ulke ulkekodu",
   category: "category categorycode categoryname commodity spendcategory purchasingcategory kategorie warenkategorie kategori kategoriadi",
-  description: "description text itemdescription itemtext linedescription polinedescription podescription invoicedescription details shorttext materialdescription bezeichnung beschreibung kurztext aciklama tanim malzemeaciklamasi urunadi stokadi",
+  description: "description text itemdescription itemtext linedescription polinedescription polinedescriptionen descriptionen itemdescriptionen polinetext polinedesc itemdesc materialdesc podescription invoicedescription details shorttext materialdescription bezeichnung beschreibung kurztext aciklama tanim malzemeaciklamasi urunadi stokadi",
   itemNo: "itemno itemnumber item itemcode material materialnumber materialno sku partnumber partno article articleno artikelnummer artikelnr materialnummer malzemeno malzemekodu stokkodu urunkodu",
-  materialGroup: "materialgroup matlgroup itemgroup itemgroupno productgroup maingroup warengruppe materialgruppe malzemegrubu stokgrubu urungrubu",
+  materialGroup: "materialgroup matlgroup itemgroup itemgroupno materialgroupno productgroup maingroup warengruppe materialgruppe malzemegrubu stokgrubu urungrubu",
   quantity: "quantity qty quantityordered poquantity orderquantity invoicedquantity menge anzahl miktar adet",
   glCode: "glaccount gl glcode glaccountcode generalledgeraccount ledgeraccount accountcode account nominalcode sachkonto konto hesap hesapkodu muhasebekodu",
   costCentre: "costcentre costcenter costcentrecode costcentercode cc kostenstelle masrafmerkezi masrafyeri",
   department: "department dept businessunit abteilung departman bolum birim",
   invoiceNo: "invoicenumber invoiceno invoice documentnumber documentno rechnungsnummer rechnungsnr belegnummer faturano faturanumarasi belgeno",
   poNo: "ponumber pono poid po purchaseorder purchaseordernumber purchaseorderno purchasingdocument ordernumber orderno bestellnummer bestellung siparisno siparisnumarasi",
+  paymentTerm: "paymentterms paymentterm paymenttermno paymenttermcode paymenttermdescription paymenttermsdescription paymentcondition paymentconditions termsofpayment paymentdays zahlungsbedingung zahlungsbedingungen zahlungsziel betalingsbetingelse betalingsbetingelser odemekosulu odemekosullari odemevadesi vade vadegun",
+  buyer: "buyer buyername purchaser purchasername einkaufer einkaufername indkober satinalmaci satinalmasorumlusu satinalmauzmani purchasinggroup einkaufergruppe",
 };
 const LOOKUP = new Map<string, Field>();
 for (const [f, names] of Object.entries(NAMES)) for (const n of names.split(" ")) if (!LOOKUP.has(n)) LOOKUP.set(n, f as Field);
@@ -55,13 +59,30 @@ const MONEY = new RegExp(`(?<![A-Za-z])(?:in[ _])?(?:${CURRENCIES.map((c) => c.c
 const known = (cell: string) => { const h = heading(cell); return LOOKUP.has(h) ? h : heading(cell.replace(MONEY, "")); };
 
 // Many systems write "-" or "n/a" when they mean "empty".
-export const isBlank = (v: string | undefined) => !v || /^(?:[-–—.?]+|#?n\/a|#(?:ref|value|name|null|div\/0)[!?]?|null|none|\(blank\)|\(empty\))$/i.test(v.trim()) || !v.trim();
+export const isBlank = (v: string | undefined) => !v || /^(?:[-–—.?]+|(?:.*\s)?#?\(?n\/a\)?|#(?:ref|value|name|null|div\/0)[!?]?|null|none|\(blank\)|\(empty\))$/i.test(v.trim()) || !v.trim();
 
 // "PO Spend (DKK)" → DKK. Only codes the app knows, written in capitals, or a currency sign.
 export function headingCurrency(h: string, known: Set<string>): string | null {
   for (const m of h.matchAll(/(?<![A-Za-z])[A-Z]{2,3}(?![A-Za-z])|[€£₺]/g)) { const c = readCurrency(m[0]); if (known.has(c)) return c; }
   return null;
 }
+// "Spend Original Currency" belongs to "Original Currency", and not to a plain "Spend" that was already converted.
+const KINDS: [string, RegExp][] = [["original", /\b(?:original|orig|foreign|transaction|trans|fw|fremdwahrung|islem)\b/], ["document", /\b(?:document|doc|belegwahrung|belge)\b/], ["local", /\b(?:local|lc|hauswahrung|yerel)\b/]];
+const kindOf = (h: string) => KINDS.find(([, re]) => re.test(plain(h).replace(/[^a-z0-9]+/g, " ")))?.[0] ?? null;
+export const sameKind = (amount: string, currency: string) => {
+  const a = kindOf(amount), c = kindOf(currency);
+  return a === c || (a === null && c === "document") || (a === "document" && c === null);
+};
+const AMOUNT = /spend|amount|value|betrag|wert|tutar|\bnet\b/;
+export const amountOfKind = (head: string[], currency: string) => head.findIndex((h) => AMOUNT.test(plain(h)) && kindOf(h) !== null && kindOf(h) === kindOf(currency) && h !== currency);
+
+// Columns that can hold the supplier's name, for example "Vendor" beside "Supplier".
+const SUPPLIER = new Set(NAMES.supplier.split(" ").filter((n) => !/^(?:company|cari|unvan|firma|name1?|satici)$/.test(n)));
+export const supplierColumns = (head: string[]) => head.flatMap((h, i) => (SUPPLIER.has(heading(h)) ? [i] : []));
+
+// Files often hold the terms twice, as a code and as a text; the caller takes the one it can read best.
+export const termColumns = (head: string[]) => head.flatMap((h, i) => (/payment(?:term|condition)|termsofpayment|zahlungsbeding|zahlungsziel|betalingsbeting|odeme(?:kosul|vade)/.test(heading(h)) ? [i] : []));
+
 export const headKey = (head: string[]) => head.map((h) => plain(h).trim()).join("|");
 
 // The heading row is the one among the first rows with the most names we know.
@@ -145,6 +166,33 @@ export function readDate(raw: string, order: DayOrder): Date | null {
   const d = new Date(v); // "3 Jan 2025"
   return Number.isNaN(d.getTime()) ? null : utc(d.getFullYear(), d.getMonth() + 1, d.getDate());
 }
+
+// ---- Payment terms ----
+// "14 days 2%, 30 days net" → 30 days; "Lb. måned + 60 dage" → 60 days from the end of the month. Null when the text does not say it.
+export type Term = { days: number; endOfMonth: boolean };
+const DAYS = /(?<!\d)(?<!\d[.,])(\d{1,3})\s*-?\s*(?:days?|d|t|tag|tage|tagen|dage?|dagar|dagen|gun|gunluk|gunde|jours?|giorni|dias|dni|dk|enu|deu)(?![a-z])/g;
+const MONTHS = /(?<![\d.,])(\d{1,2})\s*(?:months?|monate?n?|maneder|ay)(?![a-z])/g;
+// ("30 DK 10D": some systems add a language code to the days.)
+// Without a word for "days" only the usual numbers count: "Net 30", "LB60 DK", "2/10 n 30".
+const USUAL = new Set([7, 8, 10, 14, 15, 20, 21, 25, 28, 30, 35, 40, 42, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100, 105, 110, 120, 150, 180]);
+const SHORT = /(?<![a-z0-9.,])(?:(?:net|netto|nett|n|lb|cm|eom)[\s/+]*)?(\d{1,3})(?![\d.,a-z])/g;
+const END_OF_MONTH = /\b(?:eom|cm|lb\d*|lbd|lobende)\b|\b(?:end|close) of (?:the )?(?:\w+ )?month|\bend (?:in|of) \d+ months?|(?:current|following|next) month|month end|monatsende|folgemonat|ultimo|ay sonu|fin de mois/;
+const NOW = /immediate|\bcash\b(?! discount)|kontant|^kt\b|sofort|prepay|advance|vorkasse|vorauskasse|pesin|(?:up)?on receipt|at sight|\bcod\b/;
+export function readTerm(raw: string | null | undefined): Term | null {
+  if (!raw || isBlank(raw)) return null;
+  const v = plain(raw).replace(/[-+]?\d+(?:[.,]\d+)?\s*%/g, " ");
+  const numbers = (re: RegExp, times = 1) => [...v.matchAll(re)].map((m) => Number(m[1]) * times);
+  // An early payment with a discount always has fewer days, so the largest number is the real term.
+  const days = numbers(DAYS), endOfMonth = END_OF_MONTH.test(v);
+  if (!days.length) days.push(...numbers(MONTHS, 30));
+  if (!days.length) days.push(...[...v.matchAll(/(\d{1,2})(?:st|nd|rd|th)\b/g)].map((m) => Number(m[1])));
+  if (!days.length) days.push(...numbers(SHORT).filter((n) => USUAL.has(n)));
+  if (!days.length && /(?:next|following|a|one) month|folgemonat/.test(v)) days.push(30);
+  if (days.length) { const max = Math.max(...days); return max <= 365 ? { days: max, endOfMonth } : null; }
+  return NOW.test(v) ? { days: 0, endOfMonth: false } : null;
+}
+export const termKey = (t: Term) => `${t.days}${t.endOfMonth ? "e" : ""}`;
+export const termName = (t: Term) => (t.days === 0 && !t.endOfMonth ? "Immediately" : `${t.days} days${t.endOfMonth ? " end of month" : ""}`);
 
 const CURRENCY_WORDS: Record<string, string> = { "€": "EUR", EURO: "EUR", EUROS: "EUR", $: "USD", US$: "USD", DOLLAR: "USD", USDOLLAR: "USD", "£": "GBP", POUND: "GBP", STG: "GBP", "₺": "TRY", TL: "TRY", TRL: "TRY", LIRA: "TRY", RMB: "CNY" };
 export const readCurrency = (raw: string) => { const v = raw.trim().toUpperCase().replace(/[\s.]/g, ""); return CURRENCY_WORDS[v] ?? v; };
