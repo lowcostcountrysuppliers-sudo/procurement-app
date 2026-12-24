@@ -1,5 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
+import { degrees, PDFDocument } from "pdf-lib";
+import sharp from "sharp";
 
 export const MAX_RECEIPT_MB = 10;
 
@@ -26,3 +28,26 @@ export const pictureFile = (picture: Buffer, fileName: string) => {
   const data = new Uint8Array(picture);
   return { fileName: fileName.slice(-150), mime: "image/jpeg", size: data.length, hash: hashOf(data), data };
 };
+
+// Turns a receipt clockwise by 90, 180 or 270 degrees. The hash stays that of the uploaded file, so the same upload is still
+// found as a duplicate. Null when it cannot be turned.
+export async function turnReceipt(file: { data: Uint8Array; mime: string }, turn: number, byPerson = false) {
+  try {
+    if (file.mime === "application/pdf") {
+      const pdf = await PDFDocument.load(file.data);
+      if (pdf.getPageCount() !== 1) return null;
+      const page = pdf.getPage(0);
+      page.setRotation(degrees((page.getRotation().angle + turn) % 360));
+      const data = new Uint8Array(await pdf.save());
+      return { data, size: data.length };
+    }
+    // Phones save which way is up next to the photo, and the browser already shows it that way.
+    const upright = ((await sharp(file.data).metadata()).orientation ?? 1) === 1;
+    if (!upright && !byPerson) return null;
+    const straight = upright ? file.data : await sharp(file.data).autoOrient().toBuffer();
+    const data = new Uint8Array(await sharp(straight).rotate(turn).flatten({ background: "#fff" }).jpeg({ quality: 90 }).toBuffer());
+    return { data, size: data.length, mime: "image/jpeg" };
+  } catch {
+    return null;
+  }
+}

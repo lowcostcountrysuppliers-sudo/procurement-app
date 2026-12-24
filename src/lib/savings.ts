@@ -11,11 +11,11 @@ export const STEP_LABEL: Record<SavingStep, string> = { IDEA: "Idea", IN_PROGRES
 export const STEPS: SavingStep[] = ["IDEA", "IN_PROGRESS", "AGREED", "DONE"];
 export const TYPE_LABEL: Record<SavingType, string> = { REDUCTION: "Cost reduction", AVOIDANCE: "Cost avoidance", CASH: "Better cash" };
 
-// Company admins, finance, managers and directors see the savings of everybody. A buyer sees only their own.
-const seesAll = (m: CurrentUser["memberships"][number]) => ["admin.settings", "finance.export"].some((p) => m.role.permissions.includes(p)) || ["manager", "director"].includes(m.role.key);
+// Company admins, managers and directors see the savings of everybody. A buyer sees only their own.
+const seesAll = (m: CurrentUser["memberships"][number]) => m.role.permissions.includes("admin.settings") || ["manager", "director"].includes(m.role.key);
 export const allSavingsCompanyIds = (u: CurrentUser) => [...new Set(u.memberships.filter(seesAll).map((m) => m.companyId))];
 export const canViewSavings = (u: CurrentUser) => moduleOn(u.tenant, "spend") && (canManageSpend(u) || allSavingsCompanyIds(u).length > 0);
-// Only the owner of a saving and the company admin change it. Finance, managers and directors only look.
+// Only the owner of a saving and the company admin change it. Managers and directors only look.
 export const canEditSaving = (u: CurrentUser, s: { ownerId: string }) => canManageSpend(u) && (s.ownerId === u.id || hasPermission(u, "admin.settings"));
 
 const include = { owner: { select: { id: true, name: true } }, supplier: { select: { id: true, name: true } }, category: { select: { id: true, name: true } }, files: { select: { id: true, fileName: true, size: true, createdAt: true } } } satisfies Prisma.SavingInclude;

@@ -14,7 +14,7 @@ export class AzureError extends Error {
 
 type Money = { amount?: number; currencyCode?: string };
 type Field = { valueString?: string; valueDate?: string; valueNumber?: number; valueCurrency?: Money; valueCountryRegion?: string; valueArray?: Field[]; valueObject?: Record<string, Field>; content?: string; confidence?: number };
-export type AzureResult = { content?: string; documents?: { docType?: string; fields?: Record<string, Field> }[] };
+export type AzureResult = { content?: string; pages?: { angle?: number }[]; documents?: { docType?: string; fields?: Record<string, Field> }[] };
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // The free plan allows one call of each kind per second, for all users together.
@@ -108,9 +108,12 @@ export function fromAzure(result: AzureResult, types: string[]): Reading {
   if (day?.valueDate && (day.confidence ?? 0) < 0.7) unsure.push("date");
   if (shop && (shop.confidence ?? 0) < 0.5) unsure.push("merchant");
   if (!sure) unsure.push("vat");
+  // The angle says how far the text is turned clockwise.
+  const quarter = ((Math.round((result.pages?.[0]?.angle ?? 0) / 90) % 4) + 4) % 4;
   const kind = f.ReceiptType?.valueString ?? "";
   return {
-    is_receipt: !!(amount || shop || day), merchant: shop?.valueString?.replace(/\s+/g, " ") ?? null, total: amount, currency, date: day?.valueDate ?? null, vat, other_tax: null, net: null,
+    letters_point: (["up", "right", "down", "left"] as const)[quarter],
+    vat_total: null, vat_rates: [], is_receipt: !!(amount || shop || day), merchant: shop?.valueString?.replace(/\s+/g, " ") ?? null, total: amount, currency, date: day?.valueDate ?? null, vat, other_tax: null, net: null,
     type: TYPES.filter(([k]) => k.test(kind)).map(([, name]) => types.find((t) => name.test(t))).find(Boolean) ?? null, unsure,
   };
 }

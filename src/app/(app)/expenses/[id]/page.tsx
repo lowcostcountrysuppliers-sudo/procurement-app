@@ -30,7 +30,7 @@ export default async function ExpensePage({ params, searchParams }: { params: Pr
       </div>
       <Notice msg={sp.msg} error={sp.error} />
       {reading ? (
-        <div className={card}><p className="mb-3 animate-pulse text-sm text-blue-800">Reading the receipt. This takes a few seconds…</p><Upload reading ai={ai} />{e.file && <div className="mt-4 max-w-md"><Receipt id={id} mime={e.file.mime} fileName={e.file.fileName} /></div>}</div>
+        <div className={card}><p className="mb-3 animate-pulse text-sm text-blue-800">Reading the receipt. This takes a few seconds…</p><Upload reading ai={ai} />{e.file && <div className="mt-4 max-w-md"><Receipt id={id} mime={e.file.mime} fileName={e.file.fileName} size={e.file.size} /></div>}</div>
       ) : (
         <>
           <div><Problems list={checks.get(id)!.problems} /></div>
@@ -38,11 +38,12 @@ export default async function ExpensePage({ params, searchParams }: { params: Pr
           {e.reading === "DONE" && <p className="text-sm text-slate-600">We filled this in from your receipt. Please compare it with the picture. Yellow means we are not sure.</p>}
           <div className={`grid gap-5 ${e.file ? "lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]" : "max-w-2xl"}`}>
             <ExpenseForm key={e.updatedAt.toISOString()} action={saveExpense} value={toValue(e)} currency={company.currencyCode} hasReceipt={!!e.file} hasNext={left > 0} {...choices} />
-            {e.file && <aside className={`${card} h-fit lg:sticky lg:top-4 ${"order-first lg:order-none"}`}><Receipt id={id} mime={e.file.mime} fileName={e.file.fileName} tall /></aside>}
+            {e.file && <aside className={`${card} h-fit lg:sticky lg:top-4 ${"order-first lg:order-none"}`}><Receipt id={id} mime={e.file.mime} fileName={e.file.fileName} size={e.file.size} tall /></aside>}
           </div>
           <form action={expenseAction} className="flex flex-wrap gap-2">
             <input type="hidden" name="id" value={id} />
             {e.file && ai && !e.claim && <SubmitButton name="op" value="read_again" className={`${small} border border-slate-300 bg-white text-slate-700 hover:bg-slate-50`}>Read the receipt again</SubmitButton>}
+            {e.file && <SubmitButton name="op" value="turn" className={`${small} border border-slate-300 bg-white text-slate-700 hover:bg-slate-50`}>Turn the picture</SubmitButton>}
             {e.file && <SubmitButton name="op" value="remove_receipt" className={`${small} border border-slate-300 bg-white text-slate-700 hover:bg-slate-50`}>Change the receipt</SubmitButton>}
             {e.claim && <SubmitButton name="op" value="take_out" className={`${small} border border-slate-300 bg-white text-slate-700 hover:bg-slate-50`}>Take out of {e.claim.number}</SubmitButton>}
             <SubmitButton name="op" value="delete" className={`${small} text-red-700 hover:bg-red-50`}>Delete this expense</SubmitButton>

@@ -2,14 +2,14 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { canViewContracts, contractVisibleWhere } from "@/lib/contracts";
+import { canOpenContract, contractVisibleWhere } from "@/lib/contracts";
 import type { Prisma } from "@/generated/prisma/client";
 import { compareText } from "@/lib/contract-files";
 import { formatDate } from "@/lib/po";
 
 export default async function ComparePage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ a?: string; b?: string }> }) {
   const user = await requireUser();
-  if (!canViewContracts(user)) notFound();
+  if (!canOpenContract(user)) notFound();
   const { id } = await params;
   const sp = await searchParams;
   const c = await db.contract.findFirst({ where: { id, tenantId: user.tenantId, AND: [(await contractVisibleWhere(user)) as Prisma.ContractWhereInput] }, include: { versions: { orderBy: { versionNo: "asc" }, select: { versionNo: true, text: true, byName: true, createdAt: true } } } });

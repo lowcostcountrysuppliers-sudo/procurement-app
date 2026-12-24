@@ -4,7 +4,7 @@ import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { canOpenSuppliers, requireUser, hasPermission } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { PO_STATUS_LABEL, PO_STATUS_STYLE, canOpenPO, formatDate, formatMoney } from "@/lib/po";
+import { PO_STATUS_LABEL, PO_STATUS_STYLE, canOpenPO, canViewPOs, formatDate, formatMoney } from "@/lib/po";
 import { PoDocument, loadPoDocument } from "@/components/po-document";
 import { poAction } from "../actions";
 import { CopyButton } from "./copy-button";
@@ -53,7 +53,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
 
   return (
     <div className="max-w-5xl space-y-5">
-      <Link href="/purchase-orders" className="text-sm text-blue-700 hover:underline">← Purchase orders</Link>
+      <Link href={canViewPOs(user) ? "/purchase-orders" : "/approvals"} className="text-sm text-blue-700 hover:underline">← {canViewPOs(user) ? "Purchase orders" : "Approvals"}</Link>
       <div className="flex flex-wrap items-center gap-3">
         <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-blue-600 text-lg font-semibold text-white">{po.supplier.name.slice(0, 1).toUpperCase()}</span>
         <div><h1 className="text-2xl font-semibold text-slate-900">{po.number}</h1><p className="text-sm text-slate-600">{po.supplier.name}</p></div>

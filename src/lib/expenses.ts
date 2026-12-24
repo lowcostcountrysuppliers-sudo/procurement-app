@@ -114,7 +114,10 @@ export async function checkExpenses(rows: ExpenseRow[], s: ExpenseSettings, curr
     const missing = [amount === null && "amount", !e.spentOn && "date", !e.type && "type", !car && !e.merchant && "shop"].filter(Boolean);
     if (missing.length) stop(`Fill in: ${missing.join(", ")}`);
     const unsure = e.unsure.filter((f) => !missing.includes(FIELD[f]));
-    if (unsure.length) stop(`Not sure about the ${unsure.map((f) => FIELD[f] ?? f).join(", ")}, please check`);
+    // What decides about the money must be checked before sending. An unsure VAT or type is only a warning, which the approver sees too.
+    const names = (list: string[]) => list.map((f) => FIELD[f] ?? f).join(", "), soft = unsure.filter((f) => f === "vat" || f === "typeId") as string[], hard = unsure.filter((f) => !soft.includes(f));
+    if (hard.length) stop(`Not sure about the ${names(hard)}, please check`);
+    if (soft.length) warn(`Not sure about the ${names(soft)}`);
     if (e.spentOn && e.spentOn.getTime() > now + DAY) stop("The date is in the future");
     if (e.type && !e.type.isActive) stop(`"${e.type.name}" is no longer used, choose another type`);
     if (e.type?.needsGuests && !e.guests) stop("Write who was there and why");
