@@ -28,13 +28,13 @@ const NAMES: Record<Field, string> = {
   supplier: "supplier suppliername vendor vendorname supplierlegalname nameofsupplier nameofvendor creditor creditorname company lieferant lieferantenname kreditor tedarikci tedarikciadi tedarikciunvani satici cari cariadi cariunvan unvan firma firmaadi name1 name",
   date: "date invoicedate postingdate purchasedate orderdate podate purchaseorderdate documentdate bookingdate datum rechnungsdatum buchungsdatum belegdatum bestelldatum tarih faturatarihi siparistarihi kayittarihi",
   amount: "amountwithoutvat amountexcludingvat amountexclvat amountexvat netamount netvalue netvalueamount amountnet net nettotal nettobetrag nettowert netto nettutar kdvharictutar kdvsiztutar matrah amount value total spend spendamount totalspend pospend invoicespend invoiceamount invoicevalue lineamount linetotal linevalue ordervalue netordervalue poamount povalue extendedprice betrag wert tutar toplam toplamtutar",
-  currency: "currency currencycode curr ccy crcy waehrung wahrung wrg parabirimi doviz dovizcinsi dovizkodu kur documentcurrency transactioncurrency invoicecurrency pocurrency originalcurrency",
+  currency: "currency currencycode curr ccy crcy waehrung wahrung wrg parabirimi doviz dovizcinsi dovizkodu kur documentcurrency transactioncurrency invoicecurrency pocurrency localcurrency originalcurrency",
   supplierNumber: "suppliernumber supplierno supplierid suppliercode vendornumber vendorno vendorid vendorcode vendor# erpnumber erpsuppliernumber lieferantennummer lieferantennr kreditornummer tedarikcino tedarikcikodu carikod carikodu saticikodu",
-  country: "suppliercountry suppliercountrycode vendorcountry vendorcountrycode country countrycode land ulke ulkekodu",
+  country: "suppliercountry suppliercountrycode vendorcountry vendorcountrycode country countrycode costcompetitivecountry land ulke ulkekodu",
   category: "category categorycode categoryname commodity spendcategory purchasingcategory kategorie warenkategorie kategori kategoriadi",
-  description: "description text itemdescription itemtext linedescription polinedescription polinedescriptionen descriptionen itemdescriptionen polinetext podescription invoicedescription details shorttext materialdescription bezeichnung beschreibung kurztext aciklama tanim malzemeaciklamasi urunadi stokadi",
+  description: "description text itemdescription itemtext linedescription polinedescription polinedescriptionen descriptionen itemdescriptionen polinetext polinedesc itemdesc materialdesc podescription invoicedescription details shorttext materialdescription bezeichnung beschreibung kurztext aciklama tanim malzemeaciklamasi urunadi stokadi",
   itemNo: "itemno itemnumber item itemcode material materialnumber materialno sku partnumber partno article articleno artikelnummer artikelnr materialnummer malzemeno malzemekodu stokkodu urunkodu",
-  materialGroup: "materialgroup matlgroup itemgroup itemgroupno productgroup maingroup warengruppe materialgruppe malzemegrubu stokgrubu urungrubu",
+  materialGroup: "materialgroup matlgroup itemgroup itemgroupno materialgroupno productgroup maingroup warengruppe materialgruppe malzemegrubu stokgrubu urungrubu",
   quantity: "quantity qty quantityordered poquantity orderquantity invoicedquantity menge anzahl miktar adet",
   glCode: "glaccount gl glcode glaccountcode generalledgeraccount ledgeraccount accountcode account nominalcode sachkonto konto hesap hesapkodu muhasebekodu",
   costCentre: "costcentre costcenter costcentrecode costcentercode cc kostenstelle masrafmerkezi masrafyeri",
@@ -55,13 +55,27 @@ const MONEY = new RegExp(`(?<![A-Za-z])(?:in[ _])?(?:${CURRENCIES.map((c) => c.c
 const known = (cell: string) => { const h = heading(cell); return LOOKUP.has(h) ? h : heading(cell.replace(MONEY, "")); };
 
 // Many systems write "-" or "n/a" when they mean "empty".
-export const isBlank = (v: string | undefined) => !v || /^(?:[-–—.?]+|#?n\/a|#(?:ref|value|name|null|div\/0)[!?]?|null|none|\(blank\)|\(empty\))$/i.test(v.trim()) || !v.trim();
+export const isBlank = (v: string | undefined) => !v || /^(?:[-–—.?]+|(?:.*\s)?#?\(?n\/a\)?|#(?:ref|value|name|null|div\/0)[!?]?|null|none|\(blank\)|\(empty\))$/i.test(v.trim()) || !v.trim();
 
 // "PO Spend (DKK)" → DKK. Only codes the app knows, written in capitals, or a currency sign.
 export function headingCurrency(h: string, known: Set<string>): string | null {
   for (const m of h.matchAll(/(?<![A-Za-z])[A-Z]{2,3}(?![A-Za-z])|[€£₺]/g)) { const c = readCurrency(m[0]); if (known.has(c)) return c; }
   return null;
 }
+// "Spend Original Currency" belongs to "Original Currency", and not to a plain "Spend" that was already converted.
+const KINDS: [string, RegExp][] = [["original", /\b(?:original|orig|foreign|transaction|trans|fw|fremdwahrung|islem)\b/], ["document", /\b(?:document|doc|belegwahrung|belge)\b/], ["local", /\b(?:local|lc|hauswahrung|yerel)\b/]];
+const kindOf = (h: string) => KINDS.find(([, re]) => re.test(plain(h).replace(/[^a-z0-9]+/g, " ")))?.[0] ?? null;
+export const sameKind = (amount: string, currency: string) => {
+  const a = kindOf(amount), c = kindOf(currency);
+  return a === c || (a === null && c === "document") || (a === "document" && c === null);
+};
+const AMOUNT = /spend|amount|value|betrag|wert|tutar|\bnet\b/;
+export const amountOfKind = (head: string[], currency: string) => head.findIndex((h) => AMOUNT.test(plain(h)) && kindOf(h) !== null && kindOf(h) === kindOf(currency) && h !== currency);
+
+// Columns that can hold the supplier's name, for example "Vendor" beside "Supplier".
+const SUPPLIER = new Set(NAMES.supplier.split(" ").filter((n) => !/^(?:company|cari|unvan|firma|name1?|satici)$/.test(n)));
+export const supplierColumns = (head: string[]) => head.flatMap((h, i) => (SUPPLIER.has(heading(h)) ? [i] : []));
+
 export const headKey = (head: string[]) => head.map((h) => plain(h).trim()).join("|");
 
 // The heading row is the one among the first rows with the most names we know.

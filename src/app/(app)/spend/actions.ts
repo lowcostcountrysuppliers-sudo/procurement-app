@@ -32,7 +32,7 @@ async function readInto(tenantId: string, book: Awaited<ReturnType<typeof openSh
   if (part.rows.length > MAX_ROWS + 15) return null;
   const { headerRow, columns } = findColumns(part.rows), head = part.rows[headerRow] ?? [], key = sha(headKey(head));
   const [layout, currencies] = await Promise.all([db.spendLayout.findUnique({ where: { tenantId_headKey: { tenantId, headKey: key } } }), db.currency.findMany({ select: { code: true } })]);
-  const options: ImportOptions = layout ? { ...(layout.options as ImportOptions), remembered: true } : guessOptions(head, columns, new Set(currencies.map((c) => c.code)));
+  const options: ImportOptions = layout ? { ...(layout.options as ImportOptions), remembered: true } : guessOptions(head, columns, new Set(currencies.map((c) => c.code)), part.rows.slice(headerRow + 1));
   return { sheetName: book.sheets[index].name, headerRow, headKey: key, data: await packRows(part), options: options as Prisma.InputJsonValue };
 }
 

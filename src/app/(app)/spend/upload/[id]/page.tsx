@@ -55,9 +55,10 @@ export default async function CheckUploadPage({ params, searchParams }: { params
       )}
       {options.remembered && <p className="rounded-md bg-blue-50 px-3 py-2 text-sm text-blue-900">This file has the same columns as an earlier one, so the app used your choices from that time.</p>}
       {c.currencyWarning && <p role="alert" className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">The heading “{c.head[cols.amount!]}” says the amounts are in <b>{c.currencyWarning}</b>, but you chose something else. If the heading is right, open Columns, set Currency to “Not in the file” and choose {c.currencyWarning}.</p>}
+      {c.kindWarning && <p role="alert" className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">The amounts come from “{c.head[cols.amount!].trim()}” and the currency from “{c.head[cols.currency!].trim()}”. Please check that they belong together. If the amounts are already converted, open Columns, set Currency to “Not in the file” and choose their currency.</p>}
       {c.missing.length > 0 && <p role="alert" className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">Please show the app where to find: <b>{c.missing.map((m) => m.label.toLowerCase()).join(", ")}</b>.</p>}
 
-      <details className={`${card} text-sm`} open={c.missing.length > 0 || !!c.currencyWarning}>
+      <details className={`${card} text-sm`} open={c.missing.length > 0 || !!c.currencyWarning || c.kindWarning}>
         <summary className="cursor-pointer font-semibold text-slate-900">Columns {c.missing.length === 0 && <span className="font-normal text-slate-500">({Object.keys(cols).length} found, click to change)</span>}</summary>
         <form action={chooseColumns} className="mt-3 space-y-3">
           <input type="hidden" name="id" value={id} />

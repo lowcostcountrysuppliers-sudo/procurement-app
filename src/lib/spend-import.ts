@@ -5,7 +5,7 @@ import { db } from "@/lib/db";
 import { ALL_COUNTRIES } from "@/lib/suppliers";
 import { loadConverter } from "@/lib/rates";
 import type { Rows } from "@/lib/sheet-import";
-import { FIELDS, aliasKey, dayOrder, decimalSign, headingCurrency, isBlank, nameKey, nameMatcher, plain, readCurrency, readDate, readNumber, type Columns, type Field } from "@/lib/spend-parse";
+import { FIELDS, aliasKey, amountOfKind, sameKind, supplierColumns, dayOrder, decimalSign, headingCurrency, isBlank, nameKey, nameMatcher, plain, readCurrency, readDate, readNumber, type Columns, type Field } from "@/lib/spend-parse";
 
 export const MAX_ROWS = 100_000;
 export const MAX_FILE_MB = 50;
@@ -37,11 +37,18 @@ export async function unpackRows(data: Uint8Array | null): Promise<Rows> {
 }
 
 // The choices the app proposes for a sheet.
-export function guessOptions(head: string[], columns: Columns, known: Set<string>): ImportOptions {
+export function guessOptions(head: string[], columns: Columns, known: Set<string>, body: string[][]): ImportOptions {
   const c = { ...columns };
+  // With both "Supplier" and "Vendor", the one with more different names holds the real companies; the other one is often the group.
+  const names = supplierColumns(head).map((i) => ({ i, n: new Set(body.map((r) => aliasKey(r[i] ?? "")).filter((v) => !isBlank(v))).size })).sort((a, b) => b.n - a.n);
+  if (names.length > 1 && c.supplier !== undefined) c.supplier = names[0].i;
   // "PO Spend (DKK)": the amounts are in DKK, whatever a column such as "Original currency" says.
   const currency = c.amount === undefined ? null : headingCurrency(head[c.amount] ?? "", known);
   if (currency) delete c.currency;
+  else if (c.amount !== undefined && c.currency !== undefined && !sameKind(head[c.amount], head[c.currency])) {
+    const right = amountOfKind(head, head[c.currency]);
+    if (right >= 0) c.amount = right; else delete c.currency; // the user says which currency it is
+  }
   return { columns: c, ...(currency ? { currency } : {}) };
 }
 
@@ -52,6 +59,7 @@ export type ReadyRow = {
 };
 export type NewName = { key: string; name: string; rows: number; suggestion: { id: string; name: string } | null; country: string | null; number: string | null };
 
+const ISO_CURRENCIES = new Set(Intl.supportedValuesOf("currency"));
 const COUNTRY = new Map<string, string>();
 // Country names as other systems write them: English, German and Turkish, long and short.
 const NAMES_OF = ["en", "de", "tr"].flatMap((l) => (["long", "short"] as const).map((style) => new Intl.DisplayNames([l], { type: "region", style })));
@@ -75,6 +83,7 @@ export async function checkImport(imp: { id: string; tenantId: string; companyId
   // A heading such as "Amount (DKK)" beside another chosen currency is almost always a mistake.
   const said = col.amount === undefined ? null : headingCurrency(head[col.amount] ?? "", codes);
   const currencyWarning = said && (col.currency !== undefined ? body.some((r) => { const v = readCurrency(cell(r, "currency")); return v && v !== said; }) : !!options.currency && options.currency !== said) ? said : null;
+  const kindWarning = !said && col.amount !== undefined && col.currency !== undefined && !sameKind(head[col.amount] ?? "", head[col.currency] ?? "");
   // Orders to other companies of the same group are not spend with suppliers.
   let internal: (LeaveOut & { rows: number }) | null = null;
   for (const [i, h] of head.entries()) {
@@ -83,7 +92,7 @@ export async function checkImport(imp: { id: string; tenantId: string; companyId
     for (const r of body) { const v = (r[i] ?? "").trim(); if (/^(internal|intercompany|inter-company|intern|grup ici)$/i.test(plain(v))) n.set(v, (n.get(v) ?? 0) + 1); }
     for (const [value, rows] of n) if (!internal && rows < body.length && !leaveOut.some((x) => x.column === i && x.value === value)) internal = { column: i, value, rows };
   }
-  const base = { head, sample: body.slice(0, 3), missing, company, total: body.length, allowCurrency: col.currency === undefined, leaveOut, internal, currencyWarning, body };
+  const base = { head, sample: body.slice(0, 3), missing, company, total: body.length, allowCurrency: col.currency === undefined, leaveOut, internal, currencyWarning, kindWarning, body };
   if (missing.length) return { ...base, ready: [] as ReadyRow[], problems: [], skipped: [], names: [] as NewName[], sum: 0, fileSum: null, noRate: 0, extraOf: (): Record<string, string> | null => null, unknownCategories: [] as string[] };
 
   const t = imp.tenantId;
@@ -144,6 +153,7 @@ export async function checkImport(imp: { id: string; tenantId: string; companyId
     if (amount === null) return bad(cell(r, "amount") ? `The amount “${cell(r, "amount").slice(0, 30)}” is not a number.` : "The amount is missing.");
     if (Math.abs(amount) >= 1e12) return bad("The amount is too large.");
     const currencyCode = col.currency === undefined ? options.currency! : readCurrency(cell(r, "currency"));
+    if (!known.has(currencyCode) && ISO_CURRENCIES.has(currencyCode)) return bad(`There are no exchange rates for ${currencyCode}. If the file also has a column with converted amounts, you can choose that one under Columns.`);
     if (!known.has(currencyCode)) return bad(currencyCode ? `The currency “${currencyCode.slice(0, 20)}” is not known. Use for example EUR.` : "The currency is missing.");
     const poNo = text("poNo", 60);
     if (poNo && poNumbers.has(poNo.toUpperCase())) return void skipped.push({ row, message: `${poNo} is already in this app.` });
