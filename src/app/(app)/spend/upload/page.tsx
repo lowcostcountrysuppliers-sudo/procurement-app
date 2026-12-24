@@ -14,7 +14,7 @@ export default async function UploadPage({ searchParams }: { searchParams: Promi
   const sp = await searchParams, ids = spendCompanyIds(user);
   const [companies, imports] = await Promise.all([
     db.company.findMany({ where: { id: { in: ids } }, orderBy: { createdAt: "asc" }, select: { id: true, name: true } }),
-    db.spendImport.findMany({ where: { tenantId: user.tenantId, companyId: { in: ids } }, omit: { sheet: true }, orderBy: { createdAt: "desc" }, take: 100 }),
+    db.spendImport.findMany({ where: { tenantId: user.tenantId, companyId: { in: ids } }, omit: { data: true, file: true }, orderBy: { createdAt: "desc" }, take: 100 }),
   ]);
   const people = new Map((await db.user.findMany({ where: { id: { in: imports.map((i) => i.createdById) } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
   return (
@@ -25,6 +25,7 @@ export default async function UploadPage({ searchParams }: { searchParams: Promi
         <ol className="list-decimal space-y-1 pl-5 text-slate-700">
           <li>Export your purchases or supplier invoices to Excel, or fill in the template. One row is one purchase.</li>
           <li>The file needs a <b>supplier</b>, a <b>date</b>, an <b>amount without VAT</b> and a <b>currency</b>. All other columns are optional, and their order does not matter.</li>
+          <li>From Apple Numbers, choose File → Export To → Excel. If the file has several sheets, the app finds the one with the purchases.</li>
           <li>Upload it here. You check everything on the next page before it is saved.</li>
         </ol>
         <div className="flex flex-wrap items-center gap-3">
@@ -40,7 +41,7 @@ export default async function UploadPage({ searchParams }: { searchParams: Promi
           <tbody className="divide-y divide-slate-100">
             {imports.map((i) => (
               <tr key={i.id}>
-                <td className="px-4 py-3">{i.status === "CHECKING" ? <Link href={`/spend/upload/${i.id}`} className="font-medium text-blue-700 hover:underline">{i.fileName}</Link> : <span className="font-medium text-slate-900">{i.fileName}</span>}{companies.length > 1 && <span className="block text-xs text-slate-500">{companies.find((c) => c.id === i.companyId)?.name}</span>}</td>
+                <td className="px-4 py-3">{i.status === "CHECKING" ? <Link href={`/spend/upload/${i.id}`} className="font-medium text-blue-700 hover:underline">{i.fileName}</Link> : <span className="font-medium text-slate-900">{i.fileName}</span>}{(i.sheets as unknown[]).length > 1 && <span className="block text-xs text-slate-500">Sheet {i.sheetName}</span>}{companies.length > 1 && <span className="block text-xs text-slate-500">{companies.find((c) => c.id === i.companyId)?.name}</span>}</td>
                 <td className="whitespace-nowrap px-4 py-3 text-slate-600">{formatDate(i.savedAt ?? i.createdAt)}<span className="block text-xs">{people.get(i.createdById)}</span></td>
                 <td className="px-4 py-3">{i.status === "CHECKING" ? <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700">Not saved yet</span> : i.rowCount.toLocaleString("en-GB")}</td>
                 <td className="px-4 py-3 text-slate-600">{i.status === "CHECKING" ? "–" : i.skipped + i.problems}</td>

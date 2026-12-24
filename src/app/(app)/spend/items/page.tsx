@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/auth";
-import { applyFilter, canManageSpend, canViewSpend, filterQuery, itemStats, loadSpend, type ItemStat, type Spend, type SpendFilter, type SpendLine } from "@/lib/spend";
+import { applyFilter, canManageSpend, canViewSpend, filterQuery, itemStats, loadSpend, priceEffect, type ItemStat, type Spend, type SpendFilter, type SpendLine } from "@/lib/spend";
 import { formatDate } from "@/lib/po";
 import { Filters, MissingRates, NoSpend, SpendHeader, card, money, price, unsortedCount } from "../ui";
 
@@ -23,7 +23,7 @@ export default async function SpendItemsPage({ searchParams }: { searchParams: P
   const history = itemStats(r.kept.filter((l) => l.itemNo && now.has(l.itemNo.toLowerCase()) && (r.all || l.date.getUTCFullYear() <= r.year)));
   const rows = history.map((h) => ({ ...now.get(h.itemNo.toLowerCase())!, change: h.change })).filter((i) =>
     show === "dearer" ? i.change && i.change.percent >= 0.5 : show === "cheaper" ? i.change && i.change.percent <= -0.5 : show === "several" ? i.suppliers > 1 : show === "single" ? i.suppliers === 1 && i.purchases > 1 : true)
-    .sort((a, b) => (show === "dearer" || show === "cheaper" ? Math.abs(b.change!.percent) - Math.abs(a.change!.percent) : b.value - a.value));
+    .sort((a, b) => (show === "dearer" || show === "cheaper" ? priceEffect(b) - priceEffect(a) : b.value - a.value));
   const query = filterQuery(f, { year: r.all ? "all" : String(r.year) });
   return (
     <div className="max-w-6xl space-y-5">
@@ -55,7 +55,7 @@ export default async function SpendItemsPage({ searchParams }: { searchParams: P
             </table>
           </div>
           {rows.length > LIMIT && <p className="text-sm text-slate-500">The first {LIMIT} of {rows.length} items are shown. Use the filters to see others.</p>}
-          <p className="text-xs text-slate-500">Prices are compared within the same supplier and currency. If an item has several suppliers, you see the one with the largest change. Uploaded files need a quantity column to show prices.</p>
+          <p className="text-xs text-slate-500">Prices are compared within the same supplier and currency. If an item has several suppliers, you see the one with the largest change. A price that is more than 4 times higher or lower is not shown, because it is usually another unit or a general item number. Uploaded files need a quantity column to show prices.</p>
         </>
       )}
     </div>

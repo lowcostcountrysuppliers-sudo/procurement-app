@@ -7,7 +7,7 @@ export { card, primary, secondary, Notice } from "../evaluations/ui";
 
 export const money = (v: number, currency: string) => new Intl.NumberFormat("en-GB", { style: "currency", currency, maximumFractionDigits: 0, minimumFractionDigits: 0 }).format(Math.round(v) || 0);
 export const price = (v: number, currency: string) => new Intl.NumberFormat("en-GB", { style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(v);
-export const percent = (v: number, of: number) => (of > 0 ? `${Math.round((v / of) * 100)}%` : "–");
+export const percent = (v: number, of: number) => (of > 0 ? (v > 0 && v / of < 0.005 ? "<1%" : `${Math.round((v / of) * 100)}%`) : "–");
 
 export function change(now: number, before: number) {
   if (before <= 0) return null;
