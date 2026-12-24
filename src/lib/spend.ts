@@ -218,7 +218,7 @@ export function itemStats(lines: SpendLine[]) {
       const percent = (ratio - 1) * 100;
       if (!change || Math.abs(percent) > Math.abs(change.percent)) change = { supplierId: first.supplierId, currency: first.currency, first, last, percent };
     }
-    return { itemNo: ls[ls.length - 1].itemNo!, description: ls.findLast((l) => l.description)?.description ?? "", suppliers: new Set(ls.map((l) => l.supplierId)).size, purchases: ls.length, value: total(ls), change, lines: ls };
+    return { itemNo: ls[ls.length - 1].itemNo!, description: ls.findLast((l) => l.description)?.description ?? "", suppliers: new Set(ls.map((l) => l.supplierId)).size, purchases: ls.length, value: total(ls), change, latest: ls.findLast((l) => l.unitPrice && l.unitPrice > 0 && (l.quantity ?? 0) > 0) ?? null, lines: ls };
   });
 }
 export type ItemStat = ReturnType<typeof itemStats>[number];
