@@ -2,7 +2,9 @@ import { redirect } from "next/navigation";
 import { requireUser, hasPermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { ALL_COUNTRIES, REGIONS, regionOf } from "@/lib/suppliers";
+import { CURRENCIES } from "@/lib/reference-data";
 import { cleanBands } from "@/lib/spend";
+import { spendCurrencyOf } from "@/lib/spend-parse";
 import { SubmitButton } from "@/components/submit-button";
 import { saveSpendSettings } from "../actions";
 import { SettingsHeader, cell, saveBtn } from "../ui";
@@ -12,14 +14,23 @@ export default async function SpendSettingsPage({ searchParams }: { searchParams
   if (!hasPermission(user, "admin.settings")) redirect("/dashboard");
   const { error, saved } = await searchParams;
   const company = await db.company.findFirst({ where: { tenantId: user.tenantId }, orderBy: { createdAt: "asc" }, select: { currencyCode: true } });
+  const own = spendCurrencyOf(null, company?.currencyCode ?? "EUR");
   const bands = cleanBands(user.tenant.spendBands), low = new Set(user.tenant.lowCostCountries);
   return (
     <div className="max-w-4xl space-y-5">
-      <SettingsHeader title="Spend analysis" intro="These choices change only how the Analysis page groups your suppliers." error={error} saved={saved} />
+      <SettingsHeader title="Spend analysis" intro="These choices change only what Spend analysis shows. Your purchase orders and contracts stay as they are." error={error} saved={saved} />
       <form action={saveSpendSettings} className="space-y-5">
         <section className="rounded-xl border border-slate-200 bg-white p-5 text-sm">
+          <h2 className="font-semibold text-slate-900">Currency</h2>
+          <p className="text-slate-600">Spend analysis opens in this currency, and everyone can switch it at the top of the page. Each purchase uses the exchange rate of its own day. A stable currency makes it easier to compare years.</p>
+          <select key={user.tenant.spendCurrency ?? ""} name="spendCurrency" aria-label="Currency of Spend analysis" defaultValue={user.tenant.spendCurrency ?? ""} className={`${cell} mt-3`}>
+            <option value="">Automatic ({own})</option>{CURRENCIES.map((x) => <option key={x.code} value={x.code}>{x.code} – {x.name}</option>)}
+          </select>
+          <p className="mt-2 text-xs text-slate-500">If you change the currency, check the limits below too.</p>
+        </section>
+        <section className="rounded-xl border border-slate-200 bg-white p-5 text-sm">
           <h2 className="font-semibold text-slate-900">Supplier size groups</h2>
-          <p className="text-slate-600">The limits between small and large suppliers, spend per year in {company?.currencyCode ?? "your main currency"}. The first limit also decides what counts as a small order.</p>
+          <p className="text-slate-600">The limits between small and large suppliers, spend per year in {user.tenant.spendCurrency ?? own}. The first limit also decides what counts as a small order.</p>
           <div className="mt-3 flex flex-wrap gap-2">
             {[0, 1, 2, 3].map((i) => <input key={i} name="band" type="number" min="1" step="1" defaultValue={bands[i] ?? ""} aria-label={`Limit ${i + 1}`} placeholder="Not used" className={`${cell} w-36`} />)}
           </div>

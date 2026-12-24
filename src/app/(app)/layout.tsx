@@ -36,7 +36,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     : null;
   return (
     <div className="min-h-screen bg-slate-50 md:flex">
-      <aside className="border-b border-slate-200 bg-white md:w-60 md:border-b-0 md:border-r">
+      <aside className="border-b border-slate-200 bg-white md:w-60 md:shrink-0 md:border-b-0 md:border-r">
         <div className="px-5 py-4">
           <p className="text-sm font-semibold text-blue-700">Procurement</p>
           <p className="truncate text-xs text-slate-500">{user.tenant.name}</p>
@@ -53,7 +53,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           )}
         </nav>
       </aside>
-      <div className="flex-1">
+      <div className="min-w-0 flex-1">
         <header className="flex items-center justify-end gap-4 border-b border-slate-200 bg-white px-6 py-3">
           <Link href="/account" className="text-right text-sm text-slate-700 hover:underline">{user.name}<span className="block text-xs text-slate-500">{[...new Set(user.memberships.map((m) => m.role.name))].join(", ")}</span></Link>
           <form action={logout}>

@@ -56,6 +56,7 @@ model Tenant {
   // Spend analysis settings
   lowCostCountries String[] @default(["AL", "AM", "AZ", "BA", "BD", "BG", "BY", "CN", "CZ", "EE", "GE", "HR", "HU", "ID", "IN", "KH", "KZ", "LA", "LK", "LT", "LV", "MD", "ME", "MK", "MM", "MN", "MY", "NP", "PH", "PK", "PL", "RO", "RS", "SI", "SK", "TH", "TR", "UA", "UZ", "VN", "XK"]) // ISO codes the admin counts as low cost
   spendBands       Int[]    @default([1000, 10000, 50000]) // limits of the supplier size groups, per year, main currency
+  spendCurrency    String?  @db.Char(3) // currency of Spend analysis; empty = the company currency
 
   glAccounts      GlAccount[]
   spendImports    SpendImport[]

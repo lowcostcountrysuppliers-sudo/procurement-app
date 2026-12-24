@@ -2,6 +2,9 @@
 
 import { CURRENCIES } from "@/lib/reference-data";
 
+// A company with accounts in lira still compares years in a stable currency, unless it chooses another one in Settings.
+export const spendCurrencyOf = (chosen: string | null, company: string) => chosen ?? (company === "TRY" ? "EUR" : company);
+
 export const FIELDS = [
   { key: "supplier", label: "Supplier", required: true },
   { key: "date", label: "Date", required: true },

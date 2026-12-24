@@ -9,7 +9,7 @@ import { XLSX_MIME, toXlsx } from "@/lib/xlsx-write";
 export async function GET(req: Request) {
   const user = await getCurrentUser();
   if (!user || !canViewSpend(user)) return new Response("Not allowed", { status: 403 });
-  const s = await loadSpend(user), r = applyFilter(s, Object.fromEntries(new URL(req.url).searchParams));
+  const f = Object.fromEntries(new URL(req.url).searchParams), s = await loadSpend(user, f.in), r = applyFilter(s, f);
   const company = new Map(s.companies.map((c) => [c.id, c.name]));
   const round = (n: number) => Math.round(n * 100) / 100;
   const rows = [...r.lines].sort((a, b) => a.date.getTime() - b.date.getTime()).map((l) => {

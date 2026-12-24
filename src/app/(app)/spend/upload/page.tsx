@@ -8,7 +8,7 @@ import { MAX_FILE_MB, MAX_ROWS } from "@/lib/spend-import";
 import { removeImport, uploadPurchases } from "../actions";
 import { Notice, SpendHeader, card, primary, secondary } from "../ui";
 
-export default async function UploadPage({ searchParams }: { searchParams: Promise<{ msg?: string; error?: string; remove?: string }> }) {
+export default async function UploadPage({ searchParams }: { searchParams: Promise<{ msg?: string; error?: string; year?: string; remove?: string }> }) {
   const user = await requireUser();
   if (!canManageSpend(user)) return <p className="text-slate-600">Only buyers and company admins can upload purchases.</p>;
   const sp = await searchParams, ids = spendCompanyIds(user);
@@ -21,6 +21,7 @@ export default async function UploadPage({ searchParams }: { searchParams: Promi
     <div className="max-w-5xl space-y-5">
       <SpendHeader active="uploads" manage intro="Add purchases from your ERP, accounting or card statements."><a href="/spend/template" className={secondary}>Download template</a></SpendHeader>
       <Notice msg={sp.msg} error={sp.error} />
+      {sp.msg && /^\d{4}$/.test(sp.year ?? "") && <Link href={`/spend?year=${sp.year}`} className={`${primary} inline-block`}>See the purchases of {sp.year}</Link>}
       <form action={uploadPurchases} className={`${card} space-y-4 text-sm`}>
         <ol className="list-decimal space-y-1 pl-5 text-slate-700">
           <li>Export your purchases or supplier invoices to Excel, or fill in the template. One row is one purchase.</li>
