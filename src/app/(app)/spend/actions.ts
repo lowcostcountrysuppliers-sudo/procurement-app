@@ -153,7 +153,7 @@ export async function savePurchases(formData: FormData) {
   }
   const used = new Set(check.ready.map((r) => r.supplierKey));
   const numbers = create.size ? await nextSupplierNumbers(t, create.size) : [];
-  let rowCount = 0;
+  let rowCount = 0, lastYear = 0;
   const saved = await db.$transaction(async (tx) => {
     // Only one of two simultaneous clicks gets past this line.
     const { count } = await tx.spendImport.updateMany({ where: { id, status: "CHECKING" }, data: { status: "SAVED", savedAt: new Date(), data: null, file: null } });
@@ -167,6 +167,7 @@ export async function savePurchases(formData: FormData) {
     if (aliases.length) await tx.supplierAlias.createMany({ data: aliases, skipDuplicates: true });
     const rows = check.ready.flatMap((r) => { const supplierId = r.supplierId ?? chosen.get(r.supplierKey); return supplierId ? [{ r, supplierId }] : []; });
     rowCount = rows.length;
+    lastYear = rows.reduce((y, { r }) => Math.max(y, r.date.getUTCFullYear()), 0);
     // Written as JSON in large steps, because row by row takes minutes for a large file.
     for (let j = 0; j < rows.length; j += 1000) {
       const part = JSON.stringify(rows.slice(j, j + 1000).map(({ r, supplierId }) => ({
@@ -186,7 +187,7 @@ export async function savePurchases(formData: FormData) {
   if (!saved) return go("/spend/upload", { error: "This upload was already saved." });
   await audit({ tenantId: t, userId: user.id, action: "spend.uploaded", entityType: "SpendImport", entityId: id, details: { file: imp.fileName, rows: rowCount, newSuppliers: create.size } });
   revalidatePath("/spend", "layout");
-  go("/spend/upload", { msg: `${rowCount.toLocaleString("en-GB")} purchases saved from ${imp.fileName}${create.size ? `, and ${create.size} new supplier${create.size === 1 ? "" : "s"} added to the Supplier Master as drafts` : ""}.` });
+  go("/spend/upload", { msg: `${rowCount.toLocaleString("en-GB")} purchases saved from ${imp.fileName}${create.size ? `, and ${create.size} new supplier${create.size === 1 ? "" : "s"} added to the Supplier Master as drafts` : ""}.`, ...(lastYear ? { year: String(lastYear) } : {}) });
 }
 
 export async function removeImport(formData: FormData) {

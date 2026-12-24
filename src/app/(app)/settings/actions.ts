@@ -627,8 +627,10 @@ export async function saveSpendSettings(formData: FormData) {
   if (!bands.length) return back(path, { error: "Enter at least one limit for the supplier size groups." });
   const known = new Set(ALL_COUNTRIES.map((c) => c.code));
   const lowCostCountries = formData.getAll("country").map(String).filter((c) => known.has(c));
-  await db.tenant.update({ where: { id: user.tenantId }, data: { spendBands: bands, lowCostCountries } });
-  await audit({ tenantId: user.tenantId, userId: user.id, action: "spend.settings_changed", entityType: "Tenant", details: { bands, lowCostCountries } });
+  const spendCurrency = CURRENCIES.find((c) => c.code === formData.get("spendCurrency"))?.code ?? null;
+  await db.tenant.update({ where: { id: user.tenantId }, data: { spendBands: bands, lowCostCountries, spendCurrency } });
+  await audit({ tenantId: user.tenantId, userId: user.id, action: "spend.settings_changed", entityType: "Tenant", details: { bands, lowCostCountries, spendCurrency } });
   revalidatePath(path);
+  revalidatePath("/spend", "layout");
   back(path, { saved: "the settings" });
 }

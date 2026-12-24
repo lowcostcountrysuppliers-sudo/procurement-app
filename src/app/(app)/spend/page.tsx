@@ -33,7 +33,7 @@ export default async function SpendPage({ searchParams }: { searchParams: Promis
         <>
           <Filters s={s} r={r} f={f} path="/spend" />
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <Tile label={`Total spend, ${r.label}`} value={money(sum, s.currency)} note={versus ? `${versus} ${r.beforeLabel}` : `${sup.length} suppliers`} href={lines({})} />
+            <Tile label={`Total spend, ${r.label}`} value={money(sum, s.currency)} note={versus ? `${versus} ${r.beforeLabel}` : `${sup.length} supplier${sup.length === 1 ? "" : "s"}`} href={lines({})} />
             <Tile label="Direct spend" value={money(direct, s.currency)} note={`${percent(direct, sum)} of spend`} href={lines({ kind: "DIRECT" })} />
             <Tile label="Indirect spend" value={money(indirect, s.currency)} note={`${percent(indirect, sum)} of spend`} href={lines({ kind: "INDIRECT" })} />
             {s.hasContracts ? <Tile label="Under contract" value={percent(contract, sum)} note={`${money(contract, s.currency)} of ${money(sum, s.currency)}`} href={lines({ contract: "1" })} /> : <Tile label="Suppliers used" value={String(sup.length)} note={r.label} />}

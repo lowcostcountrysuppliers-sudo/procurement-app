@@ -78,7 +78,8 @@ export async function checkImport(imp: { id: string; tenantId: string; companyId
   const col = options.columns ?? {};
   const head = sheet[imp.headerRow] ?? [];
   const body = sheet.slice(imp.headerRow + 1);
-  const company = await db.company.findUniqueOrThrow({ where: { id: imp.companyId }, select: { countryCode: true, currencyCode: true } });
+  const { tenant, ...own } = await db.company.findUniqueOrThrow({ where: { id: imp.companyId }, select: { countryCode: true, currencyCode: true, tenant: { select: { spendCurrency: true } } } });
+  const company = { ...own, currencyCode: tenant.spendCurrency ?? own.currencyCode };
   const missing = FIELDS.filter((f) => f.required && col[f.key] === undefined && !(f.key === "currency" && options.currency));
   const cell = (r: string[], f: Field) => { const v = col[f] === undefined ? "" : r[col[f]!]; return isBlank(v) ? "" : v.trim(); };
   const codes = new Set((await db.currency.findMany({ select: { code: true } })).map((c) => c.code));

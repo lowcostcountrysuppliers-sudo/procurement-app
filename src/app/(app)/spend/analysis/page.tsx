@@ -72,7 +72,7 @@ export default async function SpendAnalysisPage({ searchParams }: { searchParams
             <section className={card}>
               <h2 className="mb-2 font-semibold text-slate-900">Spend by currency</h2>
               <Bars currency={c} sum={a.sum} rows={a.currencies.map((x) => ({ key: x.code, label: x.code, value: x.value, href: lines({ ccy: x.code }) }))} />
-              <p className="mt-2 text-xs text-slate-500">{foreign > 0 ? `${percent(foreign, a.sum)} of this spend changes with exchange rates.` : "All of this spend is in your own currency."} Each purchase uses the rate of its own day.</p>
+              <p className="mt-2 text-xs text-slate-500">{foreign > 0 ? `${percent(foreign, a.sum)} of this spend changes with exchange rates.` : `All of this spend is in ${c}.`} Each purchase uses the rate of its own day.</p>
             </section>
           </div>
 

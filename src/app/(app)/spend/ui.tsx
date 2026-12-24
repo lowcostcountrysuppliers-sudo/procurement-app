@@ -31,7 +31,7 @@ export function SpendHeader({ active, manage, filter = {}, toSort, intro, childr
         <div><h1 className="text-2xl font-semibold text-slate-900">Spend analysis</h1><p className="text-sm text-slate-600">{intro}</p></div>
         <div className="flex flex-wrap gap-2">{children}</div>
       </div>
-      <nav className="flex gap-1 overflow-x-auto border-b border-slate-200">
+      <nav className="flex gap-1 overflow-x-auto overflow-y-hidden border-b border-slate-200">
         {TABS.filter((t) => manage || !t.manage).map((t) => (
           <Link key={t.key} href={`${t.href}${["overview", "analysis", "items"].includes(t.key) ? year : ""}`} aria-current={t.key === active ? "page" : undefined} className={`-mb-px whitespace-nowrap border-b-2 px-4 py-2 text-sm font-medium ${t.key === active ? "border-blue-700 text-blue-700" : "border-transparent text-slate-600 hover:text-slate-900"}`}>
             {t.label}{t.key === "sort" && toSort ? <span className="ml-2 rounded-full bg-amber-500 px-1.5 text-xs text-white">{toSort}</span> : null}
@@ -67,6 +67,7 @@ export function Filters({ s, r, f, path, search, buyers }: { s: Spend; r: Return
   const active = [...shown].some((k) => k !== "year" && f[k]) || Object.keys(rest).length > 0 || !!f.q;
   return (
     <div className="space-y-2">
+      {r.elsewhere.length > 0 && <p role="status" className="rounded-md bg-blue-50 px-3 py-2 text-sm text-blue-900">You are looking at {r.year}. Most of your purchases are from {r.elsewhere.length === 1 ? r.elsewhere[0] : `other years (${r.elsewhere[0]} to ${r.elsewhere[r.elsewhere.length - 1]})`}. <Link href={`${path}${filterQuery(f, { year: r.elsewhere.length === 1 ? String(r.elsewhere[0]) : "all" })}`} className="font-medium underline">{r.elsewhere.length === 1 ? `Show ${r.elsewhere[0]}` : "Show all years"}</Link></p>}
       <FilterForm selects={selects} hidden={rest} search={search ? f.q ?? "" : undefined} />
       {active && (
         <div className="flex flex-wrap items-center gap-2 text-xs">

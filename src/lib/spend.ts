@@ -61,7 +61,7 @@ export async function loadSpend(user: CurrentUser) {
     db.paymentTerm.findMany({ where: { tenantId: t }, select: { id: true, name: true, days: true, isActive: true } }),
     db.user.findMany({ where: { tenantId: t }, select: { id: true, name: true } }),
   ]);
-  const currency = companies[0]?.currencyCode ?? "EUR";
+  const currency = user.tenant.spendCurrency ?? companies[0]?.currencyCode ?? "EUR";
   const convert = await loadConverter([currency, ...poLines.map((l) => l.po.currencyCode), ...rows.map((r) => r.currencyCode)]);
   const supplier = new Map(suppliers.map((s) => [s.id, s]));
   const rule = new Map(rules.map((r) => [`${r.field}|${r.value.toLowerCase()}`, r.categoryId]));
@@ -193,7 +193,10 @@ export function applyFilter(s: Spend, f: SpendFilter, now = new Date()) {
     const t = supplierTotals(lines), n = Number(f.band);
     lines = lines.filter((l) => bandOf(s.bands, t.get(l.supplierId)!) === n);
   }
-  return { lines, before, kept, years, year, all, running, label: all ? "all years" : String(year), beforeLabel: running ? `the same period in ${year - 1}` : String(year - 1) };
+  // Uploaded files are often from earlier years, and the current year is shown first.
+  const other = f.year || !lines.length ? [] : [...sumBy(kept, (l) => l.date.getUTCFullYear())].filter(([y]) => y !== year), most = other.length && other.reduce((x, [, v]) => x + v, 0) > total(lines);
+  const elsewhere = most ? other.map(([y]) => y).sort((a, b) => a - b) : [];
+  return { lines, before, kept, elsewhere, years, year, all, running, label: all ? "all years" : String(year), beforeLabel: running ? `the same period in ${year - 1}` : String(year - 1) };
 }
 
 // ---- Items: price history and number of suppliers ----
