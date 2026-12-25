@@ -9,6 +9,7 @@ import { db } from "@/lib/db";
 import { isPlatformAdmin } from "@/lib/platform";
 import { seatError } from "@/lib/subscription";
 import { audit } from "@/lib/audit";
+import { passwordsOff } from "@/lib/microsoft";
 import { APP_URL, nameCase, sendMail } from "@/lib/email";
 import { ALL_COUNTRIES } from "@/lib/suppliers";
 import { readSheet } from "@/lib/sheet-import";
@@ -241,19 +242,22 @@ export async function addUser(_prev: UserFormState, formData: FormData): Promise
   await audit({ tenantId: admin.tenantId, userId: admin.id, action: "user.created", entityType: "User", entityId: user.id, details: { email: d.email } });
   revalidatePath("/settings/users");
   const company = await db.company.findUnique({ where: { id: d.companyId }, select: { name: true } });
+  const msOnly = passwordsOff(admin.tenant) && !role.permissions.includes("admin.settings");
   const emailed = await sendMail({
     to: d.email,
     subject: `${nameCase(admin.name)} invited you to ${company?.name ?? "your company"}'s purchasing system`,
     lines: [
       `Hello ${nameCase(d.name)},`,
-      `${nameCase(admin.name)} created an account for you. Sign in with your email ${d.email} and this temporary password:`,
-      d.password,
+      ...(msOnly
+        ? [`${nameCase(admin.name)} created an account for you. Click "Sign in with Microsoft" and use your work account ${d.email}.`]
+        : [`${nameCase(admin.name)} created an account for you. Sign in with your email ${d.email} and this temporary password:`, d.password]),
       `Your role: ${role.name}. You see the parts of the app that this role needs.`,
-      "After signing in, please choose your own password under My account (click your name at the top right).",
+      ...(msOnly ? [] : ["After signing in, please choose your own password under My account (click your name at the top right)."]),
     ],
     button: { label: "Sign in", url: `${APP_URL}/login` },
     replyTo: admin.email,
   });
+  if (msOnly) return { message: `${nameCase(d.name)} added. ${emailed ? "We emailed them how to sign in" : `Email is not set up, so send them ${APP_URL}/login. They sign in`} with Microsoft, using ${d.email}.` };
   return {
     message: emailed
       ? `${nameCase(d.name)} added. We emailed them the sign-in link and this temporary password:`
@@ -265,8 +269,9 @@ export async function addUser(_prev: UserFormState, formData: FormData): Promise
 export async function resetUserPassword(_prev: UserFormState, formData: FormData): Promise<UserFormState> {
   const admin = await requireAdmin();
   const userId = String(formData.get("userId") ?? "");
-  const user = await db.user.findFirst({ where: { id: userId, tenantId: admin.tenantId } });
+  const user = await db.user.findFirst({ where: { id: userId, tenantId: admin.tenantId }, include: { memberships: { include: { role: true } } } });
   if (!user) return { error: "User not found." };
+  if (passwordsOff(admin.tenant) && !user.memberships.some((m) => m.role.permissions.includes("admin.settings"))) return { error: `${nameCase(user.name)} signs in with Microsoft and needs no password here.` };
   if (user.id === admin.id) return { error: "Change your own password under My account." };
   if (isPlatformAdmin(user)) return { error: "The platform owner changes their own password under My account." };
   const { randomBytes } = await import("node:crypto");

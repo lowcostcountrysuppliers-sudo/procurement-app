@@ -6,6 +6,7 @@ import { unitPrice } from "@/lib/catalog-shared";
 import { creditWanted } from "@/lib/invoice-match";
 import { checkOf, decidersOf, groupsOf, INVOICE_INCLUDE, poNumbers, type InvoiceRow } from "@/lib/invoices";
 import { formatDate, formatMoney } from "@/lib/po";
+import { tellTeams } from "@/lib/teams";
 import type { InvoiceStatus } from "@/generated/prisma/client";
 
 const load = (id: string) => db.invoice.findUniqueOrThrow({ where: { id }, include: INVOICE_INCLUDE });
@@ -27,7 +28,13 @@ export function whyText(c: NonNullable<ReturnType<typeof checkOf>>, currency: st
 // Tells the next person after the status of an invoice changed.
 export async function tell(id: string, moved: { from: InvoiceStatus; to: InvoiceStatus } | null) {
   if (!moved || moved.from === moved.to) return;
-  if (moved.to === "DIFFERENCE") await emailDifference(id);
+  if (moved.to === "DIFFERENCE") {
+    const i = await load(id);
+    await Promise.all([emailDifference(id), tellTeams(i.company.id, "invoice_difference", {
+      title: "An invoice does not match the order", path: `/invoices/${id}`,
+      facts: [["Invoice", i.number ?? "-"], ["Supplier", i.supplier?.name ?? "-"], ["Order", poNumbers(i).join(", ") || "-"]], amounts: [["Difference", formatMoney(i.difference, i.currencyCode)]],
+    })]);
+  }
   if (moved.to === "IN_APPROVAL") await emailInvoiceApprovers(id);
 }
 

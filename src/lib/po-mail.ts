@@ -3,12 +3,13 @@ import { db } from "@/lib/db";
 import { activeDeciders } from "@/lib/approvals";
 import { APP_URL, emailEnabled, nameCase, sendMail } from "@/lib/email";
 import { formatDate, formatMoney } from "@/lib/po";
+import { tellTeams } from "@/lib/teams";
 
 async function poInfo(id: string) {
   return db.purchaseOrder.findUniqueOrThrow({
     where: { id },
     select: {
-      id: true, number: true, version: true, ackDueDate: true, netTotal: true, currencyCode: true, createdById: true, ackToken: true,
+      id: true, number: true, version: true, ackDueDate: true, netTotal: true, currencyCode: true, createdById: true, ackToken: true, companyId: true,
       company: { select: { name: true } }, supplier: { select: { name: true, email: true, contacts: { select: { name: true, email: true }, orderBy: { isPrimary: "desc" }, take: 1 } } },
       buyer: { select: { name: true, email: true } },
     },
@@ -20,7 +21,11 @@ export async function emailApprovers(poId: string) {
   const po = await poInfo(poId);
   const { users } = await activeDeciders("PURCHASE_ORDER", poId, po.createdById);
   const creator = await db.user.findUnique({ where: { id: po.createdById }, select: { name: true } });
-  await Promise.all(users.map((u) => sendMail({
+  await Promise.all([tellTeams(po.companyId, "approval", {
+    title: "A purchase order waits for approval", path: `/purchase-orders/${po.id}`,
+    facts: [["Order", po.number], ["Supplier", po.supplier.name], ["From", creator ? nameCase(creator.name) : "A buyer"], ["Waiting for", users.map((u) => nameCase(u.name)).join(", ") || "Nobody yet"]],
+    amounts: [["Amount", `${formatMoney(po.netTotal, po.currencyCode)} net`]],
+  }), ...users.map((u) => sendMail({
     to: u.email,
     subject: `Approval needed: ${po.number} · ${formatMoney(po.netTotal, po.currencyCode)} · ${po.supplier.name}`,
     lines: [
@@ -30,7 +35,7 @@ export async function emailApprovers(poId: string) {
     ],
     button: { label: "Open the purchase order", url: `${APP_URL}/purchase-orders/${po.id}` },
     closing: `${po.company.name} purchasing`,
-  })));
+  }))]);
 }
 
 // Tells the PO's creator the final decision.
@@ -38,6 +43,11 @@ export async function emailDecision(poId: string, approved: boolean, decidedBy: 
   const po = await poInfo(poId);
   const creator = await db.user.findUnique({ where: { id: po.createdById }, select: { name: true, email: true } });
   if (!creator) return;
+  const teams = tellTeams(po.companyId, "decided", {
+    title: `A purchase order is ${approved ? "approved" : "rejected"}`, path: `/purchase-orders/${po.id}`,
+    facts: [["Order", po.number], ["Supplier", po.supplier.name], [approved ? "Last approver" : "Rejected by", nameCase(decidedBy)], ["Buyer", nameCase(creator.name)]],
+    amounts: [["Amount", `${formatMoney(po.netTotal, po.currencyCode)} net`]],
+  });
   await sendMail({
     to: creator.email,
     subject: `${po.number} ${approved ? "approved" : "rejected"}`,
@@ -47,6 +57,7 @@ export async function emailDecision(poId: string, approved: boolean, decidedBy: 
     button: { label: "Open the purchase order", url: `${APP_URL}/purchase-orders/${po.id}` },
     closing: `${po.company.name} purchasing`,
   });
+  await teams;
 }
 
 // Emails the sent PO to the supplier with the link where they view, print and confirm it.
