@@ -2,6 +2,7 @@ import "server-only";
 import { db } from "@/lib/db";
 import { APP_URL, emailEnabled, nameCase, sendMail } from "@/lib/email";
 import { formatDate } from "@/lib/po";
+import { receiptsOn } from "@/lib/receipts";
 import { blockedTenantIds } from "@/lib/subscription";
 
 const DAY = 86_400_000;
@@ -15,14 +16,14 @@ export async function runDeliveryReminders(now = new Date()) {
   const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
   const pos = await db.purchaseOrder.findMany({
     where: {
-      status: { in: ["SENT", "ACKNOWLEDGED"] },
+      status: { in: ["SENT", "ACKNOWLEDGED"] }, noMoreAt: null,
       tenantId: { notIn: await blockedTenantIds() }, tenant: { NOT: { modulesOff: { has: "purchase_orders" } } },
       company: { deliveryReminderDays: { gt: 0 } },
       lines: { some: { deliveredOn: null, dueDate: { gte: new Date(today - OVERDUE_LOOKBACK_DAYS * DAY), lte: new Date(today + 60 * DAY) } } },
     },
     select: {
       id: true, number: true, ackToken: true,
-      company: { select: { name: true, deliveryReminderDays: true } },
+      tenant: { select: { modulesOff: true } }, company: { select: { name: true, deliveryReminderDays: true } },
       supplier: { select: { name: true, email: true, contacts: { select: { name: true, email: true }, orderBy: { isPrimary: "desc" }, take: 1 } } },
       buyer: { select: { name: true, email: true } },
       lines: { where: { dueDate: { not: null }, deliveredOn: null }, select: { lineNo: true, description: true, quantity: true, uom: true, dueDate: true }, orderBy: { lineNo: "asc" } },
@@ -50,6 +51,7 @@ export async function runDeliveryReminders(now = new Date()) {
 }
 
 type Po = {
+  tenant: { modulesOff: string[] };
   id: string; number: string; ackToken: string | null; company: { name: string };
   supplier: { name: string; email: string | null; contacts: { name: string; email: string | null }[] }; buyer: { name: string; email: string };
 };
@@ -68,7 +70,7 @@ async function emailReminder(po: Po, kind: string, date: Date, daysLeft: number,
       `Hello ${nameCase(po.buyer.name)},`,
       `Delivery of purchase order ${po.number} from ${po.supplier.name} ${timing}:`,
       list,
-      overdue ? "If it has arrived, please enter the date under Deliveries on the PO. If not, please follow up with the supplier." : to ? "The supplier also received a reminder." : "The supplier has no email address, so they were not reminded.",
+      overdue ? `If it has arrived, please enter it under ${receiptsOn(po.tenant) ? "Goods receipt" : "Deliveries on the PO"}. If not, please follow up with the supplier.` : to ? "The supplier also received a reminder." : "The supplier has no email address, so they were not reminded.",
     ],
     button: { label: "Open the purchase order", url: `${APP_URL}/purchase-orders/${po.id}` },
     closing: `${po.company.name} purchasing`,

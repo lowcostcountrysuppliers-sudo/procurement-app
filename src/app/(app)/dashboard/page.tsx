@@ -8,6 +8,8 @@ import { atRisk, renewalItems, weekStart } from "@/lib/renewals";
 import { contractValueSummary, valueByCategory } from "@/lib/contract-stats";
 import { expenseAccess, expensesOn, pendingExpenseDocs } from "@/lib/expenses";
 import { canShop } from "@/lib/catalog";
+import { canReceive, ON_ITS_WAY, receivable } from "@/lib/receipts";
+import { canSeeInvoices, forMeWhere, invoiceAccess, invoiceWhere, pendingInvoiceDocs } from "@/lib/invoices";
 import { pendingRequestDocs } from "@/lib/requests";
 import { ApprovalMini } from "@/components/approval-stepper";
 import { EvaluationTasks } from "./evaluation-tasks";
@@ -26,6 +28,10 @@ const ACTION_LABEL: Record<string, string> = {
   "expense.taken_back": "Expenses taken back", "expense.paid": "Expenses paid", "expense.payment_undone": "Expense payment undone", "expense.exported": "Expenses exported for the accounts", "expense.settings_changed": "Expense settings changed",
   "trip.submitted": "Trip sent for approval", "trip.approved": "Trip approved", "trip.rejected": "Trip rejected", "trip.sent_back": "Trip sent back", "trip.cancelled": "Trip cancelled", "trip.advance_paid": "Money in advance paid", "trip.advance_returned": "Advance given back",
   "po.approved_by_request": "Purchase order approved with the request", "request.submitted": "Catalog request sent for approval", "request.auto_approved": "Small catalog request sent to the buyer", "request.approved": "Catalog request approved", "request.rejected": "Catalog request rejected",
+  "receipt.saved": "Goods received", "receipt.taken_back": "Goods receipt taken back", "po.goods_received": "Goods arrived for an order", "po.price_lowered": "Order price lowered to the invoice", "po.closed": "Purchase order closed", "po.reopened": "Purchase order open again",
+  "po.nothing_more_will_come": "Nothing more expected for an order", "po.more_will_come": "Order waits for the rest again",
+  "invoice.uploaded": "Invoice uploaded", "invoice.typed": "Invoice typed in", "invoice.checked": "Invoice compared with the order", "invoice.decided": "Decision on an invoice", "invoice.approved": "Invoice approved", "invoice.rejected": "Invoice rejected", "invoice.credit_requested": "Credit note requested",
+  "invoice.paid": "Invoice paid", "invoice.payment_undone": "Invoice payment undone", "invoice.cancelled": "Invoice cancelled", "invoice.deleted": "Invoice deleted", "invoice.settings_changed": "Invoice settings changed",
   "request.sent_back": "Catalog request sent back", "request.taken_back": "Catalog request taken back", "request.deleted": "Catalog request deleted", "request.asked": "Question sent to the buyer", "request.answered": "Question answered",
 };
 
@@ -52,9 +58,17 @@ export default async function DashboardPage() {
     ...contractDocs.map((c) => ({ id: c.id, docType: "CONTRACT" as const, href: `/contracts/${c.id}`, label: c.number, kind: "Contract", supplier: c.supplier.name, by: c.owner.name, amount: formatMoney(c.totalValue || c.annualValue, c.currencyCode), submitted: c.submittedAt })),
     ...(await pendingExpenseDocs(user, tasks)),
     ...(await pendingRequestDocs(user, tasks)),
+    ...(await pendingInvoiceDocs(user, tasks)),
   ];
   const withExpenses = expensesOn(user), access = withExpenses ? await expenseAccess(user) : null;
   const toPay = access?.finance ? await db.expenseClaim.count({ where: { companyId: access.companyId, status: "APPROVED" } }) + await db.expenseTrip.count({ where: { companyId: access.companyId, status: "APPROVED", advanceAsked: { gt: 0 }, advancePaidOn: null } }) : null;
+  // Tiles for goods receipt and invoices.
+  const invoices = (await canSeeInvoices(user)) ? await invoiceAccess(user) : null, waiting = await canReceive(user);
+  const [invoicesForMe, invoicesToPay, toReceive] = await Promise.all([
+    invoices ? db.invoice.count({ where: { AND: [await invoiceWhere(user, invoices), await forMeWhere(user, invoices)] } }) : 0,
+    invoices?.finance ? db.invoice.count({ where: { companyId: invoices.companyId, status: "READY" } }) : 0,
+    waiting ? db.purchaseOrder.count({ where: { AND: [receivable(user), ON_ITS_WAY, { noMoreAt: null, lines: { some: { deliveredOn: null } } }] } }) : 0,
+  ]);
   const flows = await latestRoundsFor(pending.map((p) => ({ docType: p.docType, docId: p.id })));
   const renewals = showContracts ? await renewalItems(user, 400) : null;
   const risk = renewals ? atRisk(renewals.items) : [];
@@ -90,6 +104,9 @@ export default async function DashboardPage() {
         {showPOs && <Tile icon="✉" tone="indigo" label="Orders awaiting supplier confirmation" value={String(n("SENT"))} href="/purchase-orders?status=SENT" note={overdueAck ? `${overdueAck} overdue` : undefined} />}
         {showContracts && <Tile icon="▤" tone="green" label="Active contracts" value={String(activeContracts)} href="/contracts?status=ACTIVE" />}
         {showContracts ? <Tile icon="🔔" tone="orange" label="Renewal decisions due in 90 days" value={String(due90)} href="/contracts/renewals" note={risk.length ? `${risk.length} at risk` : undefined} /> : canOpenSuppliers(user) && <Tile icon="◎" tone="indigo" label="Suppliers" value={String(suppliers)} href="/suppliers" />}
+        {waiting && <Tile icon="▣" tone="indigo" label="Orders to receive" value={String(toReceive)} href="/goods-receipt" />}
+        {invoices && <Tile icon="▤" tone="amber" label="Invoices waiting for you" value={String(invoicesForMe)} href="/invoices?show=me" />}
+        {invoices?.finance && <Tile icon="€" tone="green" label="Invoices to pay" value={String(invoicesToPay)} href="/invoices/pay" />}
         {toPay !== null && <Tile icon="€" tone="green" label="Expenses to pay" value={String(toPay)} href="/expenses/pay" />}
       </div>
 
