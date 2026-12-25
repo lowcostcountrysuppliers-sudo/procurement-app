@@ -3,11 +3,12 @@ import { SubmitButton } from "@/components/submit-button";
 import { today } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { invoiceReader, stuck } from "@/lib/invoice-ai";
-import { addDays, doubleOf, forMeWhere, INVOICE_INCLUDE, invoiceSettings, invoiceWhere, poNumbers, requireInvoices, signed, statusText, withWhom } from "@/lib/invoices";
+import { addDays, doubleOf, forMeWhere, INVOICE_INCLUDE, invoiceSettings, invoiceWhere, paidPeriod, paidTotals, poNumbers, requireInvoices, signed, statusText, withWhom } from "@/lib/invoices";
 import { formatDate, formatMoney, toCompanyCurrency } from "@/lib/po";
 import type { InvoiceStatus, Prisma } from "@/generated/prisma/client";
 import { typeByHand } from "./actions";
 import { Badge, card, InvoiceHeader, Notice, secondary } from "./ui";
+import { PaidOverview } from "./paid-overview";
 import { Upload } from "./upload";
 
 const DONE: InvoiceStatus[] = ["PAID", "CANCELLED"];
@@ -28,10 +29,12 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
     { key: "later", label: "Later", where: { AND: [open, { OR: [{ dueOn: { gt: week } }, { dueOn: null }] }] } }, { key: "hold", label: "On hold", where: { status: { in: ["ON_HOLD", "WAITING_CREDIT"] } } }, { key: "done", label: "Done", where: { status: { in: DONE } } },
   ];
   const status = CARDS.find((c) => c.key === sp.status), active = status ? null : filters.find((f) => f.key === show) ?? filters[0];
+  const period = access.finance && active?.key === "done" ? paidPeriod(sp.paid) : null;
+  const paid = access.finance && active?.key === "done" ? await paidTotals(access.companyId, company.currencyCode) : [];
   const [counts, sums, rows, settings] = await Promise.all([
     Promise.all(filters.map((f) => db.invoice.count({ where: { AND: [seen, f.where] } }))),
     db.invoice.groupBy({ by: ["status", "currencyCode", "kind"], where: { AND: [seen, open] }, _count: true, _sum: { total: true } }),
-    db.invoice.findMany({ where: { AND: [seen, status ? { status: { in: [...status.status] } } : active!.where] }, include: INVOICE_INCLUDE, orderBy: active?.key === "done" ? [{ paidOn: { sort: "desc", nulls: "last" } }, { updatedAt: "desc" }] : [{ dueOn: { sort: "asc", nulls: "first" } }, { createdAt: "asc" }], take: 200 }),
+    db.invoice.findMany({ where: { AND: [seen, status ? { status: { in: [...status.status] } } : period?.where ?? active!.where] }, include: INVOICE_INCLUDE, orderBy: active?.key === "done" ? [{ paidOn: { sort: "desc", nulls: "last" } }, { updatedAt: "desc" }] : [{ dueOn: { sort: "asc", nulls: "first" } }, { createdAt: "asc" }], take: 200 }),
     access.finance ? invoiceSettings(access.companyId) : null,
   ]);
   const cards = await Promise.all(CARDS.map(async (c) => {
@@ -58,6 +61,7 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
           </Link>
         ))}
       </div>
+      {paid.length > 0 && <PaidOverview totals={paid} year={period?.year ?? paid[0].year} month={period?.month ?? null} currency={company.currencyCode} />}
       <section className={`${card} overflow-x-auto`}>
         <table className="w-full text-left text-sm">
           <thead className="text-xs text-slate-500"><tr>{["Supplier", "Invoice", "Order", active?.key === "done" ? "Paid on" : "Pay by", "Status", "Total with VAT"].map((h, i) => <th key={h} className={`whitespace-nowrap border-b border-slate-200 pb-2 pr-4 font-medium ${i === 5 ? "text-right" : ""}`}>{h}</th>)}</tr></thead>
