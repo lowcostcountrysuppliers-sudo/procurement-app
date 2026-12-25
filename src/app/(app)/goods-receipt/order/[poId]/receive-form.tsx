@@ -32,6 +32,7 @@ export function ReceiveForm({ action, poId, lines, today, buyer, service }: { ac
           <h2 className="font-semibold text-slate-900">{service ? "What was done?" : "What arrived?"}</h2>
           <button type="button" onClick={() => { setGot(Object.fromEntries(lines.map((l) => [l.no, open(l) ? String(open(l)) : ""]))); setBad({}); }} className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">{service ? "Everything is done" : "Everything arrived in full"}</button>
         </div>
+        <p className="mt-1 text-sm text-slate-500">{service ? "Only a part is done? Type only that part. You can confirm the rest later." : "Only a part arrived? Type only what is here and leave the rest empty. You can receive the rest later."}</p>
         <div className="mt-3 overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead className="text-xs text-slate-500"><tr>{["Item", "Ordered", service ? "Done" : "Arrived", service ? "" : "Of these damaged or wrong", service ? "" : "Good"].map((h, i) => <th key={i} className="whitespace-nowrap border-b border-slate-200 pb-2 pr-4 font-medium">{h}</th>)}</tr></thead>
@@ -62,6 +63,7 @@ export function ReceiveForm({ action, poId, lines, today, buyer, service }: { ac
       <div className="flex gap-3">
         <button disabled={busy || !any} className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50">{busy ? "Saving…" : service ? "Confirm service" : "Save receipt"}</button>
         <Link href="/goods-receipt" className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Cancel</Link>
+        {!any && <span className="self-center text-sm text-slate-500">{service ? "Type what was done first." : "Type what arrived first."}</span>}
       </div>
     </form>
   );
