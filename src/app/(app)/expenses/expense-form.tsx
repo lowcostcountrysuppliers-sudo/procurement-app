@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { DateInput } from "@/components/date-input";
 import { useFormAction } from "@/components/use-form-action";
 import { cents, LIMIT_PER, PAID_WITH, unitLabel, type LimitPer } from "@/lib/expense-rules";
 import type { FormState } from "./actions";
@@ -20,7 +21,8 @@ export function ExpenseForm({ action, value, types, currencies, currency, taxCod
 }) {
   const { state, onSubmit, pending } = useFormAction(action, {} as FormState);
   const [v, setV] = useState(value), [unsure, setUnsure] = useState(new Set(value.unsure));
-  const set = (k: keyof ExpenseValue) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => { setV((x) => ({ ...x, [k]: e.target.value })); setUnsure((u) => { const n = new Set(u); n.delete(k); return n; }); };
+  const pick = (k: keyof ExpenseValue) => (value: string) => { setV((x) => ({ ...x, [k]: value })); setUnsure((u) => { const n = new Set(u); n.delete(k); return n; }); };
+  const set = (k: keyof ExpenseValue) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => pick(k)(e.target.value);
   const type = types.find((t) => t.id === v.typeId), car = !!type?.car;
   const money = (n: number, c = v.currencyCode) => new Intl.NumberFormat("en-GB", { style: "currency", currency: c }).format(n);
   const look = (k: string) => `${input} ${unsure.has(k) ? "border-amber-400 bg-amber-50" : "border-slate-300"}`;
@@ -45,7 +47,7 @@ export function ExpenseForm({ action, value, types, currencies, currency, taxCod
           {type?.limit != null && <span className="mt-1 block text-xs font-normal text-slate-500">Limit: {money(type.limit, currency)} {LIMIT_PER.find((l) => l.key === type.per)!.label}</span>}{hint("typeId")}
         </label>
         <label className="font-medium text-slate-700">Date
-          <input name="spentOn" type="date" required value={v.spentOn} onChange={set("spentOn")} className={look("spentOn")} />{hint("spentOn")}
+          <DateInput name="spentOn" required value={v.spentOn} onValue={pick("spentOn")} className={look("spentOn")} />{hint("spentOn")}
         </label>
         {car ? (
           <>

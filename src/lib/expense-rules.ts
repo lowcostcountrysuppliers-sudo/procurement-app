@@ -30,7 +30,7 @@ export const cents = (v: number) => Math.round((v + Math.sign(v) * 1e-9) * 100) 
 export const sum = (list: number[]) => cents(list.reduce((a, b) => a + b, 0));
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 export const longDate = (d: Date) => d.toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
-export const fullDate = (d: Date) => d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+export { formatDate as fullDate } from "@/lib/dates";
 
 export type VatLine = { rate: number; amount: number; taxCodeId: string | null };
 export function readVat(v: unknown): VatLine[] {

@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { DateInput } from "@/components/date-input";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { addMonths, today } from "@/lib/dates";
-import { formatDate } from "@/lib/po";
+import { isoDate } from "@/lib/po";
 import { canManageEvaluations } from "@/lib/evaluations";
 import { AUDIT_LABEL, AUDIT_STYLE, auditState, type AuditState } from "@/lib/evaluation-shared";
 import { SubmitButton } from "@/components/submit-button";
@@ -40,7 +41,7 @@ export default async function AuditsPage({ searchParams }: { searchParams: Promi
       {unplanned > 0 && (
         <form action={planAllAudits} className="flex flex-wrap items-center gap-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-slate-800">
           <span className="flex-1">{unplanned} active supplier{unplanned === 1 ? " has" : "s have"} no planned audit. Give {unplanned === 1 ? "it" : "them all"} a first date. You can change single suppliers afterwards.</span>
-          <input type="date" name="date" required min={formatDate(now)} defaultValue={formatDate(addMonths(now, 12))} aria-label="First audit date" className={input} />
+          <DateInput name="date" required min={isoDate(now)} defaultValue={isoDate(addMonths(now, 12))} aria-label="First audit date" className={input} />
           <SubmitButton className={primary}>Plan audits</SubmitButton>
         </form>
       )}
@@ -57,10 +58,10 @@ export default async function AuditsPage({ searchParams }: { searchParams: Promi
             {rows.slice((pageNo - 1) * PAGE_SIZE, pageNo * PAGE_SIZE).map((s) => {
               const form = `audit-${s.id}`;
               return (
-                <tr key={`${s.id}-${formatDate(s.lastAuditDate)}-${formatDate(s.plannedAuditDate)}`}>
+                <tr key={`${s.id}-${isoDate(s.lastAuditDate)}-${isoDate(s.plannedAuditDate)}`}>
                   <td className="px-4 py-2"><Link href={`/suppliers/${s.id}`} className="font-medium text-blue-700 hover:underline">{s.name}</Link> <span className="text-xs text-slate-400">{s.number}</span></td>
-                  <td className="px-4 py-2"><input form={form} type="date" name="last" max={formatDate(now)} defaultValue={formatDate(s.lastAuditDate)} aria-label={`Last audit of ${s.name}`} className={input} /></td>
-                  <td className="px-4 py-2"><input form={form} type="date" name="planned" defaultValue={formatDate(s.plannedAuditDate)} aria-label={`Planned audit of ${s.name}`} className={input} /></td>
+                  <td className="px-4 py-2"><DateInput form={form} name="last" max={isoDate(now)} defaultValue={isoDate(s.lastAuditDate)} aria-label={`Last audit of ${s.name}`} className={input} /></td>
+                  <td className="px-4 py-2"><DateInput form={form} name="planned" defaultValue={isoDate(s.plannedAuditDate)} aria-label={`Planned audit of ${s.name}`} className={input} /></td>
                   <td className="whitespace-nowrap px-4 py-2"><span className={`rounded-full px-2 py-0.5 text-xs font-medium ${AUDIT_STYLE[s.state]}`}>{AUDIT_LABEL[s.state]}</span></td>
                   <td className="px-4 py-2">
                     <form id={form} action={saveAudit} className="flex gap-2">

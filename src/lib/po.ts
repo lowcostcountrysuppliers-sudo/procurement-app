@@ -1,5 +1,6 @@
 import "server-only";
 import { z } from "zod";
+import { isoDate } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { hasPermission, type CurrentUser } from "@/lib/auth";
 import { moduleOn } from "@/lib/modules";
@@ -159,7 +160,7 @@ export function snapshotLine(l: {
   return {
     lineNo: l.lineNo, itemNo: l.itemNo, itemRevision: l.itemRevision, description: l.description, supplierPartNo: l.supplierPartNo,
     drawingRefs: l.drawingRefs, material: l.material, quantity: String(l.quantity), uom: l.uom, unitPrice: String(l.unitPrice),
-    unitWeightKg: l.unitWeightKg == null ? null : String(l.unitWeightKg), dueDate: l.dueDate ? l.dueDate.toISOString().slice(0, 10) : null,
+    unitWeightKg: l.unitWeightKg == null ? null : String(l.unitWeightKg), dueDate: l.dueDate ? isoDate(l.dueDate) : null,
     projectNo: l.projectNo, lineTotal: String(l.lineTotal),
   };
 }
@@ -184,4 +185,4 @@ const normalise = (v: unknown) => (v == null ? "" : /^-?\d+(\.\d+)?$/.test(Strin
 export function formatMoney(amount: unknown, currency: string) {
   return new Intl.NumberFormat("en-GB", { style: "currency", currency, minimumFractionDigits: 2 }).format(Number(amount));
 }
-export const formatDate = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : "");
+export { formatDate, isoDate } from "@/lib/dates";

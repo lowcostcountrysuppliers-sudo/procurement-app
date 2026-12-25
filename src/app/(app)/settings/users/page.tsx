@@ -9,6 +9,7 @@ import { moduleOn } from "@/lib/modules";
 import { addUser, resetUserPassword, updateMembership } from "../actions";
 import { ActionForm } from "./action-form";
 import { SettingsHeader, cell, saveBtn } from "../ui";
+import { formatDate } from "@/lib/dates";
 
 const ROLE_HELP: Record<string, string> = {
   admin: "everything, including Settings", buyer: "suppliers and purchase orders", manager: "approves", director: "approves",
@@ -69,7 +70,7 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
             {withExpenses && <select name="managerId" defaultValue={m.user.managerId ?? ""} aria-label="Own manager" title="Approves this person's expenses" className={`${cell} w-44`}><option value="">No own manager</option>{people.filter(([id]) => id !== m.userId).map(([id, name]) => <option key={id} value={id}>Manager: {name}</option>)}</select>}
             {withExpenses && <input name="employeeNumber" defaultValue={m.user.employeeNumber ?? ""} maxLength={40} aria-label="Employee number" placeholder="Employee no." title="For the export to your accounts" className={`${cell} w-28`} />}
             <label className="flex items-center gap-1 text-xs text-slate-600"><input type="checkbox" name="isActive" defaultChecked={m.user.isActive} /> Active</label>
-            <span className="w-36 text-xs text-slate-500">{m.user.lastLoginAt ? `Last login ${m.user.lastLoginAt.toISOString().slice(0, 10)}` : "Never logged in"}</span>
+            <span className="w-36 text-xs text-slate-500">{m.user.lastLoginAt ? `Last login ${formatDate(m.user.lastLoginAt)}` : "Never logged in"}</span>
             <button className="rounded-md border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50">Save</button>
           </form>
         ))}

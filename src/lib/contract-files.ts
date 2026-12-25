@@ -1,5 +1,6 @@
 import "server-only";
 import { diffWords } from "diff";
+import { formatMoment } from "@/lib/dates";
 
 export const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 export const ALLOWED_CONTRACT_FILES = /\.(docx|pdf|txt)$/i;
@@ -309,7 +310,7 @@ export async function textToPdf(title: string, text: string, opts: { subtitle?: 
       }
       page.drawLine({ start: { x: M, y }, end: { x: M + 220, y }, thickness: 0.6, color: rgb(0.5, 0.5, 0.55) });
       y -= 6;
-      write(`Signed electronically on ${s.signedAt.toISOString().slice(0, 16).replace("T", " ")} UTC · ${s.email}${s.ip ? ` · IP ${s.ip}` : ""}`, 8.5, font, rgb(0.4, 0.4, 0.45));
+      write(`Signed electronically on ${formatMoment(s.signedAt)} · ${s.email}${s.ip ? ` · IP ${s.ip}` : ""}`, 8.5, font, rgb(0.4, 0.4, 0.45));
       y -= 14;
     }
     if (opts.audit?.length) {

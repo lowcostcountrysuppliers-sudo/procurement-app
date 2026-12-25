@@ -9,7 +9,7 @@ import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { addMonths, today } from "@/lib/dates";
-import { formatDate } from "@/lib/po";
+import { formatDate, isoDate } from "@/lib/po";
 import { asQuestions, parsePeriod, weightedTotal } from "@/lib/evaluation-shared";
 import { canManageEvaluations, decodeScorer, getCriteria, getQuestionnaires, myDepartments, resolveScorer, scoreIsMine, scorerOptions } from "@/lib/evaluations";
 import { emailAction, emailEvaluationDone, emailEvaluators, emailQuestionnaire, emailResultToSupplier } from "@/lib/evaluation-mail";
@@ -148,7 +148,7 @@ export async function evaluationAction(fd: FormData) {
     const deadline = readDate(text(fd, "deadline"));
     if (!deadline || deadline < today()) return go(path, { error: "The deadline must be today or later." });
     await db.supplierEvaluation.updateMany({ where: { id, status: "PENDING" }, data: { deadline, remindedAt: alreadyReminded(deadline, user.tenant.evalReminderDays) } });
-    await log("deadline_changed", { deadline: formatDate(deadline) });
+    await log("deadline_changed", { deadline: isoDate(deadline) });
     return go(path, { msg: "Deadline changed." });
   }
   if (op === "reopen") {
@@ -232,7 +232,7 @@ export async function saveAudit(fd: FormData) {
     msg = `Audit of ${s.name} saved. The next one is planned for ${formatDate(planned)}.`;
   } else if (!planned && !s.plannedAuditDate && !s.auditExempt) auditExempt = false; // nothing was planned before either
   await db.supplier.update({ where: { id: s.id }, data: { lastAuditDate: fd.get("op") === "remove" ? s.lastAuditDate : last, plannedAuditDate: planned, auditExempt } });
-  await audit({ tenantId: user.tenantId, userId: user.id, action: "supplier.audit_dates_changed", entityType: "Supplier", entityId: s.id, details: { last: formatDate(last), planned: formatDate(planned) } });
+  await audit({ tenantId: user.tenantId, userId: user.id, action: "supplier.audit_dates_changed", entityType: "Supplier", entityId: s.id, details: { last: isoDate(last), planned: isoDate(planned) } });
   revalidatePath("/evaluations/audits");
   return go(path, { msg });
 }
@@ -243,7 +243,7 @@ export async function planAllAudits(fd: FormData) {
   const date = readDate(text(fd, "date"));
   if (!date || date < today()) return go("/evaluations/audits", { error: "Choose a date from today on." });
   const { count } = await db.supplier.updateMany({ where: { tenantId: user.tenantId, status: "ACTIVE", plannedAuditDate: null, auditExempt: false }, data: { plannedAuditDate: date } });
-  await audit({ tenantId: user.tenantId, userId: user.id, action: "supplier.audits_planned", details: { count, date: formatDate(date) } });
+  await audit({ tenantId: user.tenantId, userId: user.id, action: "supplier.audits_planned", details: { count, date: isoDate(date) } });
   revalidatePath("/evaluations/audits");
   return go("/evaluations/audits", { msg: `Audit planned on ${formatDate(date)} for ${count} supplier${count === 1 ? "" : "s"}.` });
 }

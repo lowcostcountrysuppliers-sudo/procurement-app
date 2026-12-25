@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState, useMemo, useState } from "react";
+import { DateInput } from "@/components/date-input";
 import { savePo, type PoFormState } from "./actions";
 
 type Opt = { value: string; label: string };
@@ -101,6 +102,10 @@ export function PoForm(p: PoFormData) {
     <label className="block text-sm"><span className="font-medium text-slate-700">{label}</span>
       <input name={k} value={h[k] ?? ""} onChange={(e) => set(k, e.target.value)} className={ic} {...extra} /></label>
   );
+  const day = (k: string, label: string, required = false, title?: string) => (
+    <label className="block text-sm"><span className="font-medium text-slate-700">{label}</span>
+      <DateInput name={k} value={h[k] ?? ""} onValue={(d) => set(k, d)} required={required} title={title} className={ic} /></label>
+  );
   const sel = (k: string, label: string, opts: Opt[], empty: string | null = "—", onChange?: (v: string) => void) => (
     <label className="block text-sm"><span className="font-medium text-slate-700">{label}</span>
       <select name={k} value={h[k] ?? ""} onChange={(e) => (onChange ? onChange(e.target.value) : set(k, e.target.value))} className={ic}>
@@ -121,13 +126,13 @@ export function PoForm(p: PoFormData) {
           ? sel("companyId", "Company", p.companies.map((c) => ({ value: c.id, label: c.name })), null, h.id ? () => {} : pickCompany)
           : <input type="hidden" name="companyId" value={h.companyId} />}
         {sel("supplierId", "Supplier *", p.suppliers.map((s) => ({ value: s.id, label: s.label })), "Choose a supplier…", pickSupplier)}
-        {inp("orderDate", "Order date *", { type: "date", required: true })}
+        {day("orderDate", "Order date *", true)}
         {sel("currencyCode", "Currency", p.currencies, null)}
         {inp("quoteNo", "Supplier quote no.")}
-        {inp("quoteDate", "Quote date", { type: "date" })}
-        {inp("ackDueDate", "Order confirmation due", { type: "date", title: "Date by which the supplier should confirm this order" })}
+        {day("quoteDate", "Quote date")}
+        {day("ackDueDate", "Order confirmation due", false, "Date by which the supplier should confirm this order")}
         <label className="block text-sm"><span className="font-medium text-slate-700">Delivery date (all lines)</span>
-          <input type="date" value={allDelivery} onChange={(e) => { setAllDelivery(e.target.value); setLines((ls) => ls.map((l) => ({ ...l, dueDate: e.target.value }))); }} className={ic} />
+          <DateInput value={allDelivery} onValue={(d) => { setAllDelivery(d); setLines((ls) => ls.map((l) => ({ ...l, dueDate: d }))); }} className={ic} />
           <span className="text-xs text-slate-500">Fills every line. You can still change single lines.</span></label>
         {inp("projectNo", "Project / sales order no.")}
         {inp("buyerPhone", "Buyer phone (printed)")}
@@ -217,7 +222,8 @@ export function PoForm(p: PoFormData) {
                     <select value={l.taxCodeId} onChange={(e) => setLine(i, "taxCodeId", e.target.value)} className={ic}>
                       <option value="">None</option>{company?.taxCodes.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
                     </select></label>
-                  {li("dueDate", "Delivery date", "", { type: "date" })}
+                  <label className="block text-xs text-slate-500">Delivery date
+                    <DateInput value={l.dueDate} onValue={(d) => setLine(i, "dueDate", d)} aria-label={`Line ${(i + 1) * 10} Delivery date`} className={ic} /></label>
                   {li("projectNo", "Project / SO no.")}
                   {codeLists.map((c) => (
                     <label key={c.key} className="block text-xs text-slate-500">{c.label}{c.required ? " *" : ""}

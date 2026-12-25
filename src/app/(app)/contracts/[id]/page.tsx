@@ -1,3 +1,5 @@
+import { formatMoment } from "@/lib/dates";
+import { DateInput } from "@/components/date-input";
 import { contractTermDefs, getClauses } from "@/lib/clauses";
 import { SubmitButton } from "@/components/submit-button";
 import type { Prisma } from "@/generated/prisma/client";
@@ -10,7 +12,7 @@ import {
   approvalReadiness, clauseTitles, CLAUSE_STATUS, asTermValues, canManageContracts, canViewContracts, canOpenContract, contractVisibleWhere, CONTRACT_STAGES, CONTRACT_STATUS_LABEL, CONTRACT_STATUS_STYLE, daysUntil, noticeDeadline, termKey,
 } from "@/lib/contracts";
 import { APP_URL } from "@/lib/email";
-import { formatDate, formatMoney } from "@/lib/po";
+import { formatDate, formatMoney, isoDate } from "@/lib/po";
 import { ApprovalStepper } from "@/components/approval-stepper";
 import { contractAction, importItems, saveItem } from "../actions";
 import { CopyButton } from "../../purchase-orders/[id]/copy-button";
@@ -334,7 +336,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
                           <input name="currencyCode" defaultValue={it.currencyCode ?? c.currencyCode} aria-label="Currency" className={ic} />
                           <input name="minQty" defaultValue={it.minQty == null ? "" : String(Number(it.minQty))} aria-label="Minimum quantity" className={`${ic} text-right`} />
                           <input name="leadTimeDays" defaultValue={it.leadTimeDays ?? ""} aria-label="Lead time days" placeholder="days" className={`${ic} text-right`} />
-                          <input name="validUntil" type="date" defaultValue={formatDate(it.validUntil)} aria-label="Valid until" className={ic} />
+                          <DateInput name="validUntil" defaultValue={isoDate(it.validUntil)} aria-label="Valid until" className={ic} />
                           <input name="notes" defaultValue={it.notes ?? ""} aria-label="Notes" className={ic} />
                           <span className="flex gap-1"><button className="rounded-md border border-slate-300 px-2 py-1 text-xs">Save</button><button name="delete" value="1" className="rounded-md px-2 py-1 text-xs text-red-600 hover:bg-red-50">✕</button></span>
                         </form>
@@ -363,7 +365,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
                   <input name="currencyCode" defaultValue={c.currencyCode} aria-label="New item currency" className={ic} />
                   <input name="minQty" placeholder="Min qty" aria-label="New item minimum quantity" className={`${ic} text-right`} />
                   <input name="leadTimeDays" placeholder="Days" aria-label="New item lead time" className={`${ic} text-right`} />
-                  <input name="validUntil" type="date" aria-label="New item valid until" className={ic} />
+                  <DateInput name="validUntil" aria-label="New item valid until" className={ic} />
                   <input name="notes" placeholder="Notes" aria-label="New item notes" className={ic} />
                   <button className={primary}>Add item</button>
                 </form>
@@ -546,7 +548,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
               {c.comments.map((m) => (
                 <li key={m.id} className="flex gap-3">
                   <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white ${m.source === "supplier" ? "bg-teal-600" : m.source === "legal" ? "bg-violet-600" : "bg-blue-600"}`}>{m.byName.slice(0, 1).toUpperCase()}</span>
-                  <div><p className="text-xs text-slate-500"><b className="text-slate-800">{m.byName}</b> · {m.source === "team" ? "team" : m.source} · {m.createdAt.toISOString().slice(0, 16).replace("T", " ")} UTC</p><p className="whitespace-pre-wrap text-slate-800">{m.text}</p></div>
+                  <div><p className="text-xs text-slate-500"><b className="text-slate-800">{m.byName}</b> · {m.source === "team" ? "team" : m.source} · {formatMoment(m.createdAt)}</p><p className="whitespace-pre-wrap text-slate-800">{m.text}</p></div>
                 </li>
               ))}
               {!c.comments.length && <li className="text-slate-500">No comments yet.</li>}
@@ -558,7 +560,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
               {history.map((h) => (
                 <li key={h.id} className="flex justify-between gap-3 py-1.5">
                   <span className="text-slate-700">{h.action.replace("contract.", "").replace(/_/g, " ")}{h.userId && names[h.userId] ? <span className="text-slate-500"> · {names[h.userId]}</span> : null}</span>
-                  <span className="shrink-0 text-slate-500">{h.createdAt.toISOString().slice(0, 16).replace("T", " ")} UTC</span>
+                  <span className="shrink-0 text-slate-500">{formatMoment(h.createdAt)}</span>
                 </li>
               ))}
             </ul>

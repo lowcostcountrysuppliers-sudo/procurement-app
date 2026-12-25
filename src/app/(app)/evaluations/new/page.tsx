@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { today } from "@/lib/dates";
-import { formatDate, formatMoney } from "@/lib/po";
+import { formatMoney, isoDate } from "@/lib/po";
 import { canManageEvaluations, encodeScorer, getCriteria, poFacts, resolveScorer, scorerOptions } from "@/lib/evaluations";
 import { parsePeriod, periodOptions } from "@/lib/evaluation-shared";
 import { StartForm } from "./start-form";
@@ -27,7 +27,7 @@ export default async function NewEvaluationPage({ searchParams }: { searchParams
       <StartForm
         key={period.label}
         kind={kind} period={period.label} periods={options} onlySupplier={sp.supplier ?? ""}
-        minDate={formatDate(today())} deadline={formatDate(new Date(today().getTime() + 14 * 86_400_000))}
+        minDate={isoDate(today())} deadline={isoDate(new Date(today().getTime() + 14 * 86_400_000))}
         criteria={criteria.map((c) => ({ id: c.id, name: c.name, weight: c.weight, scorer: encodeScorer(resolveScorer(c, people, user.id)), emptyDepartment: c.departmentName && !people.departments.find((d) => d.name === c.departmentName)?.members ? c.departmentName : "" }))}
         people={people.people.map((p) => ({ id: p.id, name: p.name }))} departments={people.departments.filter((d) => d.members)}
         suppliers={suppliers.map((s) => {

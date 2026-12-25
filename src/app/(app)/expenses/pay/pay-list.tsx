@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { DateInput } from "@/components/date-input";
 import { SubmitButton } from "@/components/submit-button";
 import { fullDate } from "@/lib/expense-rules";
 import { payAction } from "../actions";
@@ -41,7 +42,7 @@ export function PayList({ rows, currency, today }: { rows: PayRow[]; currency: s
       <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 px-4 py-3">
         <p className="font-medium text-slate-900">{chosen.length ? `${chosen.length} chosen, ${money(chosen.reduce((s, r) => s + r.amount, 0))}` : "Tick what you paid in your bank."}</p>
         <span className="flex items-center gap-2">
-          <label className="flex items-center gap-2 text-slate-600">Paid on<input type="date" name="paidOn" required defaultValue={today} className="rounded-lg border border-slate-300 bg-white px-3 py-2" /></label>
+          <label className="flex items-center gap-2 text-slate-600">Paid on<DateInput name="paidOn" required defaultValue={today} className="rounded-lg border border-slate-300 bg-white px-3 py-2" /></label>
           {chosen.length ? <SubmitButton className="rounded-lg bg-blue-700 px-4 py-2 font-semibold text-white hover:bg-blue-800">Mark as paid</SubmitButton> : <button type="button" disabled className="rounded-lg bg-slate-300 px-4 py-2 font-semibold text-white">Mark as paid</button>}
         </span>
       </div>

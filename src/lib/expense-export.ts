@@ -2,7 +2,7 @@ import "server-only";
 import { db } from "@/lib/db";
 import { describe, toPay } from "@/lib/expenses";
 import { bookingLines, CLAIM_STATUS, PAID_WITH, readVat, unitLabel } from "@/lib/expense-rules";
-import { toXlsx } from "@/lib/xlsx-write";
+import { toXlsx, type Cell } from "@/lib/xlsx-write";
 import type { Prisma } from "@/generated/prisma/client";
 
 export const FILTERS = ["status", "person", "department", "month"] as const;
@@ -35,7 +35,6 @@ const HEAD = [
   "Net", "VAT", "Total", "Currency", "Receipt currency", "Receipt total", "Private part", "Paid with", "To pay back", "Note", "Guests", "Explanation", "Trip", "Approved on", "To be paid on", "Paid on", "Receipt file",
 ];
 const WIDTHS = [13, 20, 12, 22, 16, 11, 28, 20, 11, 22, 12, 12, 13, 7, 11, 10, 11, 9, 9, 11, 10, 18, 11, 28, 28, 28, 24, 11, 11, 11, 30];
-const iso = (d: Date | null) => d?.toISOString().slice(0, 10) ?? null;
 const EXT: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "application/pdf": "pdf" };
 const clean = (s: string) => s.replace(/[^\p{L}\p{N} ._-]/gu, "").trim().slice(0, 40);
 
@@ -53,20 +52,20 @@ async function load(where: Prisma.ExpenseClaimWhereInput) {
 export async function claimsXlsx(where: Prisma.ExpenseClaimWhereInput, withFiles: boolean) {
   const claims = await load(where), files: { expenseId: string; name: string }[] = [];
   const codes = new Map((await db.taxCode.findMany({ where: { companyId: { in: [...new Set(claims.map((c) => c.companyId))] } }, select: { id: true, code: true } })).map((t) => [t.id, t.code]));
-  const rows: (string | number | null)[][] = [HEAD];
+  const rows: Cell[][] = [HEAD];
   for (const c of claims) {
     c.expenses.forEach((e, i) => {
       const total = Number(e.companyAmount ?? 0), amount = Number(e.amount ?? 0), name = e.file ? `${c.number}-${String(i + 1).padStart(2, "0")} ${clean(e.merchant ?? "receipt")}.${EXT[e.file.mime] ?? "bin"}` : null;
       if (name) files.push({ expenseId: e.id, name });
       bookingLines(total, amount ? total / amount : 0, readVat(e.vat)).forEach((l, n) => rows.push([
-        c.number, CLAIM_STATUS[c.status], c.user.employeeNumber, c.user.name, c.department?.name ?? null, iso(e.spentOn), describe(e), e.type?.name ?? null, e.type?.glAccount?.code ?? null, e.type?.glAccount?.name ?? null,
+        c.number, CLAIM_STATUS[c.status], c.user.employeeNumber, c.user.name, c.department?.name ?? null, e.spentOn, describe(e), e.type?.name ?? null, e.type?.glAccount?.code ?? null, e.type?.glAccount?.name ?? null,
         e.costCentre?.code ?? null, e.projectNo, l.taxCodeId ? codes.get(l.taxCodeId) ?? null : null, l.rate || null, l.net, l.vat || null, l.gross, c.currencyCode,
         ...(n === 0 ? [e.currencyCode, amount, Number(e.privateAmount) || null] : [null, null, null]), PAID_WITH.find((p) => p.key === e.paidWith)!.short, e.paidWith === "OWN" ? l.gross : 0,
         [e.note, e.type?.isDistance ? `${Number(e.distance)} ${unitLabel(e.distanceUnit)} × ${Number(e.distanceRate)}` : null].filter(Boolean).join(", ") || null, e.guests, e.reason, e.trip ? `${e.trip.number} ${e.trip.title}` : null,
-        iso(c.approvedAt), iso(c.dueOn), iso(c.paidOn), withFiles ? name : e.file ? "yes" : null,
+        c.approvedAt, c.dueOn, c.paidOn, withFiles ? name : e.file ? "yes" : null,
       ]));
     });
-    if (Number(c.advance) > 0) rows.push([c.number, CLAIM_STATUS[c.status], c.user.employeeNumber, c.user.name, c.department?.name ?? null, null, "Money paid in advance, deducted", ...Array(9).fill(null), null, c.currencyCode, null, null, null, "Advance", -Number(c.advance), `To pay back in total: ${toPay(c)}`, ...Array(3).fill(null), iso(c.approvedAt), iso(c.dueOn), iso(c.paidOn), null]);
+    if (Number(c.advance) > 0) rows.push([c.number, CLAIM_STATUS[c.status], c.user.employeeNumber, c.user.name, c.department?.name ?? null, null, "Money paid in advance, deducted", ...Array(9).fill(null), null, c.currencyCode, null, null, null, "Advance", -Number(c.advance), `To pay back in total: ${toPay(c)}`, ...Array(3).fill(null), c.approvedAt, c.dueOn, c.paidOn, null]);
   }
   return { claims, files, xlsx: await toXlsx("Expenses", rows, WIDTHS) };
 }

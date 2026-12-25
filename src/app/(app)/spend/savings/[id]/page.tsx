@@ -2,7 +2,7 @@ import Link from "next/link";
 import { requireUser } from "@/lib/auth";
 import { canManageSpend, canViewSpend } from "@/lib/spend";
 import { STEPS, STEP_LABEL, TYPE_LABEL, canEditSaving, canViewSavings, isAgreed, loadSavings } from "@/lib/savings";
-import { canViewAllPOs, formatDate } from "@/lib/po";
+import { canViewAllPOs, formatDate, isoDate } from "@/lib/po";
 import { SubmitButton } from "@/components/submit-button";
 import { MissingRates, Notice, SpendHeader, card, money, price, primary, secondary, unsortedCount } from "../../ui";
 import { SavingFields } from "../fields";
@@ -75,7 +75,7 @@ export default async function SavingPage({ params, searchParams }: { params: Pro
         <>
           <form key={x.updatedAt.getTime()} action={saveSaving} className={`${card} space-y-5`}>
             <h2 className="font-semibold text-slate-900">Details</h2>{hidden}
-            <SavingFields existing {...choices} values={{ title: x.title, type: x.type, ownerId: x.ownerId, companyId: x.companyId, supplierId: x.supplierId ?? "", categoryId: x.categoryId ?? "", itemNo: x.itemNo ?? "", currencyCode: x.currencyCode, oldPrice: str(x.oldPrice), newPrice: str(x.newPrice), yearlyQty: str(x.yearlyQty), expected: x.oldPrice !== null && x.newPrice !== null && x.yearlyQty !== null && Math.abs((Number(x.oldPrice) - Number(x.newPrice)) * Number(x.yearlyQty) - Number(x.expected)) < 0.01 ? "" : Number(x.expected) ? str(x.expected) : "", achieved: str(x.achieved), startsOn: formatDate(x.startsOn), note: x.note ?? "" }} />
+            <SavingFields existing {...choices} values={{ title: x.title, type: x.type, ownerId: x.ownerId, companyId: x.companyId, supplierId: x.supplierId ?? "", categoryId: x.categoryId ?? "", itemNo: x.itemNo ?? "", currencyCode: x.currencyCode, oldPrice: str(x.oldPrice), newPrice: str(x.newPrice), yearlyQty: str(x.yearlyQty), expected: x.oldPrice !== null && x.newPrice !== null && x.yearlyQty !== null && Math.abs((Number(x.oldPrice) - Number(x.newPrice)) * Number(x.yearlyQty) - Number(x.expected)) < 0.01 ? "" : Number(x.expected) ? str(x.expected) : "", achieved: str(x.achieved), startsOn: isoDate(x.startsOn), note: x.note ?? "" }} />
             <SubmitButton className={primary}>Save changes</SubmitButton>
           </form>
           <details className="text-sm"><summary className="w-fit cursor-pointer text-red-600 hover:underline">Delete this saving</summary><form action={deleteSaving} className="mt-2 flex flex-wrap items-center gap-3 text-slate-700">{hidden}It disappears with its files, also from the KPIs. <SubmitButton className="rounded-md bg-red-600 px-3 py-1.5 font-medium text-white">Yes, delete</SubmitButton></form></details>

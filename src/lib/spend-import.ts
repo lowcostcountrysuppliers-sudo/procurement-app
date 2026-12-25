@@ -6,6 +6,7 @@ import { ALL_COUNTRIES } from "@/lib/suppliers";
 import { loadConverter } from "@/lib/rates";
 import type { Rows } from "@/lib/sheet-import";
 import { FIELDS, aliasKey, amountOfKind, sameKind, supplierColumns, dayOrder, decimalSign, headingCurrency, isBlank, nameKey, nameMatcher, plain, readCurrency, readDate, readNumber, readTerm, spendCurrencyOf, termColumns, type Columns, type Field } from "@/lib/spend-parse";
+import { formatDate } from "@/lib/dates";
 
 export const MAX_ROWS = 100_000;
 export const MAX_FILE_MB = 50;
@@ -151,9 +152,9 @@ export async function checkImport(imp: { id: string; tenantId: string; companyId
     if (!name) return bad("The supplier is missing.");
     if (!cell(r, "date")) return bad("The date is missing.");
     const date = readDate(cell(r, "date"), order);
-    if (!date) return bad(`“${cell(r, "date").slice(0, 30)}” is not a date. Use for example 2026-01-31.`);
-    if (date.getTime() > tomorrow) return bad(`The date ${date.toISOString().slice(0, 10)} is in the future.`);
-    if (date.getUTCFullYear() < 2000) return bad(`The date ${date.toISOString().slice(0, 10)} is too old.`);
+    if (!date) return bad(`“${cell(r, "date").slice(0, 30)}” is not a date. Use for example 31/01/2026.`);
+    if (date.getTime() > tomorrow) return bad(`The date ${formatDate(date)} is in the future.`);
+    if (date.getUTCFullYear() < 2000) return bad(`The date ${formatDate(date)} is too old.`);
     const amount = readNumber(cell(r, "amount"), decimal);
     if (amount === null) return bad(cell(r, "amount") ? `The amount “${cell(r, "amount").slice(0, 30)}” is not a number.` : "The amount is missing.");
     if (Math.abs(amount) >= 1e12) return bad("The amount is too large.");

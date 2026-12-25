@@ -13,7 +13,7 @@ import { INCOTERMS } from "@/lib/suppliers";
 import { composeBody, contractTermDefs } from "@/lib/clauses";
 import { addVersion, checkContractFile } from "@/lib/contract-versions";
 import { emailContractApprovers, emailContractDecision, emailShareLink } from "@/lib/contract-mail";
-import { toCompanyCurrency } from "@/lib/po";
+import { toCompanyCurrency, formatDate } from "@/lib/po";
 
 export type ContractFormState = { error?: string; values?: Record<string, string> };
 
@@ -556,7 +556,7 @@ export async function saveRenewal(fd: FormData) {
   if (answers.note) await db.contractComment.create({ data: { contractId: id, source: "team", byName: user.name, byUserId: user.id, text: `Renewal decision: ${decision}. ${answers.note}` } });
   await log(user, id, "renewal_decided", { decision, ...answers, extendedTo: extended?.toISOString().slice(0, 10) });
   revalidatePath("/contracts"); revalidatePath("/contracts/renewals"); revalidatePath("/dashboard");
-  back({ msg: decision === "end" ? "Saved: let it end. Automatic renewal is switched off. Remember to send the written notice in time." : decision === "renew" ? `Saved: renew.${extended ? ` New end date: ${extended.toISOString().slice(0, 10)}.` : ""}` : "Saved: renegotiate. Start the new contract when ready." });
+  back({ msg: decision === "end" ? "Saved: let it end. Automatic renewal is switched off. Remember to send the written notice in time." : decision === "renew" ? `Saved: renew.${extended ? ` New end date: ${formatDate(extended)}.` : ""}` : "Saved: renegotiate. Start the new contract when ready." });
 }
 
 // Edit or remove one clause (section) of the latest version: saved as a new version.

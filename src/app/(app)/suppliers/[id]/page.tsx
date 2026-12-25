@@ -8,6 +8,7 @@ import { formOptions } from "../form-options";
 import { changeSupplierStatus } from "../actions";
 import { canManageEvaluations } from "@/lib/evaluations";
 import { SupplierEvaluations } from "./evaluations";
+import { formatDate, formatMoment } from "@/lib/dates";
 
 export default async function SupplierPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ saved?: string; msg?: string; error?: string }> }) {
   const user = await requireUser();
@@ -61,12 +62,12 @@ export default async function SupplierPage({ params, searchParams }: { params: P
       />
       <section className="rounded-xl border border-slate-200 bg-white p-5 text-sm">
         <h2 className="font-semibold text-slate-900">History</h2>
-        <p className="text-slate-500">Created {createdAt.toISOString().slice(0, 10)}</p>
+        <p className="text-slate-500">Created {formatDate(createdAt)}</p>
         <ul className="mt-2 divide-y divide-slate-100">
           {history.map((h) => (
             <li key={h.id} className="flex justify-between py-2">
               <span className="text-slate-700">{h.action.replace("supplier.", "")}</span>
-              <span className="text-slate-500">{h.createdAt.toISOString().slice(0, 16).replace("T", " ")} UTC</span>
+              <span className="text-slate-500">{formatMoment(h.createdAt)}</span>
             </li>
           ))}
         </ul>

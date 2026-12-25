@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { DateInput } from "@/components/date-input";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { asTermValues, builtInValues, canManageContracts, canViewContracts, termKey, TERM_TYPES } from "@/lib/contracts";
@@ -28,7 +29,8 @@ export default async function TermsPage({ params, searchParams }: { params: Prom
     const common = { name: `t_${idx}`, defaultValue: v, "aria-label": def.label, className: ic, disabled: !canEdit, autoFocus };
     if (def.type === "list") return <select {...common}><option value="">Choose…</option>{def.options?.map((o) => <option key={o}>{o}</option>)}</select>;
     if (def.type === "longtext") return <textarea {...common} rows={5} />;
-    return <input {...common} type={def.type === "date" ? "date" : "text"} inputMode={def.type === "number" ? "decimal" : undefined} />;
+    if (def.type === "date") return <DateInput {...common} />;
+    return <input {...common} inputMode={def.type === "number" ? "decimal" : undefined} />;
   };
 
   return (

@@ -1,10 +1,12 @@
 import Link from "next/link";
+import { formatMoment } from "@/lib/dates";
+import { DateInput } from "@/components/date-input";
 import { SubmitButton } from "@/components/submit-button";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { canOpenSuppliers, requireUser, hasPermission } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { PO_STATUS_LABEL, PO_STATUS_STYLE, canOpenPO, canViewPOs, formatDate, formatMoney } from "@/lib/po";
+import { PO_STATUS_LABEL, PO_STATUS_STYLE, canOpenPO, canViewPOs, formatDate, formatMoney, isoDate } from "@/lib/po";
 import { PoDocument, loadPoDocument } from "@/components/po-document";
 import { poAction } from "../actions";
 import { CopyButton } from "./copy-button";
@@ -184,7 +186,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
           {history.map((x) => (
             <li key={x.id} className="flex justify-between py-1.5">
               <span className="text-slate-700">{x.action.replace("po.", "").replaceAll("_", " ")}{(x.details as { version?: number } | null)?.version ? ` (v${(x.details as { version: number }).version})` : ""}</span>
-              <span className="text-slate-500">{x.createdAt.toISOString().slice(0, 16).replace("T", " ")} UTC</span>
+              <span className="text-slate-500">{formatMoment(x.createdAt)}</span>
             </li>
           ))}
         </ul>
@@ -202,7 +204,7 @@ type LineInfo = {
 function LineDetails({ id, lines, sent, manage }: { id: string; lines: LineInfo[]; sent: boolean; manage: boolean }) {
   const codes = lines.some((l) => l.category || l.glAccount || l.costCentre);
   if (!sent && !codes) return null;
-  const today = formatDate(new Date());
+  const today = isoDate(new Date());
   const edit = sent && manage;
   const table = (
     <div className="mt-2 overflow-x-auto">
@@ -218,7 +220,7 @@ function LineDetails({ id, lines, sent, manage }: { id: string; lines: LineInfo[
                 <td className="whitespace-nowrap py-2 pr-4">{Number(l.quantity).toLocaleString("en-GB")} {l.uom}</td>
                 {codes && <><td className="py-2 pr-4">{l.category?.name ?? "–"}</td><td className="py-2 pr-4">{l.glAccount ? `${l.glAccount.code} ${l.glAccount.name}` : "–"}</td><td className="py-2 pr-4">{l.costCentre ? `${l.costCentre.code} ${l.costCentre.name}` : "–"}</td></>}
                 <td className="whitespace-nowrap py-2 pr-4">{formatDate(l.dueDate) || "–"}</td>
-                {sent && <td className="whitespace-nowrap py-2 pr-4">{edit ? <input type="date" name={`d_${l.id}`} max={today} defaultValue={formatDate(l.deliveredOn)} aria-label={`Line ${l.lineNo} delivered on`} className="rounded-md border border-slate-300 px-2 py-1" /> : formatDate(l.deliveredOn) || "–"}</td>}
+                {sent && <td className="whitespace-nowrap py-2 pr-4">{edit ? <DateInput name={`d_${l.id}`} max={today} defaultValue={isoDate(l.deliveredOn)} aria-label={`Line ${l.lineNo} delivered on`} className="rounded-md border border-slate-300 px-2 py-1" /> : formatDate(l.deliveredOn) || "–"}</td>}
                 {sent && <td className="whitespace-nowrap py-2 text-xs font-medium">{l.deliveredOn ? (!l.dueDate ? <span className="text-green-700">Delivered</span> : late > 0 ? <span className="text-red-700">{late} day{late === 1 ? "" : "s"} late</span> : <span className="text-green-700">On time</span>) : late > 0 ? <span className="text-amber-700">Overdue {late} day{late === 1 ? "" : "s"}</span> : null}</td>}
               </tr>
             );

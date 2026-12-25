@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { DateInput } from "@/components/date-input";
 import { SubmitButton } from "@/components/submit-button";
 import { db } from "@/lib/db";
 import { MODULES, moduleOn } from "@/lib/modules";
 import { isPlatformAdmin, requirePlatformAdmin } from "@/lib/platform";
-import { formatDate } from "@/lib/po";
+import { formatDate, isoDate } from "@/lib/po";
 import { CURRENCIES } from "@/lib/reference-data";
 import { LOCK_AFTER_DAYS, lockDate, subscriptionState } from "@/lib/subscription";
 import { formatMb, recentUserIds, storageByTenant } from "@/lib/usage";
@@ -17,12 +18,14 @@ const plainBtn = "rounded-md border border-slate-300 bg-white px-3 py-1.5 text-s
 const FIELD: Record<string, string> = { trialEndsAt: "Trial end", paidFrom: "Paid from", paidUntil: "Paid until", seats: "Seats", pricePerUser: "Price per user", priceCurrency: "Currency", platformNotes: "Notes", modulesOff: "Modules off" };
 const moduleNames = (v: string) => v.split(", ").map((k) => MODULES.find((m) => m.key === k)?.name ?? k).join(", ");
 
+// Saved dates look like 2026-12-25.
+const plain = (v: unknown) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v)) ? formatDate(new Date(String(v))) : String(v));
 function describe(action: string, details: unknown) {
   const d = (details ?? {}) as { until?: string; changes?: { field: string; from: unknown; to: unknown }[] };
-  if (action === "platform.trial_extended") return `Free trial extended to ${d.until}`;
+  if (action === "platform.trial_extended") return `Free trial extended to ${plain(d.until)}`;
   if (action === "platform.suspended") return "Paused";
   if (action === "platform.reactivated") return "Opened again";
-  const show = (field: string, v: unknown) => (v === null ? "empty" : field === "modulesOff" ? moduleNames(String(v)) : String(v));
+  const show = (field: string, v: unknown) => (v === null ? "empty" : field === "modulesOff" ? moduleNames(String(v)) : plain(v));
   return (d.changes ?? []).map((c) => (c.field === "platformNotes" ? "Notes changed" : `${FIELD[c.field] ?? c.field}: ${show(c.field, c.from)} → ${show(c.field, c.to)}`)).join("; ");
 }
 
@@ -80,9 +83,9 @@ export default async function CustomerPage({ params, searchParams }: { params: P
         <input type="hidden" name="id" value={t.id} />
         <div className="grid gap-4 sm:grid-cols-3">
           <h2 className="font-semibold text-slate-900 sm:col-span-3">Trial and paid period</h2>
-          <label>Free trial ends<input type="date" name="trialEndsAt" defaultValue={formatDate(t.trialEndsAt)} className={input} /></label>
-          <label>Paid from<input type="date" name="paidFrom" defaultValue={formatDate(t.paidFrom)} className={input} /></label>
-          <label>Paid until (empty = no end date)<input type="date" name="paidUntil" defaultValue={formatDate(t.paidUntil)} className={input} /></label>
+          <label>Free trial ends<DateInput name="trialEndsAt" defaultValue={isoDate(t.trialEndsAt)} className={input} /></label>
+          <label>Paid from<DateInput name="paidFrom" defaultValue={isoDate(t.paidFrom)} className={input} /></label>
+          <label>Paid until (empty = no end date)<DateInput name="paidUntil" defaultValue={isoDate(t.paidUntil)} className={input} /></label>
           <h2 className="font-semibold text-slate-900 sm:col-span-3">Seats and price</h2>
           <label>User seats (empty = no limit)<input type="number" min={1} step={1} name="seats" defaultValue={t.seats ?? ""} className={input} /></label>
           <label>Price per user per month<input type="number" min={0} step="0.01" name="pricePerUser" defaultValue={t.pricePerUser?.toString() ?? ""} className={input} /></label>

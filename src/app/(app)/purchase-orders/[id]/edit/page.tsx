@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { requireUser, hasPermission } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { formatDate } from "@/lib/po";
+import { isoDate } from "@/lib/po";
 import { PoForm } from "../../po-form";
 import { poFormData } from "../../form-data";
 
@@ -14,7 +14,7 @@ export default async function EditPoPage({ params }: { params: Promise<{ id: str
   if (!hasPermission(user, "po.manage", po.companyId)) return <p className="text-slate-600">You do not have permission to edit this PO.</p>;
   if (po.status !== "DRAFT" && po.status !== "REJECTED") redirect(`/purchase-orders/${id}`);
   const data = await poFormData(user, { paymentTermId: po.paymentTermId, glAccountIds: po.lines.flatMap((l) => l.glAccountId ?? []), costCentreIds: po.lines.flatMap((l) => l.costCentreId ?? []) });
-  const str = (v: unknown) => (v == null ? "" : v instanceof Date ? formatDate(v) : String(v));
+  const str = (v: unknown) => (v == null ? "" : v instanceof Date ? isoDate(v) : String(v));
   const header = Object.fromEntries(
     ["id", "companyId", "supplierId", "currencyCode", "orderDate", "quoteNo", "quoteDate", "ackDueDate", "shipTo", "incoterm", "incotermPlace",
       "freightBy", "paymentTermId", "termsTemplateId", "termsText", "buyerPhone", "projectNo", "departmentId", "notes", "internalNotes"].map((k) => [k, str(po[k as keyof typeof po])]),

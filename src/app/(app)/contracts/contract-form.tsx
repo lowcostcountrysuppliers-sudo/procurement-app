@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
+import { DateInput } from "@/components/date-input";
 import { saveContract, type ContractFormState } from "./actions";
 
 type Opt = { value: string; label: string };
@@ -22,6 +23,13 @@ export function ContractForm(p: ContractFormData) {
     <label className="block text-sm">
       <span className="font-medium text-slate-700">{label}</span>
       <input name={name} defaultValue={v[name] ?? ""} aria-label={label} className={ic} {...props} />
+      {hint && <span className="text-xs text-slate-500">{hint}</span>}
+    </label>
+  );
+  const day = (name: string, label: string, hint?: string) => (
+    <label className="block text-sm">
+      <span className="font-medium text-slate-700">{label}</span>
+      <DateInput name={name} defaultValue={v[name] ?? ""} aria-label={label} className={ic} />
       {hint && <span className="text-xs text-slate-500">{hint}</span>}
     </label>
   );
@@ -76,8 +84,8 @@ export function ContractForm(p: ContractFormData) {
         {select("currencyCode", "Currency *", p.currencies)}
         {text("annualValue", "Annual value ✱", { inputMode: "decimal" }, "Used for the value per year")}
         {text("totalValue", "Total contract value ✱", { inputMode: "decimal" }, "Used for approvals")}
-        {text("startDate", "Start date ✱", { type: "date" })}
-        {text("endDate", "End date ✱", { type: "date" }, "Leave empty if evergreen")}
+        {day("startDate", "Start date ✱")}
+        {day("endDate", "End date ✱", "Leave empty if evergreen")}
         {text("noticeDays", "Notice period (days)", { inputMode: "numeric" }, "Days before the end date to cancel")}
         {check("evergreen", "Evergreen (no end date)", "Runs until someone cancels it")}
         {check("autoRenew", "Renews automatically", "Extends by one year at the end date unless cancelled")}
