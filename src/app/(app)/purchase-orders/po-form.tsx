@@ -2,7 +2,9 @@
 
 import { useActionState, useMemo, useState } from "react";
 import { DateInput } from "@/components/date-input";
+import { offerWarnings, priceAt, unitPrice, type Offer } from "@/lib/catalog-shared";
 import { savePo, type PoFormState } from "./actions";
+import { CatalogPicker } from "./catalog-picker";
 
 type Opt = { value: string; label: string };
 export type PoFormData = {
@@ -12,6 +14,8 @@ export type PoFormData = {
   paymentTerms: Opt[];
   termsTemplates: { id: string; name: string; companyId: string; isDefault: boolean; body: string }[];
   canEditSettings: boolean;
+  useCatalog: boolean;
+  offers?: Offer[]; // catalog items already on the lines
   departments: { id: string; name: string; companyId: string }[];
   categories: (Opt & { glCode: string })[];
   glAccounts: { id: string; code: string; label: string; companyId: string }[];
@@ -23,10 +27,11 @@ export type PoFormData = {
 export type Line = {
   lineNo: string; itemNo: string; itemRevision: string; description: string; supplierPartNo: string; categoryId: string; drawingRefs: string;
   material: string; quantity: string; uom: string; unitPrice: string; taxCodeId: string; unitWeightKg: string; dueDate: string; projectNo: string; glAccountId: string; costCentreId: string;
+  catalogItemId: string; // the line follows the catalog price until the buyer types another one
 };
 export const emptyLine = (): Line => ({
   lineNo: "", itemNo: "", itemRevision: "", description: "", supplierPartNo: "", categoryId: "", drawingRefs: "", material: "",
-  quantity: "1", uom: "pcs", unitPrice: "0", taxCodeId: "", unitWeightKg: "", dueDate: "", projectNo: "", glAccountId: "", costCentreId: "",
+  quantity: "1", uom: "pcs", unitPrice: "0", taxCodeId: "", unitWeightKg: "", dueDate: "", projectNo: "", glAccountId: "", costCentreId: "", catalogItemId: "",
 });
 
 const ic = "mt-1 block w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600";
@@ -43,6 +48,8 @@ export function PoForm(p: PoFormData) {
   const same = (k: "glAccountId" | "costCentreId") => { const v = new Set(p.lines.map((l) => l[k])); return v.size === 1 ? [...v][0] : ""; };
   const [allCodes, setAllCodes] = useState({ glAccountId: same("glAccountId"), costCentreId: same("costCentreId") });
   const [termsMode, setTermsMode] = useState(p.header.termsTemplateId ? p.header.termsTemplateId : p.header.termsText ? "custom" : "none");
+  const [offers, setOffers] = useState(() => new Map((p.offers ?? []).map((o) => [o.itemId, o])));
+  const [picking, setPicking] = useState(false);
   const set = (k: string, v: string) => setH((x) => ({ ...x, [k]: v }));
   const company = p.companies.find((c) => c.id === h.companyId) ?? p.companies[0];
   const supplierWarning = p.suppliers.find((s) => s.id === h.supplierId)?.warning;
@@ -86,6 +93,7 @@ export function PoForm(p: PoFormData) {
       }),
     }));
     if (s?.termsTemplateId) setTermsMode(s.termsTemplateId);
+    if (id !== h.supplierId) setLines((ls) => ls.map((l) => ({ ...l, catalogItemId: "" })));
   }
   function pickCompany(id: string) {
     const c = p.companies.find((x) => x.id === id);
@@ -96,7 +104,28 @@ export function PoForm(p: PoFormData) {
     setLines((ls) => ls.map((l) => ({ ...l, taxCodeId: "", glAccountId: "", costCentreId: "" })));
     setAllCodes({ glAccountId: "", costCentreId: "" });
   }
-  const setLine = (i: number, k: keyof Line, v: string) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, [k]: v } : l)));
+  const offerOf = (l: Line) => { const o = offers.get(l.catalogItemId); return o && o.supplierId === h.supplierId ? o : undefined; };
+  const catalogPrice = (l: Line, quantity: string) => { const o = offerOf(l); return o && o.currency === h.currencyCode ? priceAt(o, Number(quantity) || 0)?.price : undefined; };
+  const setLine = (i: number, k: keyof Line, v: string) => setLines((ls) => ls.map((l, j) => {
+    if (j !== i) return l;
+    // Another part number or unit is another item.
+    if (k === "supplierPartNo" || k === "uom") return { ...l, [k]: v, catalogItemId: "" };
+    // Quantity prices: a new quantity can have a new price. A price typed by hand stays.
+    const before = catalogPrice(l, l.quantity), next = k === "quantity" ? catalogPrice(l, v) : undefined;
+    return { ...l, [k]: v, ...(next !== undefined && before === Number(l.unitPrice) ? { unitPrice: String(next) } : {}) };
+  }));
+  function pickItem(o: Offer, quantity: number) {
+    setOffers((m) => new Map(m).set(o.itemId, o));
+    const categoryId = o.categoryId && p.categories.some((c) => c.value === o.categoryId) ? o.categoryId : "", gl = p.categories.find((c) => c.value === categoryId)?.glCode;
+    setLines((ls) => {
+      // The empty first line of a new PO is replaced.
+      const kept = ls.filter((l) => l.lineNo || l.description.trim() || l.itemNo || l.supplierPartNo);
+      return [...kept, {
+        ...emptyLine(), ...allCodes, dueDate: allDelivery || (kept.at(-1)?.dueDate ?? ""), itemNo: o.erpPartNo ?? "", supplierPartNo: o.supplierPartNo, description: o.description, categoryId, quantity: String(quantity), uom: o.unit,
+        unitPrice: String(priceAt(o, quantity)?.price ?? 0), glAccountId: allCodes.glAccountId || (gl && glAccounts.find((g) => g.code === gl)?.id) || "", catalogItemId: o.itemId,
+      }];
+    });
+  }
 
   const inp = (k: string, label: string, extra: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
     <label className="block text-sm"><span className="font-medium text-slate-700">{label}</span>
@@ -234,6 +263,7 @@ export function PoForm(p: PoFormData) {
                   {li("drawingRefs", "Drawing refs", "sm:col-span-2")}
                   {li("material", "Material", "sm:col-span-2")}
                   {li("unitWeightKg", "Unit weight (kg)", "", { type: "number", step: "any", min: "0" })}
+                  <CatalogNote offer={offerOf(l)} line={l} currency={h.currencyCode} use={(v) => setLine(i, "unitPrice", v)} />
                   <div className="self-end pb-2 text-xs text-slate-500">Total weight: {((Number(l.quantity) || 0) * (Number(l.unitWeightKg) || 0)).toLocaleString("en-GB")} kg</div>
                 </div>
               </div>
@@ -241,6 +271,8 @@ export function PoForm(p: PoFormData) {
           })}
         </div>
         <button type="button" onClick={() => setLines((ls) => [...ls, { ...emptyLine(), ...allCodes, dueDate: allDelivery || (ls.at(-1)?.dueDate ?? "") }])} className="mt-3 text-sm font-medium text-blue-700 hover:underline">+ Add line</button>
+        {p.useCatalog && <button type="button" onClick={() => setPicking((x) => !x)} aria-expanded={picking} className="ml-5 mt-3 text-sm font-medium text-blue-700 hover:underline">{picking ? "Close the catalog" : "+ Add from catalog"}</button>}
+        {p.useCatalog && picking && <CatalogPicker key={`${company?.id}|${h.supplierId}`} companyId={company?.id ?? ""} supplierId={h.supplierId ?? ""} currency={h.currencyCode} onPick={pickItem} />}
         <dl className="ml-auto mt-4 w-72 space-y-1 text-sm">
           <div className="flex justify-between"><dt className="text-slate-600">Net</dt><dd>{money(totals.net, h.currencyCode)}</dd></div>
           <div className="flex justify-between"><dt className="text-slate-600">Tax</dt><dd>{money(totals.tax, h.currencyCode)}</dd></div>
@@ -260,5 +292,18 @@ export function PoForm(p: PoFormData) {
         {pending ? "Saving…" : "Save draft"}
       </button>
     </form>
+  );
+}
+
+// Shown on lines from the catalog: warnings, and the catalog price when the line has another one.
+function CatalogNote({ offer: o, line, currency, use }: { offer: Offer | undefined; line: Line; currency: string; use: (price: string) => void }) {
+  if (!o) return null;
+  const qty = Number(line.quantity) || 0, at = o.currency === currency ? priceAt(o, qty) : null, differs = at && at.price !== Number(line.unitPrice);
+  return (
+    <div className="space-y-0.5 text-xs text-slate-500 sm:col-span-6">
+      {o.currency && o.currency !== currency ? <p className="text-amber-700">The catalog price is in {o.currency}, and this PO is in {currency}.</p>
+        : at && <p>{at.contract ? `Price of contract ${at.contract}` : "Catalog price"}: {unitPrice(at.price, currency)}{differs && <> · <span className="text-amber-700">this line has another price, and the approver will see both</span> <button type="button" onClick={() => use(String(at.price))} className="text-blue-700 hover:underline">Use the {at.contract ? "contract" : "catalog"} price</button></>}</p>}
+      {offerWarnings(o, qty).map((w) => <p key={w} className="text-amber-700">{w}</p>)}
+    </div>
   );
 }

@@ -650,3 +650,12 @@ export async function saveSpendSettings(formData: FormData) {
   revalidatePath("/spend", "layout");
   back(path, { saved: "the settings" });
 }
+
+export async function saveCatalogSettings(formData: FormData) {
+  const user = await requireAdmin(), path = "/settings/catalog", catalogChangePct = Number(formData.get("pct"));
+  if (!(catalogChangePct >= 0.1 && catalogChangePct <= 100)) return back(path, { error: "Enter a percentage from 0.1 to 100." });
+  await db.tenant.update({ where: { id: user.tenantId }, data: { catalogChangePct } });
+  await audit({ tenantId: user.tenantId, userId: user.id, action: "catalog.settings_changed", entityType: "Tenant", details: { catalogChangePct } });
+  revalidatePath(path);
+  back(path, { saved: "the settings" });
+}

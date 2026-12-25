@@ -109,7 +109,7 @@ export function PoDocument({ doc }: { doc: Doc }) {
                 </p>
               </td>
               <td className="whitespace-nowrap py-1.5 pr-2 text-right">{Number(l.quantity).toLocaleString("en-GB")} {l.uom}</td>
-              <td className="whitespace-nowrap py-1.5 pr-2 text-right">{Number(l.unitPrice).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 4 })}</td>
+              <td className="whitespace-nowrap py-1.5 pr-2 text-right">{Number(l.unitPrice).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 6 })}</td>
               <td className="whitespace-nowrap py-1.5 pr-2 text-right">{Number(l.lineTotal).toLocaleString("en-GB", { minimumFractionDigits: 2 })}</td>
               <td className="whitespace-nowrap py-1.5 pr-2">{formatDate(l.dueDate)}</td>
             </tr>

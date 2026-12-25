@@ -189,6 +189,8 @@ export async function changeSupplierStatus(formData: FormData) {
     if (evaluations) return back(`error=${encodeURIComponent(`${s.name} has evaluations, questionnaires or improvement actions, so it cannot be deleted. Deactivate it instead: it stays in the history but cannot be chosen on new POs.`)}`);
     const uploaded = await db.spendRow.count({ where: { supplierId: id } });
     if (uploaded) return back(`error=${encodeURIComponent(`${s.name} has ${uploaded} uploaded purchase(s) in Spend analysis, so it cannot be deleted. Deactivate it instead: it stays in the history but cannot be chosen on new POs.`)}`);
+    const inCatalog = await db.catalogItem.count({ where: { supplierId: id } });
+    if (inCatalog) return back(`error=${encodeURIComponent(`${s.name} has ${inCatalog} item(s) in the Catalog, so it cannot be deleted. Deactivate it instead: its items are then hidden, and the price history stays.`)}`);
     await db.spendRule.deleteMany({ where: { tenantId: user.tenantId, field: "SUPPLIER", value: id } });
     await db.supplier.delete({ where: { id } });
     await audit({ tenantId: user.tenantId, userId: user.id, action: "supplier.deleted", entityType: "Supplier", entityId: id, details: { name: s.name, number: s.number } });

@@ -9,6 +9,7 @@ import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { activeDeciders, activeStep, buildChain, cancelOpenTasks, decide, latestRound, startApproval } from "@/lib/approvals";
 import { emailApprovers, emailDecision, emailSupplier } from "@/lib/po-mail";
+import { catalogOnLines } from "@/lib/catalog";
 import { headerSchema, lineSchema, lineTotals, nextPoNumber, snapshotLine, toCompanyCurrency } from "@/lib/po";
 
 export type PoFormState = { error?: string };
@@ -76,7 +77,8 @@ export async function savePo(_prev: PoFormState, formData: FormData): Promise<Po
     if (l.glAccountId && !glIds.has(l.glAccountId)) return { error: "A line has an unknown GL account." };
     if (l.costCentreId && !ccIds.has(l.costCentreId)) return { error: "A line has an unknown cost centre." };
   }
-  const totals = lineTotals(parsedLines.map((l) => ({ ...l, taxRate: l.taxCodeId && taxById.get(l.taxCodeId)!.kind !== "REVERSE_CHARGE" ? Number(taxById.get(l.taxCodeId)!.ratePercent) : 0 })));
+  const linked = await catalogOnLines(t, h.companyId, h.supplierId, h.currencyCode, parsedLines);
+  const totals = lineTotals(linked.map((l) => ({ ...l, taxRate: l.taxCodeId && taxById.get(l.taxCodeId)!.kind !== "REVERSE_CHARGE" ? Number(taxById.get(l.taxCodeId)!.ratePercent) : 0 })));
   const data = { ...h, netTotal: totals.net, taxTotal: totals.tax, grossTotal: totals.gross };
   const id = raw.id;
 

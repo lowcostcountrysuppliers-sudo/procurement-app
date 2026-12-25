@@ -93,6 +93,7 @@ export const lineSchema = z.object({
   projectNo: optText(60),
   glAccountId: optText(40),
   costCentreId: optText(40),
+  catalogItemId: optText(40),
 });
 export type LineInput = z.infer<typeof lineSchema>;
 

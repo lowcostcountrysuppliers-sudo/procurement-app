@@ -49,17 +49,14 @@ const NAMES: Record<Field, string> = {
   paymentTerm: "paymentterms paymentterm paymenttermno paymenttermcode paymenttermdescription paymenttermsdescription paymentcondition paymentconditions termsofpayment paymentdays zahlungsbedingung zahlungsbedingungen zahlungsziel betalingsbetingelse betalingsbetingelser odemekosulu odemekosullari odemevadesi vade vadegun",
   buyer: "buyer buyername purchaser purchasername einkaufer einkaufername indkober satinalmaci satinalmasorumlusu satinalmauzmani purchasinggroup einkaufergruppe",
 };
-const LOOKUP = new Map<string, Field>();
-for (const [f, names] of Object.entries(NAMES)) for (const n of names.split(" ")) if (!LOOKUP.has(n)) LOOKUP.set(n, f as Field);
 
 // Lower case without accents: "Tedarikçi" → "tedarikci", "Größe" → "grosse".
 export const plain = (s: string) =>
   s.replace(/[İIı]/g, "i").toLowerCase().replace(/ß/g, "ss").replace(/ø/g, "o").replace(/ł/g, "l").replace(/æ/g, "ae").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-const heading = (s: string) => plain(s).replace(/\(.*?\)/g, "").replace(/[^a-z0-9#]/g, "");
+export const heading = (s: string) => plain(s).replace(/\(.*?\)/g, "").replace(/[^a-z0-9#]/g, "");
 
 // "Amount EUR" or "Net value in USD" is looked up without the currency when the full heading is not known.
 const MONEY = new RegExp(`(?<![A-Za-z])(?:in[ _])?(?:${CURRENCIES.map((c) => c.code).join("|")}|TL)(?![A-Za-z])|[€$£₺]`, "g");
-const known = (cell: string) => { const h = heading(cell); return LOOKUP.has(h) ? h : heading(cell.replace(MONEY, "")); };
 
 // Many systems write "-" or "n/a" when they mean "empty".
 export const isBlank = (v: string | undefined) => !v || /^(?:[-–—.?]+|(?:.*\s)?#?\(?n\/a\)?|#(?:ref|value|name|null|div\/0)[!?]?|null|none|\(blank\)|\(empty\))$/i.test(v.trim()) || !v.trim();
@@ -89,22 +86,28 @@ export const termColumns = (head: string[]) => head.flatMap((h, i) => (/payment(
 export const headKey = (head: string[]) => head.map((h) => plain(h).trim()).join("|");
 
 // The heading row is the one among the first rows with the most names we know.
-export function findColumns(rows: string[][]): { headerRow: number; columns: Columns } {
-  let best = { headerRow: 0, columns: {} as Columns, n: 0 };
-  rows.slice(0, 15).forEach((r, headerRow) => {
-    const columns: Columns = {}, rank: Partial<Record<Field, number>> = {};
-    r.forEach((cell, i) => {
-      const h = known(cell), f = LOOKUP.get(h);
-      if (!f) return;
-      const below = rows.slice(headerRow + 1, headerRow + 40);
-      if (below.length >= 5 && below.every((x) => isBlank(x[i]))) return; // a column without any values
-      const pos = NAMES[f].split(" ").indexOf(h); // "Net amount" wins over "Total" when a file has both
-      if (columns[f] === undefined || pos < rank[f]!) { columns[f] = i; rank[f] = pos; }
+export const findColumns = columnFinder(NAMES);
+export function columnFinder<F extends string>(names: Record<F, string>) {
+  const lookup = new Map<string, F>(), order = new Map<F, string[]>();
+  for (const f of Object.keys(names) as F[]) { order.set(f, names[f].split(" ")); for (const n of order.get(f)!) if (!lookup.has(n)) lookup.set(n, f); }
+  const known = (cell: string) => { const h = heading(cell); return lookup.has(h) ? h : heading(cell.replace(MONEY, "")); };
+  return (rows: string[][]): { headerRow: number; columns: Partial<Record<F, number>> } => {
+    let best = { headerRow: 0, columns: {} as Partial<Record<F, number>>, n: 0 };
+    rows.slice(0, 15).forEach((r, headerRow) => {
+      const columns: Partial<Record<F, number>> = {}, rank: Partial<Record<F, number>> = {};
+      r.forEach((cell, i) => {
+        const h = known(cell), f = lookup.get(h);
+        if (!f) return;
+        const below = rows.slice(headerRow + 1, headerRow + 40);
+        if (below.length >= 5 && below.every((x) => isBlank(x[i]))) return; // a column without any values
+        const pos = order.get(f)!.indexOf(h); // "Net amount" wins over "Total" when a file has both
+        if (columns[f] === undefined || pos < rank[f]!) { columns[f] = i; rank[f] = pos; }
+      });
+      const n = Object.keys(columns).length;
+      if (n > best.n) best = { headerRow, columns, n };
     });
-    const n = Object.keys(columns).length;
-    if (n > best.n) best = { headerRow, columns, n };
-  });
-  return { headerRow: best.headerRow, columns: best.columns };
+    return { headerRow: best.headerRow, columns: best.columns };
+  };
 }
 
 // ---- Numbers ----

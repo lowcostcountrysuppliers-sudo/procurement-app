@@ -11,6 +11,7 @@ import { PoDocument, loadPoDocument } from "@/components/po-document";
 import { poAction } from "../actions";
 import { CopyButton } from "./copy-button";
 import { activeDeciders, activeStep, canDecide, latestRound } from "@/lib/approvals";
+import { unitPrice } from "@/lib/catalog-shared";
 import { ApprovalStepper } from "@/components/approval-stepper";
 
 const btn = "rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50";
@@ -44,7 +45,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
     db.auditLog.findMany({ where: { tenantId: user.tenantId, entityType: "PurchaseOrder", entityId: id }, orderBy: { createdAt: "desc" }, take: 30 }),
     po.approvedById ? db.user.findUnique({ where: { id: po.approvedById }, select: { name: true } }) : null,
   ]);
-  const lineInfo = await db.purchaseOrderLine.findMany({ where: { poId: id }, orderBy: { lineNo: "asc" }, select: { id: true, lineNo: true, itemNo: true, description: true, quantity: true, uom: true, dueDate: true, deliveredOn: true, category: { select: { name: true } }, glAccount: { select: { code: true, name: true } }, costCentre: { select: { code: true, name: true } } } });
+  const lineInfo = await db.purchaseOrderLine.findMany({ where: { poId: id }, orderBy: { lineNo: "asc" }, select: { id: true, unitPrice: true, catalogItemId: true, catalogPrice: true, catalogContract: true, lineNo: true, itemNo: true, description: true, quantity: true, uom: true, dueDate: true, deliveredOn: true, category: { select: { name: true } }, glAccount: { select: { code: true, name: true } }, costCentre: { select: { code: true, name: true } } } });
   const h = await headers();
   const origin = `${h.get("x-forwarded-proto") ?? "http"}://${h.get("host")}`;
   const ackUrl = po.ackToken ? `${origin}/ack/${po.ackToken}` : null;
@@ -153,6 +154,8 @@ export default async function PoPage({ params, searchParams }: { params: Promise
 
       <div className="overflow-x-auto rounded-xl border border-slate-200 shadow-sm"><PoDocument doc={doc} /></div>
 
+      <CatalogPrices lines={lineInfo} currency={po.currencyCode} />
+
       <LineDetails id={id} lines={lineInfo} sent={["SENT", "ACKNOWLEDGED", "CLOSED"].includes(po.status)} manage={manage} />
 
       <section className="rounded-xl border border-slate-200 bg-white p-4 text-sm">
@@ -196,9 +199,32 @@ export default async function PoPage({ params, searchParams }: { params: Promise
 }
 
 type LineInfo = {
+  unitPrice: unknown; catalogItemId: string | null; catalogPrice: unknown; catalogContract: string | null;
   id: string; lineNo: number; itemNo: string | null; description: string; quantity: unknown; uom: string; dueDate: Date | null; deliveredOn: Date | null;
   category: { name: string } | null; glAccount: { code: string; name: string } | null; costCentre: { code: string; name: string } | null;
 };
+
+// Lines from the catalog whose price was changed on this PO, for the buyer and the approver. The supplier does not see this.
+function CatalogPrices({ lines, currency }: { lines: LineInfo[]; currency: string }) {
+  const listed = lines.filter((l) => l.catalogPrice != null);
+  if (!listed.length) return null;
+  const changed = listed.filter((l) => Number(l.catalogPrice) !== Number(l.unitPrice));
+  return (
+    <section className={`rounded-xl border bg-white p-4 text-sm ${changed.length ? "border-amber-300" : "border-slate-200"}`}>
+      <h2 className="font-semibold text-slate-900">Catalog prices</h2>
+      <p className="text-xs text-slate-500">{changed.length ? `${changed.length} line${changed.length === 1 ? " has" : "s have"} another price than the catalog. ` : `${listed.length === 1 ? "The line" : `All ${listed.length} lines`} from the catalog ${listed.length === 1 ? "has" : "have"} the catalog price. `}Only your company sees this.</p>
+      {changed.length > 0 && (
+        <div className="mt-2 overflow-x-auto"><table className="w-full text-left">
+          <thead className="text-xs text-slate-500"><tr>{["Line", "Item", "Catalog price", "Price on this PO", "Difference"].map((x) => <th key={x} className="whitespace-nowrap py-2 pr-4 font-medium">{x}</th>)}</tr></thead>
+          <tbody className="divide-y divide-slate-100">{changed.map((l) => {
+            const was = Number(l.catalogPrice), is = Number(l.unitPrice), pct = (is / was - 1) * 100;
+            return <tr key={l.id}><td className="py-2 pr-4">{l.lineNo}</td><td className="py-2 pr-4">{[l.itemNo, l.description].filter(Boolean).join(" · ")}</td><td className="whitespace-nowrap py-2 pr-4 tabular-nums">{unitPrice(was, currency)}{l.catalogContract && <span className="block text-xs text-slate-500">Contract {l.catalogContract}</span>}</td><td className="whitespace-nowrap py-2 pr-4 tabular-nums">{unitPrice(is, currency)}</td><td className={`whitespace-nowrap py-2 pr-4 font-medium tabular-nums ${pct > 0 ? "text-red-700" : "text-green-700"}`}>{pct > 0 ? "+" : "−"}{Math.abs(pct).toFixed(1)}%</td></tr>;
+          })}</tbody>
+        </table></div>
+      )}
+    </section>
+  );
+}
 
 // Codes and delivery dates of the lines. Only for the buyer's company, never on the supplier's copy.
 function LineDetails({ id, lines, sent, manage }: { id: string; lines: LineInfo[]; sent: boolean; manage: boolean }) {
