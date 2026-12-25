@@ -10,6 +10,7 @@ export const MODULES = [
   { key: "evaluations", name: "Vendor evaluation", text: "Supplier scores, audit dates, questionnaires, improvement actions" },
   { key: "spend", name: "Spend analysis", text: "Spend by category and supplier, uploads from other systems, detailed analysis" },
   { key: "expenses", name: "Expense management", text: "Receipts, own car, trips, approval, payment dates, export for the accounts" },
+  { key: "tickets", name: "Tickets", text: "Employees ask any department for help, daily follow-up by email, weekly and monthly report" },
 ] as const;
 export type ModuleKey = (typeof MODULES)[number]["key"];
 
@@ -20,6 +21,7 @@ export const PERMISSION_MODULE: Record<string, ModuleKey | undefined> = {
   "goods.receive": "invoices",
   "contract.read": "contracts",
   "contract.manage": "contracts",
+  "ticket.create": "tickets",
 };
 
 const DOC_MODULE: Partial<Record<ApprovalDocType, ModuleKey>> = { PURCHASE_ORDER: "purchase_orders", CONTRACT: "contracts", EXPENSE: "expenses", EXPENSE_TRIP: "expenses", PURCHASE_REQUEST: "catalog", INVOICE: "invoices" };

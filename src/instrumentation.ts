@@ -36,6 +36,18 @@ export async function register() {
       console.error("Subscription notices failed:", e instanceof Error ? e.message : e);
     }
   };
+  // Tickets: every company chose its own time of day, so this looks every 5 minutes.
+  const { runTicketEmails } = await import("@/lib/ticket-mail");
+  const tickets = async () => {
+    try {
+      const { sent } = await runTicketEmails();
+      if (sent) console.log(`Ticket emails sent: ${sent}`);
+    } catch (e) {
+      console.error("Ticket emails failed:", e instanceof Error ? e.message : e);
+    }
+  };
+  setTimeout(tickets, 20_000);
+  setInterval(tickets, 5 * 60_000);
   // Exchange rates are checked every hour, day and night; the check stops early when they are up to date.
   const { updateRates } = await import("@/lib/rates");
   const rates = async () => {

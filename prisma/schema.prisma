@@ -78,6 +78,8 @@ model Tenant {
   goodsReceipts GoodsReceipt[]
   invoices      Invoice[]
 
+  tickets Ticket[]
+
   expenses      Expense[]
   expenseClaims ExpenseClaim[]
   expenseTrips  ExpenseTrip[]
@@ -174,6 +176,9 @@ model Company {
   savings        Saving[]
   requests       PurchaseRequest[]
 
+  ticketSettings TicketSettings?
+  tickets        Ticket[]
+
   invoiceSettings InvoiceSettings?
   goodsReceipts   GoodsReceipt[]
   invoices        Invoice[]
@@ -222,6 +227,12 @@ model User {
 
   goodsReceipts   GoodsReceipt[]
   invoiceComments InvoiceComment[]
+
+  ticketsOpened   Ticket[]       @relation("ticketCreator")
+  ticketsAssigned Ticket[]       @relation("ticketAssignee")
+  ticketDesks     TicketDesk[] // departments whose new tickets this person gets
+  ticketHelps     TicketHelper[]
+  ticketEvents    TicketEvent[]
 
   @@index([tenantId])
 }
@@ -294,6 +305,9 @@ model Department {
   expenseTrips   ExpenseTrip[]
 
   invoiceLines InvoiceLine[]
+
+  ticketDesk TicketDesk?
+  tickets    Ticket[]
 
   @@unique([companyId, name])
   @@index([tenantId])
@@ -643,6 +657,8 @@ model PurchaseOrder {
   receipts     GoodsReceipt[]
   invoiceLines InvoiceLine[]
   priceTasks   PoPriceTask[]
+
+  tickets Ticket[]
 
   @@unique([companyId, number])
   @@index([requestId])
@@ -2105,4 +2121,144 @@ model PoPriceTask {
 
   @@unique([invoiceId, poId, poLineNo])
   @@index([poId, doneAt])
+}
+
+// ---- Tickets ----
+
+model TicketSettings {
+  companyId      String  @id
+  timeZone       String // the days, weeks and clock times of tickets
+  morningOn      Boolean @default(true) // one email per person each morning with the tickets that wait
+  morningAt      Int     @default(450) // minutes after midnight
+  weekends       Boolean @default(false) // Saturday and Sunday are working days
+  lateNoticeDays Int     @default(2) // the responsible person of the department hears about a ticket this many days late (0 = off)
+  mondayReport   Boolean @default(true)
+  nextNumber     Int     @default(1)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+}
+
+// Who takes the tickets of a department. A department without a responsible person cannot be chosen.
+model TicketDesk {
+  departmentId  String  @id
+  responsibleId String?
+  days          Int     @default(3) // working days until a new ticket is needed, filled in for the employee
+  isPrivate     Boolean @default(false) // new tickets are read only by the person who asked and the people named here
+
+  department  Department     @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  responsible User?          @relation(fields: [responsibleId], references: [id], onDelete: SetNull)
+  helpers     TicketHelper[]
+  issues      TicketIssue[]
+}
+
+model TicketHelper {
+  deskId String
+  userId String
+
+  desk TicketDesk @relation(fields: [deskId], references: [departmentId], onDelete: Cascade)
+  user User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([deskId, userId])
+}
+
+// The usual problems of a department, e.g. "Printer". Used ones are switched off instead of deleted.
+model TicketIssue {
+  id        String  @id @default(cuid())
+  deskId    String
+  name      String
+  active    Boolean @default(true)
+  sortOrder Int     @default(0)
+
+  desk    TicketDesk @relation(fields: [deskId], references: [departmentId], onDelete: Cascade)
+  tickets Ticket[]
+
+  @@unique([deskId, name])
+}
+
+enum TicketStatus {
+  OPEN
+  IN_PROGRESS
+  CLOSED
+}
+
+model Ticket {
+  id           String       @id @default(cuid())
+  tenantId     String
+  companyId    String
+  number       String // e.g. "T-000031", unique per company
+  departmentId String
+  issueId      String? // empty = "Other"
+  title        String
+  description  String
+  neededBy     DateTime     @db.Date
+  urgent       Boolean      @default(false)
+  isPrivate    Boolean      @default(false) // copied from the department, so a later change there does not open old tickets
+  poId         String?
+  status       TicketStatus @default(OPEN)
+  createdById  String
+  assigneeId   String
+  openedAt     DateTime     @default(now())
+  startedAt    DateTime?
+  closedAt     DateTime?
+  closedById   String?
+  solved       Boolean? // set when closed; empty = no longer needed
+  solution     String?
+
+  tenant     Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company    Company        @relation(fields: [companyId], references: [id])
+  department Department     @relation(fields: [departmentId], references: [id])
+  issue      TicketIssue?   @relation(fields: [issueId], references: [id], onDelete: SetNull)
+  po         PurchaseOrder? @relation(fields: [poId], references: [id], onDelete: SetNull)
+  createdBy  User           @relation("ticketCreator", fields: [createdById], references: [id])
+  assignee   User           @relation("ticketAssignee", fields: [assigneeId], references: [id])
+  events     TicketEvent[]
+  files      TicketFile[]
+
+  @@unique([companyId, number])
+  @@index([companyId, status])
+  @@index([departmentId, status])
+  @@index([assigneeId, status])
+  @@index([createdById])
+}
+
+// Messages and what happened, oldest first.
+model TicketEvent {
+  id        String   @id @default(cuid())
+  ticketId  String
+  userId    String
+  kind      String // opened, message, started, given, moved, changed, closed, reopened
+  text      String?
+  createdAt DateTime @default(now())
+
+  ticket Ticket       @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  user   User         @relation(fields: [userId], references: [id])
+  files  TicketFile[]
+
+  @@index([ticketId, createdAt])
+}
+
+model TicketFile {
+  id       String @id @default(cuid())
+  ticketId String
+  eventId  String
+  fileName String
+  mime     String
+  size     Int
+  data     Bytes
+
+  ticket Ticket      @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  event  TicketEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([eventId])
+}
+
+// Emails of the daily and weekly run that were already sent.
+model TicketReminder {
+  id        String   @id @default(cuid())
+  kind      String // morning, late, report
+  refId     String // person and company, or ticket
+  sentOn    DateTime @db.Date
+  createdAt DateTime @default(now())
+
+  @@unique([kind, refId, sentOn])
 }
