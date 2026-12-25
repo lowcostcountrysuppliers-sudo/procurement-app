@@ -5,6 +5,7 @@ import type { ApprovalDocType } from "@/generated/prisma/client";
 export const MODULES = [
   { key: "purchase_orders", name: "Purchase orders", text: "Create, approve and send POs, delivery reminders" },
   { key: "catalog", name: "Catalog", text: "Supplier price lists, shop for all employees, requests to the manager, price history. Needs Purchase orders" },
+  { key: "invoices", name: "Goods receipt and invoices", text: "Receive deliveries, compare invoices with the order and the goods, payment list. Needs Purchase orders" },
   { key: "contracts", name: "Contracts", text: "Contracts, clause library, signature, renewals" },
   { key: "evaluations", name: "Vendor evaluation", text: "Supplier scores, audit dates, questionnaires, improvement actions" },
   { key: "spend", name: "Spend analysis", text: "Spend by category and supplier, uploads from other systems, detailed analysis" },
@@ -16,11 +17,12 @@ export const moduleOn = (t: { modulesOff: string[] }, key: ModuleKey) => !t.modu
 
 export const PERMISSION_MODULE: Record<string, ModuleKey | undefined> = {
   "po.manage": "purchase_orders",
+  "goods.receive": "invoices",
   "contract.read": "contracts",
   "contract.manage": "contracts",
 };
 
-const DOC_MODULE: Partial<Record<ApprovalDocType, ModuleKey>> = { PURCHASE_ORDER: "purchase_orders", CONTRACT: "contracts", EXPENSE: "expenses", EXPENSE_TRIP: "expenses", PURCHASE_REQUEST: "catalog" };
-const DOC_TYPES: ApprovalDocType[] = ["PURCHASE_ORDER", "CONTRACT", "EXPENSE", "EXPENSE_TRIP", "PURCHASE_REQUEST"];
+const DOC_MODULE: Partial<Record<ApprovalDocType, ModuleKey>> = { PURCHASE_ORDER: "purchase_orders", CONTRACT: "contracts", EXPENSE: "expenses", EXPENSE_TRIP: "expenses", PURCHASE_REQUEST: "catalog", INVOICE: "invoices" };
+const DOC_TYPES: ApprovalDocType[] = ["PURCHASE_ORDER", "CONTRACT", "EXPENSE", "EXPENSE_TRIP", "PURCHASE_REQUEST", "INVOICE"];
 // The kinds of document that can be approved with the modules this customer has.
 export const docTypesOn = (t: { modulesOff: string[] }) => DOC_TYPES.filter((d) => !DOC_MODULE[d] || moduleOn(t, DOC_MODULE[d]));

@@ -13,6 +13,9 @@ import { CopyButton } from "./copy-button";
 import { activeDeciders, activeStep, canDecide, latestRound } from "@/lib/approvals";
 import { unitPrice } from "@/lib/catalog-shared";
 import { ApprovalStepper } from "@/components/approval-stepper";
+import { canReceivePo, poProgress, receiptsOn } from "@/lib/receipts";
+import { invoiceAccess } from "@/lib/invoices";
+import { DeliveriesAndInvoices, ProgressCards } from "./progress";
 
 const btn = "rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50";
 const primary = "rounded-md bg-blue-700 px-3 py-2 text-sm font-medium text-white hover:bg-blue-800";
@@ -47,6 +50,9 @@ export default async function PoPage({ params, searchParams }: { params: Promise
   ]);
   const lineInfo = await db.purchaseOrderLine.findMany({ where: { poId: id }, orderBy: { lineNo: "asc" }, select: { id: true, unitPrice: true, catalogItemId: true, catalogPrice: true, catalogContract: true, lineNo: true, itemNo: true, description: true, quantity: true, uom: true, dueDate: true, deliveredOn: true, category: { select: { name: true } }, glAccount: { select: { code: true, name: true } }, costCentre: { select: { code: true, name: true } } } });
   const request = po.requestId ? await db.purchaseRequest.findUnique({ where: { id: po.requestId }, select: { id: true, number: true, purpose: true, approvedById: true, autoApproved: true, userId: true, user: { select: { name: true } } } }) : null;
+  // Goods receipts and invoices of this order, once it was sent.
+  const progress = receiptsOn(user.tenant) && po.sentAt && po.status !== "CANCELLED" ? await poProgress(id) : null;
+  const receive = !!progress && (await canReceivePo(user, id)), seeInvoices = !!progress && (po.buyerId === user.id || (await invoiceAccess(user)).viewAll);
   const h = await headers();
   const origin = `${h.get("x-forwarded-proto") ?? "http"}://${h.get("host")}`;
   const ackUrl = po.ackToken ? `${origin}/ack/${po.ackToken}` : null;
@@ -63,6 +69,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
         <div><h1 className="text-2xl font-semibold text-slate-900">{po.number}</h1><p className="text-sm text-slate-600">{po.supplier.name}</p></div>
         <span className="text-sm text-slate-500">Version {po.version}</span>
         <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${PO_STATUS_STYLE[po.status]}`}>{PO_STATUS_LABEL[po.status]}</span>
+        {progress?.state && <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${progress.state === "Received" ? "bg-green-50 text-green-700" : "bg-amber-50 text-amber-800"}`}>{progress.state}</span>}
         <span className="ml-auto text-lg font-semibold text-slate-900">{formatMoney(po.netTotal, po.currencyCode)} <span className="text-sm font-normal text-slate-500">net</span></span>
       </div>
       {sp.msg && <p className="rounded-md bg-green-50 px-3 py-2 text-sm text-green-700">{sp.msg}</p>}
@@ -88,9 +95,15 @@ export default async function PoPage({ params, searchParams }: { params: Promise
           : po.status === "PENDING_APPROVAL" ? (decide ? "Your approval is needed." : `Waiting for approval${active[0] ? ` by ${active[0].label}` : ""}.`)
           : po.status === "APPROVED" ? (manage ? "Approved. Send it to the supplier." : "Approved, waiting to be sent to the supplier.")
           : po.status === "SENT" ? `Waiting for the supplier to confirm${po.ackDueDate ? ` by ${formatDate(po.ackDueDate)}` : ""}.`
-          : po.status === "ACKNOWLEDGED" ? "Confirmed by the supplier. Enter the delivery dates below when the goods arrive, then close it." : null;
+          : po.status !== "ACKNOWLEDGED" ? null
+          : !progress ? "Confirmed by the supplier. Enter the delivery dates below when the goods arrive, then close it."
+          : !progress.complete && !po.noMoreAt ? (progress.any ? "Part of the order has arrived. The rest is entered under Goods receipt when it comes." : "Confirmed by the supplier. When the goods arrive, enter them under Goods receipt.")
+          : !progress.invoices.length ? "Everything has arrived. Finance compares the invoice when it comes."
+          : progress.openInvoices.length ? "Everything has arrived. The order closes by itself when the invoices are paid." : "Everything has arrived. Close the order if no more invoices will come.";
         return next ? <div className="rounded-2xl border border-blue-100 bg-gradient-to-r from-blue-50 to-indigo-50 px-5 py-3 text-sm text-slate-800"><span className="mr-2 font-semibold text-blue-800">Next step</span>{next}</div> : null;
       })()}
+
+      {progress && <ProgressCards p={progress} />}
 
       <div className="flex flex-wrap gap-2">
         {manage && (po.status === "DRAFT" || po.status === "REJECTED") && <Link href={`/purchase-orders/${id}/edit`} className={btn}>Edit</Link>}
@@ -103,7 +116,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
         {manage && po.status === "PENDING_APPROVAL" && <Op id={id} op="revise" label="Withdraw to draft" />}
         {manage && ["SENT", "ACKNOWLEDGED"].includes(po.status) && <Op id={id} op="close" label="Close" />}
         <a href={`/print/po/${id}`} target="_blank" className={btn}>Print / PDF</a>
-        {manage && !["CLOSED", "CANCELLED"].includes(po.status) && <Op id={id} op="cancel" label="Cancel PO" cls="rounded-md px-3 py-2 text-sm text-red-600 hover:bg-red-50" />}
+        {manage && !["CLOSED", "CANCELLED"].includes(po.status) && !progress?.any && !progress?.invoices.length && <Op id={id} op="cancel" label="Cancel PO" cls="rounded-md px-3 py-2 text-sm text-red-600 hover:bg-red-50" />}
       </div>
 
       {decide && po.status === "PENDING_APPROVAL" && (
@@ -154,11 +167,13 @@ export default async function PoPage({ params, searchParams }: { params: Promise
         {po.internalNotes && !request && <div className="sm:col-span-4"><p className="text-slate-500">Internal notes</p><p className="whitespace-pre-line">{po.internalNotes}</p></div>}
       </section>
 
+      {progress && <DeliveriesAndInvoices p={progress} receive={receive} manage={manage} seeInvoices={seeInvoices} codes={new Map(lineInfo.map((l) => [l.lineNo, [l.category?.name, l.glAccount && `${l.glAccount.code} ${l.glAccount.name}`, l.costCentre && `${l.costCentre.code} ${l.costCentre.name}`].filter(Boolean).join(" · ")]))} />}
+
       <div className="overflow-x-auto rounded-xl border border-slate-200 shadow-sm"><PoDocument doc={doc} /></div>
 
       <CatalogPrices lines={lineInfo} currency={po.currencyCode} />
 
-      <LineDetails id={id} lines={lineInfo} sent={["SENT", "ACKNOWLEDGED", "CLOSED"].includes(po.status)} manage={manage} />
+      {!progress && <LineDetails id={id} lines={lineInfo} sent={["SENT", "ACKNOWLEDGED", "CLOSED"].includes(po.status)} manage={manage} />}
 
       <section className="rounded-xl border border-slate-200 bg-white p-4 text-sm">
         <h2 className="font-semibold text-slate-900">Attachments</h2>

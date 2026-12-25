@@ -7,6 +7,7 @@ import { canShop, canUseCatalog } from "@/lib/catalog";
 import { unitPrice } from "@/lib/catalog-shared";
 import { today } from "@/lib/dates";
 import { formatDate, formatMoney, PO_STATUS_LABEL } from "@/lib/po";
+import { receiptsOn } from "@/lib/receipts";
 import { blockedSuppliers, canSeeRequest, isBuyerOf, lineSum, poForEmployee, progress, REQUEST_INCLUDE, requestGroups } from "@/lib/requests";
 import { APPROVAL_NOTE, APPROVAL_STEPS } from "@/lib/help";
 import { ratesTo } from "@/lib/shop";
@@ -109,7 +110,7 @@ export default async function RequestPage({ params, searchParams }: { params: Pr
       {r.pos.length > 0 && (
         <section className={`${card} text-sm`}>
           <h2 className="font-semibold text-slate-900">Orders</h2>
-          <ul className="mt-1 divide-y divide-slate-100">{r.pos.map((o) => <li key={o.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5"><span>{buyer ? <Link href={`/purchase-orders/${o.id}`} className="font-medium text-blue-700 hover:underline">{o.number}</Link> : <b className="font-medium">{o.number}</b>} {o.supplier.name}</span><span className="text-slate-600">{buyer ? PO_STATUS_LABEL[o.status] : poForEmployee(o)}</span></li>)}</ul>
+          <ul className="mt-1 divide-y divide-slate-100">{r.pos.map((o) => <li key={o.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5"><span>{buyer ? <Link href={`/purchase-orders/${o.id}`} className="font-medium text-blue-700 hover:underline">{o.number}</Link> : <b className="font-medium">{o.number}</b>} {o.supplier.name}</span><span className="text-slate-600">{buyer ? PO_STATUS_LABEL[o.status] : poForEmployee(o)}{r.userId === user.id && receiptsOn(user.tenant) && o.sentAt && ["SENT", "ACKNOWLEDGED"].includes(o.status) && !o.lines.every((l) => l.deliveredOn) && <> · <Link href={`/goods-receipt/order/${o.id}`} className="font-medium text-blue-700 hover:underline">It arrived</Link></>}</span></li>)}</ul>
         </section>
       )}
       {tasks.length > 0 && !decides && r.status !== "DRAFT" && <ApprovalStepper tasks={tasks} names={names} title="Approval" waitingFor={waiting?.users.map((u) => u.name)} />}

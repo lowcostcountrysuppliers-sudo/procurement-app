@@ -2,6 +2,7 @@ import Link from "next/link";
 import { requireUser, hasPermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { PO_STATUSES, PO_STATUS_LABEL, PO_STATUS_STYLE, canViewAllPOs, canViewPOs, myApprovalPoIds, formatDate, formatMoney, type PoStatusKey } from "@/lib/po";
+import { receiptsOn, receivedStates } from "@/lib/receipts";
 import type { Prisma } from "@/generated/prisma/client";
 
 const PAGE_SIZE = 50;
@@ -32,6 +33,7 @@ export default async function PurchaseOrdersPage({ searchParams }: { searchParam
     }),
     db.purchaseOrder.count({ where }),
   ]);
+  const arrived = receiptsOn(user.tenant) ? await receivedStates(pos.filter((p) => ["SENT", "ACKNOWLEDGED"].includes(p.status)).map((p) => p.id)) : null;
   const count = new Map(counts.map((c) => [c.status, c._count]));
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const link = (extra: Record<string, string>) => `/purchase-orders?${new URLSearchParams({ q, status, ...extra })}`;
@@ -79,11 +81,11 @@ export default async function PurchaseOrdersPage({ searchParams }: { searchParam
                     <Link href={`/purchase-orders/${po.id}`} className="font-medium text-blue-700 hover:underline">{po.number}</Link>
                     <span className="block text-xs text-slate-500">v{po.version} · {formatDate(po.orderDate)}</span>
                   </td>
-                  <td className="px-4 py-3"><span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ${PO_STATUS_STYLE[po.status]}`}>{PO_STATUS_LABEL[po.status]}</span></td>
+                  <td className="px-4 py-3"><span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ${PO_STATUS_STYLE[po.status]}`}>{PO_STATUS_LABEL[po.status]}</span>{arrived?.get(po.id) && <span className={`mt-1 block w-fit whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ${arrived.get(po.id) === "Received" ? "bg-green-50 text-green-700" : "bg-amber-50 text-amber-800"}`}>{arrived.get(po.id)}</span>}</td>
                   <td className="px-4 py-3 text-slate-700">{po.company.name}<span className="block text-xs text-slate-500">{po.buyer.name}</span></td>
                   <td className="px-4 py-3 text-slate-700">{po.supplier.name}<span className="block text-xs text-slate-500">{po.supplier.number}</span></td>
                   <td className="whitespace-nowrap px-4 py-3 text-right font-medium text-slate-900">{formatMoney(po.netTotal, po.currencyCode)}</td>
-                  <td className="whitespace-nowrap px-4 py-3 text-slate-700">{firstDue ? <>{formatDate(firstDue)}<DaysLeft date={firstDue} done={["CLOSED", "CANCELLED"].includes(po.status)} /></> : <span className="text-slate-400">—</span>}</td>
+                  <td className="whitespace-nowrap px-4 py-3 text-slate-700">{firstDue ? <>{formatDate(firstDue)}<DaysLeft date={firstDue} done={["CLOSED", "CANCELLED"].includes(po.status) || !!po.noMoreAt || arrived?.get(po.id) === "Received"} /></> : <span className="text-slate-400">—</span>}</td>
                   <td className="px-4 py-3"><Link href={`/purchase-orders/${po.id}`} className="text-blue-700 hover:underline">Open</Link></td>
                 </tr>
               );

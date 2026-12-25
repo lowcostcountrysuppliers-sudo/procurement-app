@@ -75,6 +75,9 @@ model Tenant {
   catalogImports   CatalogImport[]
   requests         PurchaseRequest[]
 
+  goodsReceipts GoodsReceipt[]
+  invoices      Invoice[]
+
   expenses      Expense[]
   expenseClaims ExpenseClaim[]
   expenseTrips  ExpenseTrip[]
@@ -171,6 +174,10 @@ model Company {
   savings        Saving[]
   requests       PurchaseRequest[]
 
+  invoiceSettings InvoiceSettings?
+  goodsReceipts   GoodsReceipt[]
+  invoices        Invoice[]
+
   expenseSettings ExpenseSettings?
   expenseTypes    ExpenseType[]
   expenses        Expense[]
@@ -212,6 +219,9 @@ model User {
   expenseTrips       ExpenseTrip[]
   catalogBasket      CatalogBasketItem[]
   requests           PurchaseRequest[]
+
+  goodsReceipts   GoodsReceipt[]
+  invoiceComments InvoiceComment[]
 
   @@index([tenantId])
 }
@@ -283,6 +293,8 @@ model Department {
   expenseClaims  ExpenseClaim[]
   expenseTrips   ExpenseTrip[]
 
+  invoiceLines InvoiceLine[]
+
   @@unique([companyId, name])
   @@index([tenantId])
 }
@@ -300,6 +312,8 @@ model GlAccount {
   poLines      PurchaseOrderLine[]
   expenseTypes ExpenseType[]
 
+  invoiceLines InvoiceLine[]
+
   @@unique([companyId, code])
   @@index([tenantId])
 }
@@ -316,6 +330,8 @@ model CostCentre {
   company  Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
   poLines  PurchaseOrderLine[]
   expenses Expense[]
+
+  invoiceLines InvoiceLine[]
 
   @@unique([companyId, code])
   @@index([tenantId])
@@ -437,6 +453,8 @@ model Category {
   expenseTypes ExpenseType[]
   catalogItems CatalogItem[]
 
+  invoiceLines InvoiceLine[]
+
   @@unique([tenantId, code])
 }
 
@@ -497,6 +515,7 @@ model Supplier {
   improvementActions    ImprovementAction[]
   questionnaireRequests QuestionnaireRequest[]
   spendRows             SpendRow[]
+  invoices              Invoice[]
   aliases               SupplierAlias[]
   catalogItems          CatalogItem[]
   catalogImports        CatalogImport[]
@@ -601,6 +620,8 @@ model PurchaseOrder {
   ackByName       String?
   ackNote         String?
   closedAt        DateTime?
+  closedAuto      Boolean    @default(false) // closed by the app: everything arrived and is paid
+  noMoreAt        DateTime? // "Nothing more will come": what is still open is not expected any more
   createdAt       DateTime   @default(now())
   updatedAt       DateTime   @updatedAt
 
@@ -618,6 +639,10 @@ model PurchaseOrder {
   department    Department?             @relation(fields: [departmentId], references: [id])
   reminders     DeliveryReminder[]
   request       PurchaseRequest?        @relation(fields: [requestId], references: [id], onDelete: SetNull)
+
+  receipts     GoodsReceipt[]
+  invoiceLines InvoiceLine[]
+  priceTasks   PoPriceTask[]
 
   @@unique([companyId, number])
   @@index([requestId])
@@ -712,6 +737,7 @@ enum ApprovalDocType {
   EXPENSE
   EXPENSE_TRIP // follows the rules for expenses
   PURCHASE_REQUEST // from the catalog shop, approved by the own manager
+  INVOICE // without a PO, or a difference that is more than the buyer may accept
 }
 
 enum ApproverType {
@@ -1828,4 +1854,255 @@ model PurchaseRequestLine {
 
   @@index([requestId])
   @@index([itemId])
+}
+
+// ---------- Goods receipt and invoices ----------
+
+// The rules of a company for comparing invoices. Amounts are in the company currency.
+model InvoiceSettings {
+  companyId         String          @id
+  pricePct          Decimal         @default(2) @db.Decimal(5, 2) // a price that is higher by up to this is fine
+  priceMax          Decimal         @default(20) @db.Decimal(18, 2) // but never more than this per line
+  qtyPct            Decimal         @default(0) @db.Decimal(5, 2) // a quantity that is higher by up to this is fine
+  rounding          Decimal         @default(1) @db.Decimal(18, 2)
+  buyerMax          Decimal         @default(100) @db.Decimal(18, 2) // differences the buyer may accept alone
+  aboveBuyer        InvoiceApproval @default(MANAGER)
+  withoutPo         InvoiceApproval @default(MANAGER_FINANCE)
+  receiptGoods      Boolean         @default(true) // an invoice waits until the goods are here
+  receiptServices   Boolean         @default(true) // an invoice waits until somebody confirms the work
+  aiReading         Boolean         @default(true)
+  nextReceiptNumber Int             @default(1)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+}
+
+enum InvoiceApproval {
+  MANAGER
+  FINANCE
+  MANAGER_FINANCE
+}
+
+// One delivery of a purchase order. Lines point to the line number of the PO, because PO lines are written again on every save.
+model GoodsReceipt {
+  id             String    @id @default(cuid())
+  tenantId       String
+  companyId      String
+  poId           String
+  number         String // e.g. "GR-000046", unique per company
+  receivedOn     DateTime  @db.Date
+  deliveryNoteNo String?
+  createdById    String
+  cancelledAt    DateTime? // entered by mistake; no longer counts
+  cancelledById  String?
+  createdAt      DateTime  @default(now())
+
+  tenant    Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company   Company            @relation(fields: [companyId], references: [id])
+  po        PurchaseOrder      @relation(fields: [poId], references: [id], onDelete: Cascade)
+  createdBy User               @relation(fields: [createdById], references: [id])
+  lines     GoodsReceiptLine[]
+  files     GoodsReceiptFile[]
+
+  @@unique([companyId, number])
+  @@index([poId])
+  @@index([tenantId, receivedOn])
+}
+
+model GoodsReceiptLine {
+  id          String  @id @default(cuid())
+  receiptId   String
+  poLineNo    Int
+  itemNo      String?
+  description String
+  uom         String
+  quantity    Decimal @db.Decimal(18, 4) // everything that arrived
+  damaged     Decimal @default(0) @db.Decimal(18, 4) // of these damaged or wrong
+  reason      String?
+
+  receipt GoodsReceipt @relation(fields: [receiptId], references: [id], onDelete: Cascade)
+
+  @@unique([receiptId, poLineNo])
+}
+
+model GoodsReceiptFile {
+  id        String @id @default(cuid())
+  receiptId String
+  poLineNo  Int? // photo of damaged goods; empty = the delivery note
+  fileName  String
+  mime      String
+  size      Int
+  data      Bytes
+
+  receipt GoodsReceipt @relation(fields: [receiptId], references: [id], onDelete: Cascade)
+
+  @@index([receiptId])
+}
+
+enum InvoiceKind {
+  INVOICE
+  CREDIT_NOTE
+}
+
+enum InvoiceStatus {
+  DRAFT // uploaded, Finance checks what was read
+  DIFFERENCE // the buyer decides
+  WAITING_GOODS // checked again at the next goods receipt
+  ON_HOLD
+  WAITING_CREDIT // rejected lines: the supplier was asked for a credit note
+  IN_APPROVAL
+  REJECTED // an approver said no
+  READY // can be paid
+  PAID
+  CANCELLED
+}
+
+enum InvoiceDecision {
+  ACCEPT
+  REJECT
+  HOLD
+}
+
+// An invoice or a credit note of a supplier. The amounts of a credit note are stored as positive numbers.
+model Invoice {
+  id           String        @id @default(cuid())
+  tenantId     String
+  companyId    String
+  kind         InvoiceKind   @default(INVOICE)
+  status       InvoiceStatus @default(DRAFT)
+  supplierId   String?
+  supplierName String? // as printed on the invoice
+  number       String?
+  numberKey    String? // letters and digits only, finds the same invoice twice
+  notDouble    Boolean       @default(false) // Finance checked: the same number, but another invoice
+  invoiceDate  DateTime?     @db.Date
+  dueOn        DateTime?     @db.Date
+  currencyCode String        @db.Char(3)
+  net          Decimal?      @db.Decimal(18, 2)
+  vat          Decimal?      @db.Decimal(18, 2)
+  total        Decimal?      @db.Decimal(18, 2)
+  withoutPo    Boolean       @default(false)
+  approverId   String? // without a PO: who confirms it first
+  creditForId  String? // credit note: the invoice it belongs to
+  note         String?
+  difference   Decimal       @default(0) @db.Decimal(18, 2) // too much on the invoice that was not accepted yet
+  approvedDiff Decimal       @default(0) @db.Decimal(18, 2) // difference an approver has accepted
+
+  // Reading of the file by AI
+  reading   ReceiptReading @default(NONE)
+  readValue Json?
+  unsure    String[]       @default([])
+
+  createdById String
+  checkedAt   DateTime? // Finance confirmed the data; the order of the invoices of one PO
+  readyAt     DateTime?
+  paidOn      DateTime? @db.Date
+  paidById    String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  tenant     Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company    Company          @relation(fields: [companyId], references: [id])
+  supplier   Supplier?        @relation(fields: [supplierId], references: [id])
+  creditFor  Invoice?         @relation("credit", fields: [creditForId], references: [id], onDelete: SetNull)
+  credits    Invoice[]        @relation("credit")
+  lines      InvoiceLine[]
+  files      InvoiceFile[]
+  comments   InvoiceComment[]
+  priceTasks PoPriceTask[]
+
+  @@index([companyId, status])
+  @@index([supplierId, numberKey])
+  @@index([creditForId])
+  @@index([companyId, dueOn])
+}
+
+// The order data (item, codes) is copied from the PO line when they are matched, so the search finds it.
+model InvoiceLine {
+  id             String           @id @default(cuid())
+  invoiceId      String
+  lineNo         Int
+  poId           String?
+  poLineNo       Int?
+  itemNo         String?
+  supplierPartNo String?
+  description    String
+  itemKey        String? // the same item on every invoice
+  quantity       Decimal          @db.Decimal(18, 4)
+  uom            String?
+  lineTotal      Decimal          @db.Decimal(18, 2) // without VAT, after discount
+  categoryId     String?
+  glAccountId    String?
+  costCentreId   String?
+  departmentId   String?
+  projectNo      String?
+  check          Json? // the result of the comparison, see lib/invoice-match.ts
+  decision       InvoiceDecision?
+  decidedDiff    Decimal?         @db.Decimal(18, 2) // the difference when it was decided
+  reason         String?
+  decidedById    String?
+  decidedAt      DateTime?
+  creditedQty    Decimal          @default(0) @db.Decimal(18, 4) // quantity the supplier credited
+
+  invoice    Invoice        @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  po         PurchaseOrder? @relation(fields: [poId], references: [id])
+  category   Category?      @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  glAccount  GlAccount?     @relation(fields: [glAccountId], references: [id], onDelete: SetNull)
+  costCentre CostCentre?    @relation(fields: [costCentreId], references: [id], onDelete: SetNull)
+  department Department?    @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+
+  @@unique([invoiceId, lineNo])
+  @@index([poId, poLineNo])
+  @@index([itemKey])
+}
+
+model InvoiceFile {
+  id           String   @id @default(cuid())
+  invoiceId    String
+  isMain       Boolean  @default(false) // the invoice itself
+  fileName     String
+  mime         String
+  size         Int
+  hash         String
+  data         Bytes
+  uploadedById String
+  createdAt    DateTime @default(now())
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
+  @@index([hash])
+}
+
+model InvoiceComment {
+  id        String   @id @default(cuid())
+  invoiceId String
+  userId    String
+  text      String
+  createdAt DateTime @default(now())
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
+}
+
+// An invoice with a lower price is paid as it is. The buyer then lowers the price on the PO.
+model PoPriceTask {
+  id        String    @id @default(cuid())
+  tenantId  String
+  companyId String
+  poId      String
+  poLineNo  Int
+  invoiceId String
+  oldPrice  Decimal   @db.Decimal(18, 6)
+  newPrice  Decimal   @db.Decimal(18, 6)
+  doneAt    DateTime?
+  doneById  String?
+  createdAt DateTime  @default(now())
+
+  po      PurchaseOrder @relation(fields: [poId], references: [id], onDelete: Cascade)
+  invoice Invoice       @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@unique([invoiceId, poId, poLineNo])
+  @@index([poId, doneAt])
 }

@@ -5,6 +5,7 @@ export const PERMISSIONS = [
   "request.read.all",
   "approval.decide",
   "po.manage",
+  "goods.receive",
   "supplier.read",
   "supplier.manage",
   "contract.read",
@@ -42,6 +43,8 @@ export const BUILT_IN_ROLES: { key: string; name: string; permissions: Permissio
   },
   // Finance works with expenses. Purchase orders and contracts are only opened when an approval step sends one to Finance.
   { key: "finance", name: "Finance", permissions: ["supplier.read", "budget.manage", "finance.export", "report.read", "ticket.create", "audit.read"] },
+  // Books what arrives, for every order. Sees no prices and no invoices.
+  { key: "warehouse", name: "Warehouse", permissions: ["request.create", "request.read.own", "goods.receive", "ticket.create"] },
   { key: "admin", name: "Company admin", permissions: [...PERMISSIONS] },
   { key: "manager", name: "Manager", permissions: ["approval.decide", "supplier.read", "contract.read", "report.read", "ticket.create"] },
   { key: "director", name: "Director", permissions: ["approval.decide", "supplier.read", "contract.read", "report.read", "ticket.create"] },

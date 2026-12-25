@@ -5,6 +5,7 @@ import { activeStep, myPendingTasks } from "@/lib/approvals";
 import { docTypesOn } from "@/lib/modules";
 import { formatDate, formatMoney } from "@/lib/po";
 import { pendingExpenseDocs } from "@/lib/expenses";
+import { pendingInvoiceDocs } from "@/lib/invoices";
 import { pendingRequestDocs } from "@/lib/requests";
 
 export default async function ApprovalsPage() {
@@ -23,6 +24,7 @@ export default async function ApprovalsPage() {
     ...contracts.map((c) => ({ id: c.id, href: `/contracts/${c.id}`, label: `${c.number} ${c.name}`, kind: "Contract", supplier: c.supplier.name, by: c.owner.name, amount: formatMoney(c.totalValue, c.currencyCode), submitted: c.submittedAt })),
     ...(await pendingExpenseDocs(user, tasks)),
     ...(await pendingRequestDocs(user, tasks)),
+    ...(await pendingInvoiceDocs(user, tasks)),
   ];
   const allTasks = await db.approvalTask.findMany({
     where: { docId: { in: docs.map((p) => p.id) }, round: { in: [...new Set(tasks.map((t) => t.round))] } },
@@ -41,6 +43,7 @@ export default async function ApprovalsPage() {
     ...(await db.expenseClaim.findMany({ where: { id: { in: recent.map((r) => r.docId) } }, select: { id: true, number: true } })).map((c) => ({ ...c, href: `/expenses/claims/${c.id}` })),
     ...(await db.expenseTrip.findMany({ where: { id: { in: recent.map((r) => r.docId) } }, select: { id: true, number: true } })).map((t) => ({ ...t, href: `/expenses/trips/${t.id}` })),
     ...(await db.purchaseRequest.findMany({ where: { id: { in: recent.map((r) => r.docId) } }, select: { id: true, number: true } })).map((r) => ({ ...r, href: `/catalog/requests/${r.id}` })),
+    ...(await db.invoice.findMany({ where: { id: { in: recent.map((r) => r.docId) } }, select: { id: true, number: true } })).map((i) => ({ ...i, href: `/invoices/${i.id}` })),
   ];
 
   return (
