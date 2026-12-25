@@ -32,13 +32,15 @@ export function compare(lines: { qty: number; net: number; uom: string | null }[
   const base = { qty, net, price, uom, ordered: null, orderPrice: null, good: null, damaged: 0, before: 0, pct: 0, tooMuch: 0, notHere: 0, excess: 0, lower: false, rounding: false, waiting: false, issues: [] as Issue[] };
   if (!order) {
     // Discounts and cents of rounding are fine. Everything else that nobody ordered has to be decided.
-    const small = Math.abs(net) <= r.rounding + 1e-9;
+    const small = Math.abs(net) <= Math.max(r.rounding, 0.05) + 1e-9;
     return small || net < 0 ? { ...base, state: "OK", rounding: small } : { ...base, state: "DIFF", issues: ["EXTRA"], tooMuch: net, excess: qty };
   }
   const o = { ...base, ordered: order.ordered, orderPrice: order.price, good: order.needsReceipt ? order.good : null, damaged: order.damaged, before: order.before };
   const issues: Issue[] = [];
   const more = net - order.price * qty, eps = 0.01 * lines.length + 1e-6, pct = order.price > 0 ? (price / order.price - 1) * 100 : more > eps ? 100 : 0;
-  const dearer = more > eps && !(pct <= r.pricePct + 1e-9 && more <= r.priceMax + 1e-9);
+  // Finance chooses how far a price may differ, up or down. 0 is an exact match.
+  const small = Math.abs(pct) <= r.pricePct + 1e-9 && Math.abs(more) <= r.priceMax + 1e-9;
+  const dearer = more > eps && !small;
   if (dearer) issues.push("PRICE");
 
   const limit = 1 + r.qtyPct / 100, all = order.before + qty, arrived = order.good + order.damaged;
@@ -51,7 +53,7 @@ export function compare(lines: { qty: number; net: number; uom: string | null }[
   const excess = waiting ? tooMany : over;
   if (excess > 0) issues.push("QTY");
   const tooMuch = cents((dearer ? more : 0) + excess * unitCost);
-  return { ...o, state: issues.length ? "DIFF" : waiting ? "WAIT" : "OK", issues, waiting, pct: Math.round(pct * 10) / 10, tooMuch, notHere: cents(missing * price), excess, lower: more < -eps };
+  return { ...o, state: issues.length ? "DIFF" : waiting ? "WAIT" : "OK", issues, waiting, pct: Math.round(pct * 10) / 10, tooMuch, notHere: cents(missing * price), excess, lower: more < -eps && !small };
 }
 
 export type Decision = "ACCEPT" | "REJECT" | "HOLD";
@@ -100,7 +102,7 @@ export const isService = (uom: string) => SERVICE.has(uom.toLowerCase().replace(
 
 // Which order line an invoice line means: by part number, then by description, then by price and quantity.
 export type OrderLine = { key: string; itemNo: string | null; supplierPartNo: string | null; description: string; quantity: number; unitPrice: number };
-const words = (s: string) => new Set(s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/×/g, "x").split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 0));
+const words = (s: string) => new Set(s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/×/g, "x").replace(/[ø⌀](?=\s*\d)/g, " ").split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 0));
 const alike = (a: Set<string>, b: Set<string>) => { let n = 0; for (const w of a) if (b.has(w)) n++; return a.size + b.size ? (2 * n) / (a.size + b.size) : 0; };
 export function matchLines(lines: { itemNo: string | null; supplierPartNo: string | null; description: string; quantity: number; net: number }[], orders: OrderLine[], rounding = 1): (string | null)[] {
   const used = new Set<string>();

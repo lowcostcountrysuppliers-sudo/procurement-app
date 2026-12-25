@@ -7,6 +7,7 @@ import { hasPermission, requireUser, type CurrentUser } from "@/lib/auth";
 import { compare, keepDecision, outcome, type Check, type Decision, type Judged, type Rules } from "@/lib/invoice-match";
 import { moduleOn } from "@/lib/modules";
 import { formatMoney, toCompanyCurrency } from "@/lib/po";
+import { loadConverter } from "@/lib/rates";
 import { arrivedOf, lineKey, needsReceipt } from "@/lib/receipts";
 import { buyersOf } from "@/lib/requests";
 import type { ApprovalDocType, InvoiceApproval, InvoiceSettings, InvoiceStatus, Prisma } from "@/generated/prisma/client";
@@ -74,7 +75,7 @@ export async function rulesFor(s: InvoiceSettings, company: string, currency: st
 // ---------- The comparison ----------
 
 export const INVOICE_INCLUDE = {
-  supplier: { select: { id: true, name: true, number: true, email: true } }, company: { select: { id: true, name: true, currencyCode: true } },
+  supplier: { select: { id: true, name: true, number: true, email: true, iban: true } }, company: { select: { id: true, name: true, currencyCode: true } },
   lines: { orderBy: { lineNo: "asc" }, include: { po: { select: { id: true, number: true, buyerId: true, supplierId: true, currencyCode: true, buyer: { select: { id: true, name: true, email: true, isActive: true, managerId: true } } } } } },
 } satisfies Prisma.InvoiceInclude;
 export type InvoiceRow = Prisma.InvoiceGetPayload<{ include: typeof INVOICE_INCLUDE }>;
@@ -223,6 +224,35 @@ export const signed = (i: { kind: string }, v: unknown) => (i.kind === "CREDIT_N
 
 export async function log(user: { id: string; tenantId: string }, inv: { id: string; number: string | null }, action: string, details: Record<string, unknown> = {}) {
   await audit({ tenantId: user.tenantId, userId: user.id, action: `invoice.${action}`, entityType: "Invoice", entityId: inv.id, details: { number: inv.number ?? "", ...details } as never });
+}
+
+// ---------- What was paid, per month and year (Finance only) ----------
+
+// "2026" or "2026-12", from the address of the page.
+export function paidPeriod(v: string | undefined) {
+  const m = /^(20\d\d)(?:-(0[1-9]|1[0-2]))?$/.exec(v ?? "");
+  if (!m) return null;
+  const year = Number(m[1]), month = m[2] ? Number(m[2]) - 1 : null;
+  return { year, month, where: { status: "PAID", paidOn: { gte: new Date(Date.UTC(year, month ?? 0, 1)), lt: new Date(Date.UTC(month === null ? year + 1 : year, month === null ? 0 : month + 1, 1)) } } satisfies Prisma.InvoiceWhereInput };
+}
+export async function paidTotals(companyId: string, currency: string) {
+  const rows = await db.invoice.groupBy({ by: ["paidOn", "currencyCode", "kind"], where: { companyId, status: "PAID", paidOn: { not: null } }, _count: true, _sum: { net: true, total: true } });
+  const convert = await loadConverter([currency, ...rows.map((r) => r.currencyCode)]), empty = () => ({ n: 0, net: 0, total: 0, missing: false });
+  const years = new Map<number, ReturnType<typeof empty> & { year: number; months: ReturnType<typeof empty>[] }>();
+  for (const r of rows) {
+    const on = r.paidOn!, year = on.getUTCFullYear(), net = convert(signed(r, r._sum.net), r.currencyCode, currency, on), total = convert(signed(r, r._sum.total), r.currencyCode, currency, on);
+    if (!years.has(year)) years.set(year, { year, ...empty(), months: Array.from({ length: 12 }, empty) });
+    const y = years.get(year)!;
+    for (const t of [y, y.months[on.getUTCMonth()]]) { t.n += r.kind === "INVOICE" ? r._count : 0; t.net += net ?? 0; t.total += total ?? 0; t.missing ||= net === null || total === null; }
+  }
+  return [...years.values()].sort((a, b) => b.year - a.year);
+}
+
+// A bank account on the invoice that is not the one in Supplier Master, or that the invoice itself calls new. Payments use Supplier Master.
+export function otherAccount(inv: { readValue: unknown; supplier: { iban: string | null } | null }) {
+  const plain = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, ""), saved = plain(inv.supplier?.iban ?? "");
+  const value = inv.readValue as { ibans?: string[]; new_bank?: boolean } | null, read = (value?.ibans ?? []).map(plain).filter((x) => /^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(x));
+  return (saved && read.length && !read.includes(saved)) || (!saved && value?.new_bank) ? { read: read.join(", "), saved } : null;
 }
 
 // What was checked, for the payment list.

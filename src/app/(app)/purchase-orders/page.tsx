@@ -70,7 +70,7 @@ export default async function PurchaseOrdersPage({ searchParams }: { searchParam
       <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
         <table className="w-full text-left text-sm">
           <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-            <tr>{["PO / version", "Status", "Company / buyer", "Supplier", "Net total", "Next delivery", ""].map((x) => <th key={x} className="px-4 py-3 font-medium">{x}</th>)}</tr>
+            <tr>{["PO / version", "Status", "Company / buyer", "Supplier", "Net total", "Next delivery"].map((x) => <th key={x} className="px-4 py-3 font-medium">{x}</th>)}</tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {pos.map((po) => {
@@ -86,11 +86,10 @@ export default async function PurchaseOrdersPage({ searchParams }: { searchParam
                   <td className="px-4 py-3 text-slate-700">{po.supplier.name}<span className="block text-xs text-slate-500">{po.supplier.number}</span></td>
                   <td className="whitespace-nowrap px-4 py-3 text-right font-medium text-slate-900">{formatMoney(po.netTotal, po.currencyCode)}</td>
                   <td className="whitespace-nowrap px-4 py-3 text-slate-700">{firstDue ? <>{formatDate(firstDue)}<DaysLeft date={firstDue} done={["CLOSED", "CANCELLED"].includes(po.status) || !!po.noMoreAt || arrived?.get(po.id) === "Received"} /></> : <span className="text-slate-400">—</span>}</td>
-                  <td className="px-4 py-3"><Link href={`/purchase-orders/${po.id}`} className="text-blue-700 hover:underline">Open</Link></td>
                 </tr>
               );
             })}
-            {!pos.length && <tr><td colSpan={7} className="px-4 py-10 text-center text-slate-500">{q || status ? "No purchase orders match." : "No purchase orders yet."}</td></tr>}
+            {!pos.length && <tr><td colSpan={6} className="px-4 py-10 text-center text-slate-500">{q || status ? "No purchase orders match." : "No purchase orders yet."}</td></tr>}
           </tbody>
         </table>
       </div>

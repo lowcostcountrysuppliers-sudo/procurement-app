@@ -52,6 +52,8 @@ export default async function PoPage({ params, searchParams }: { params: Promise
   const request = po.requestId ? await db.purchaseRequest.findUnique({ where: { id: po.requestId }, select: { id: true, number: true, purpose: true, approvedById: true, autoApproved: true, userId: true, user: { select: { name: true } } } }) : null;
   // Goods receipts and invoices of this order, once it was sent.
   const progress = receiptsOn(user.tenant) && po.sentAt && po.status !== "CANCELLED" ? await poProgress(id) : null;
+  const priceTask = progress && ["SENT", "ACKNOWLEDGED"].includes(po.status) ? await db.poPriceTask.findFirst({ where: { poId: id, doneAt: null }, select: { invoiceId: true, invoice: { select: { number: true } } } }) : null;
+  const moving = !!progress && (progress.any || progress.invoices.length > 0); // the supplier's confirmation no longer matters
   const receive = !!progress && (await canReceivePo(user, id)), seeInvoices = !!progress && (po.buyerId === user.id || (await invoiceAccess(user)).viewAll);
   const h = await headers();
   const origin = `${h.get("x-forwarded-proto") ?? "http"}://${h.get("host")}`;
@@ -94,12 +96,13 @@ export default async function PoPage({ params, searchParams }: { params: Promise
           : po.status === "REJECTED" ? (manage ? "Change it and submit it again." : null)
           : po.status === "PENDING_APPROVAL" ? (decide ? "Your approval is needed." : `Waiting for approval${active[0] ? ` by ${active[0].label}` : ""}.`)
           : po.status === "APPROVED" ? (manage ? "Approved. Send it to the supplier." : "Approved, waiting to be sent to the supplier.")
-          : po.status === "SENT" ? `Waiting for the supplier to confirm${po.ackDueDate ? ` by ${formatDate(po.ackDueDate)}` : ""}.`
-          : po.status !== "ACKNOWLEDGED" ? null
+          : po.status === "SENT" && !moving ? `Waiting for the supplier to confirm${po.ackDueDate ? ` by ${formatDate(po.ackDueDate)}` : ""}.`
+          : !["SENT", "ACKNOWLEDGED"].includes(po.status) ? null
           : !progress ? "Confirmed by the supplier. Enter the delivery dates below when the goods arrive, then close it."
           : !progress.complete && !po.noMoreAt ? (progress.any ? "Part of the order has arrived. The rest is entered under Goods receipt when it comes." : "Confirmed by the supplier. When the goods arrive, enter them under Goods receipt.")
           : !progress.invoices.length ? "Everything has arrived. Finance compares the invoice when it comes."
-          : progress.openInvoices.length ? "Everything has arrived. The order closes by itself when the invoices are paid." : "Everything has arrived. Close the order if no more invoices will come.";
+          : priceTask ? <>The invoice is cheaper than the order. {seeInvoices ? <Link href={`/invoices/${priceTask.invoiceId}`} className="font-medium text-blue-700 hover:underline">Open invoice {priceTask.invoice.number}</Link> : `Invoice ${priceTask.invoice.number}`}{po.buyerId === user.id ? " and put its price on this order with one click." : `: ${po.buyer.name} puts its price on this order.`}{progress.openInvoices.length ? " The order closes by itself after that and when Finance has marked the invoice as paid." : " The order closes by itself after that."}</>
+          : progress.openInvoices.length ? "Everything has arrived. The order closes by itself when Finance has marked the invoices as paid." : "Everything has arrived. Close the order if no more invoices will come.";
         return next ? <div className="rounded-2xl border border-blue-100 bg-gradient-to-r from-blue-50 to-indigo-50 px-5 py-3 text-sm text-slate-800"><span className="mr-2 font-semibold text-blue-800">Next step</span>{next}</div> : null;
       })()}
 
@@ -128,7 +131,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
         </form>
       )}
 
-      {ackUrl && po.status === "SENT" && (
+      {ackUrl && po.status === "SENT" && !moving && (
         <section className="space-y-2 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm">
           <p className="font-medium text-slate-900">Send this to the supplier</p>
           <ol className="list-decimal space-y-1 pl-5 text-slate-700">

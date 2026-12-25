@@ -60,13 +60,13 @@ export default async function GoodsReceiptPage({ searchParams }: { searchParams:
           <table className="w-full text-left text-sm">
             <thead className="text-xs text-slate-500"><tr>{["Order", "Expected", "Items", "Arrived so far", ""].map((h, i) => <th key={i} className="whitespace-nowrap border-b border-slate-200 pb-2 pr-4 font-medium">{h}</th>)}</tr></thead>
             <tbody className="divide-y divide-slate-100">
-              {rows.map((p, i) => (
+              {rows.map((p) => (
                 <tr key={p.id} className="align-top">
                   <td className="py-3 pr-4"><span className="block font-semibold text-slate-900">{p.supplier.name}</span><span className="text-slate-500">{p.number}{p.request && ` · asked for by ${p.request.user.id === user.id ? "you" : p.request.user.name}`}{p.service && " · service"}</span></td>
                   <td className="whitespace-nowrap py-3 pr-4"><Expected date={p.due} /></td>
                   <td className="py-3 pr-4">{p.lines.length === 1 ? p.lines[0].description : `${p.lines.length} items`}</td>
                   <td className="py-3 pr-4">{p.good === 0 ? <span>{p.service ? "Not confirmed" : "Nothing yet"}</span> : <>{p.sameUnit ? `${qty(p.good)} of ${qty(p.all)} ${p.lines[0].uom}` : `${p.lines.filter((l) => l.good >= l.q - 1e-6).length} of ${p.lines.length} items complete`}<Bar part={p.share} /></>}</td>
-                  <td className="py-2.5 text-right"><Link href={`/goods-receipt/order/${p.id}`} className={i === 0 ? primary : secondary}>{p.service ? "Confirm service" : "Receive"}</Link></td>
+                  <td className="py-2.5 text-right"><Link href={`/goods-receipt/order/${p.id}`} className={primary}>{p.service ? "Confirm service" : "Receive"}</Link></td>
                 </tr>
               ))}
               {!rows.length && <tr><td colSpan={5} className="py-10 text-center text-slate-500">{q ? "Nothing found. Is the order already complete? Look under Received." : "Everything has arrived. Orders appear here when they are sent to the supplier."}</td></tr>}
