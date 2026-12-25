@@ -4,6 +4,7 @@ import { requireUser, hasPermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { isoDate } from "@/lib/po";
 import { PoForm } from "../../po-form";
+import { loadOffers } from "@/lib/catalog";
 import { poFormData } from "../../form-data";
 
 export default async function EditPoPage({ params }: { params: Promise<{ id: string }> }) {
@@ -24,13 +25,14 @@ export default async function EditPoPage({ params }: { params: Promise<{ id: str
     lineNo: String(l.lineNo), itemNo: str(l.itemNo), itemRevision: str(l.itemRevision), description: l.description, supplierPartNo: str(l.supplierPartNo),
     categoryId: str(l.categoryId), drawingRefs: str(l.drawingRefs), material: str(l.material), quantity: String(Number(l.quantity)), uom: l.uom,
     unitPrice: String(Number(l.unitPrice)), taxCodeId: str(l.taxCodeId), unitWeightKg: l.unitWeightKg == null ? "" : String(Number(l.unitWeightKg)),
-    dueDate: str(l.dueDate), projectNo: str(l.projectNo), glAccountId: str(l.glAccountId), costCentreId: str(l.costCentreId),
+    dueDate: str(l.dueDate), projectNo: str(l.projectNo), glAccountId: str(l.glAccountId), costCentreId: str(l.costCentreId), catalogItemId: str(l.catalogItemId),
   }));
+  const offers = await loadOffers(user.tenantId, po.companyId, [...new Set(po.lines.flatMap((l) => l.catalogItemId ?? []))]);
   return (
     <div className="max-w-5xl space-y-4">
       <Link href={`/purchase-orders/${id}`} className="text-sm text-blue-700 hover:underline">← {po.number}</Link>
       <h1 className="text-2xl font-semibold text-slate-900">Edit {po.number}{po.version > 1 && ` (version ${po.version})`}</h1>
-      <PoForm {...data} header={header} lines={lines} />
+      <PoForm {...data} header={header} lines={lines} offers={offers} />
     </div>
   );
 }

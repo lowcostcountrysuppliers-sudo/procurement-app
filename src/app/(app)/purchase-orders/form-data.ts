@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { hasPermission, type CurrentUser } from "@/lib/auth";
 import { INCOTERMS, getCategoryOptions, getPaymentTermOptions } from "@/lib/suppliers";
 import { redSupplierWarnings } from "@/lib/evaluations";
+import { canUseCatalog } from "@/lib/catalog";
 import type { PoFormData } from "./po-form";
 
 export async function poFormData(user: CurrentUser, keep: { paymentTermId?: string | null; glAccountIds?: string[]; costCentreIds?: string[] } = {}): Promise<Omit<PoFormData, "header" | "lines">> {
@@ -38,6 +39,7 @@ export async function poFormData(user: CurrentUser, keep: { paymentTermId?: stri
     paymentTerms: terms.map((t) => ({ value: t.id, label: t.name })),
     termsTemplates: tcs.map((t) => ({ id: t.id, name: t.name, companyId: t.companyId, isDefault: t.isDefault, body: t.body })),
     departments: departments.map((d) => ({ id: d.id, name: d.name, companyId: d.companyId })),
+    useCatalog: canUseCatalog(user) && (await db.catalogItem.count({ where: { tenantId: user.tenantId }, take: 1 })) > 0,
     canEditSettings: hasPermission(user, "admin.settings"),
     categories: cats.map((c) => ({ value: c.id, label: `${c.code} ${c.name}`, glCode: c.glCode ?? "" })),
     glAccounts: glAccounts.map((g) => ({ id: g.id, code: g.code, label: `${g.code} ${g.name}`, companyId: g.companyId })),

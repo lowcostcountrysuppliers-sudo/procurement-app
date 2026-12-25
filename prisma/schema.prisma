@@ -69,6 +69,11 @@ model Tenant {
   savings         Saving[]
   savingTargets   SavingTarget[]
 
+  // Catalog: price changes from this percentage are shown first when a price list is checked
+  catalogChangePct Decimal         @default(10) @db.Decimal(4, 1)
+  catalogItems     CatalogItem[]
+  catalogImports   CatalogImport[]
+
   expenses      Expense[]
   expenseClaims ExpenseClaim[]
   expenseTrips  ExpenseTrip[]
@@ -200,6 +205,7 @@ model User {
   expenses           Expense[]
   expenseClaims      ExpenseClaim[]
   expenseTrips       ExpenseTrip[]
+  catalogBasket      CatalogBasketItem[]
 
   @@index([tenantId])
 }
@@ -423,6 +429,7 @@ model Category {
   spendRules   SpendRule[]
   savings      Saving[]
   expenseTypes ExpenseType[]
+  catalogItems CatalogItem[]
 
   @@unique([tenantId, code])
 }
@@ -484,6 +491,8 @@ model Supplier {
   questionnaireRequests QuestionnaireRequest[]
   spendRows             SpendRow[]
   aliases               SupplierAlias[]
+  catalogItems          CatalogItem[]
+  catalogImports        CatalogImport[]
   savings               Saving[]
 
   @@unique([tenantId, number])
@@ -632,7 +641,7 @@ model PurchaseOrderLine {
   material       String?
   quantity       Decimal   @db.Decimal(18, 4)
   uom            String    @default("pcs")
-  unitPrice      Decimal   @db.Decimal(18, 4)
+  unitPrice      Decimal   @db.Decimal(18, 6)
   taxCodeId      String?
   taxRate        Decimal   @default(0) @db.Decimal(6, 3)
   unitWeightKg   Decimal?  @db.Decimal(18, 3)
@@ -648,6 +657,12 @@ model PurchaseOrderLine {
   glAccount    GlAccount?    @relation(fields: [glAccountId], references: [id])
   glAccountId  String?
   deliveredOn  DateTime?     @db.Date // the day the whole line had arrived
+
+  // Picked from the catalog: the list price for this quantity when the PO was last saved, for the approver to compare
+  catalogItemId   String?
+  catalogPrice    Decimal?     @db.Decimal(18, 6)
+  catalogContract String? // number of the contract the price comes from; empty = the supplier's price list
+  catalogItem     CatalogItem? @relation(fields: [catalogItemId], references: [id], onDelete: SetNull)
 
   @@index([poId])
 }
@@ -1623,4 +1638,111 @@ model ExpenseReminder {
   createdAt DateTime @default(now())
 
   @@unique([kind, refId, sentOn])
+}
+
+// ---- Catalog ----
+
+// One item of one supplier. Items are never deleted while they are used; they become unavailable.
+model CatalogItem {
+  id                 String   @id @default(cuid())
+  tenantId           String
+  supplierId         String
+  supplierPartNo     String
+  partKey            String // supplier part number in capitals, without spaces around it
+  erpPartNo          String? // the buyer's own part number
+  erpKey             String?
+  description        String
+  unit               String   @default("pcs")
+  manufacturer       String?
+  manufacturerPartNo String?
+  mfrKey             String? // letters and digits of the manufacturer part number
+  categoryId         String?
+  minQty             Decimal? @db.Decimal(18, 4)
+  packSize           Decimal? @db.Decimal(18, 4) // sold in multiples of this quantity
+  leadTimeDays       Int?
+  link               String?
+  isAvailable        Boolean  @default(true)
+  offByImportId      String? // the upload that made the item unavailable
+  importId           String? // the upload that added the item
+  searchText         String // lower case without accents
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @default(now()) @updatedAt
+
+  tenant   Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  supplier Supplier            @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  category Category?           @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  prices   CatalogPrice[]
+  basket   CatalogBasketItem[]
+  poLines  PurchaseOrderLine[]
+
+  @@unique([supplierId, partKey])
+  @@index([tenantId, erpKey])
+  @@index([tenantId, mfrKey])
+  @@index([categoryId])
+}
+
+// Every price an item ever had. The price of a day is the one with the latest start on or before that day.
+model CatalogPrice {
+  id           String    @id @default(cuid())
+  itemId       String
+  price        Decimal   @db.Decimal(18, 6)
+  currencyCode String    @db.Char(3)
+  breaks       Json      @default("[]") // quantity prices: [{ "qty": 1000, "price": 0.38 }]
+  validFrom    DateTime  @db.Date
+  validTo      DateTime? @db.Date // inclusive; empty = until the next price
+  importId     String?
+  createdById  String?
+  createdAt    DateTime  @default(now())
+
+  item CatalogItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@index([itemId, validFrom])
+  @@index([importId])
+}
+
+enum CatalogImportStatus {
+  CHECKING
+  SAVED
+}
+
+model CatalogImport {
+  id          String              @id @default(cuid())
+  tenantId    String
+  supplierId  String
+  fileName    String
+  status      CatalogImportStatus @default(CHECKING)
+  sheets      Json                @default("[]") // names and sizes of the sheets
+  sheetName   String              @default("")
+  file        Bytes? // only while checking, when the file has several sheets
+  headerRow   Int                 @default(0)
+  headKey     String // hash of the headings; the next file with the same headings gets the same choices
+  data        Bytes? // the rows, packed; only while checking
+  options     Json                @default("{}")
+  added       Int                 @default(0)
+  priced      Int                 @default(0) // existing items with a new price
+  updated     Int                 @default(0) // existing items with other changes only
+  switchedOff Int                 @default(0)
+  problems    Int                 @default(0)
+  createdById String
+  createdAt   DateTime            @default(now())
+  savedAt     DateTime?
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  supplier Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, createdAt])
+  @@index([supplierId, headKey])
+}
+
+model CatalogBasketItem {
+  id        String   @id @default(cuid())
+  userId    String
+  itemId    String
+  quantity  Decimal  @db.Decimal(18, 4)
+  createdAt DateTime @default(now())
+
+  user User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  item CatalogItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, itemId])
 }

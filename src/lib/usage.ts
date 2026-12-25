@@ -63,12 +63,13 @@ export const formatMb = (bytes: number) => (bytes ? `${Math.max(0.1, bytes / 1_0
 // How many customers used each module in the last 30 days.
 export async function moduleUse() {
   const createdAt = { gte: new Date(Date.now() - 30 * 86_400_000) };
-  const [pos, contracts, evaluations, uploads, expenses] = await Promise.all([
+  const [pos, contracts, evaluations, uploads, expenses, catalog] = await Promise.all([
     db.purchaseOrder.groupBy({ by: ["tenantId"], where: { createdAt } }),
     db.contract.groupBy({ by: ["tenantId"], where: { createdAt } }),
     db.supplierEvaluation.groupBy({ by: ["tenantId"], where: { createdAt } }),
     db.spendImport.groupBy({ by: ["tenantId"], where: { savedAt: createdAt } }),
     db.expense.groupBy({ by: ["tenantId"], where: { createdAt } }),
+    db.catalogItem.groupBy({ by: ["tenantId"], where: { updatedAt: createdAt } }),
   ]);
-  return { purchase_orders: pos.length, contracts: contracts.length, evaluations: evaluations.length, spend: uploads.length, expenses: expenses.length };
+  return { purchase_orders: pos.length, contracts: contracts.length, evaluations: evaluations.length, spend: uploads.length, expenses: expenses.length, catalog: catalog.length };
 }

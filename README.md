@@ -37,5 +37,6 @@ The app listens only on `127.0.0.1:3100`. The server's existing web server forwa
 - Sign-up creates a customer account, its first company, built-in roles and default tax codes
   (UK, Germany, Türkiye, USA)
 - Email and password login with secure sessions, sign-out
+- Catalog: price lists from Excel or CSV per supplier, price history, basket to draft POs
 - Audit log of sign-ups, logins, failed logins and sign-outs
 - Dashboard shell with the module menu

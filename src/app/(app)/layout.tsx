@@ -7,6 +7,7 @@ import { isPlatformAdmin } from "@/lib/platform";
 import { lockDate, subscriptionState } from "@/lib/subscription";
 import { canViewPOs, formatDate } from "@/lib/po";
 import { canViewEvaluations } from "@/lib/evaluations";
+import { canUseCatalog } from "@/lib/catalog";
 import { canViewSpend } from "@/lib/spend";
 import { canViewSavings } from "@/lib/savings";
 import { expensesOn, isSomeonesManager } from "@/lib/expenses";
@@ -17,6 +18,7 @@ const NAV: { href: string; label: string; soon?: boolean; show: (u: CurrentUser)
   { href: "/dashboard", label: "Dashboard", show: () => true },
   { href: "/suppliers", label: "Supplier Master", show: canOpenSuppliers },
   { href: "/evaluations", label: "Vendor evaluation", show: canViewEvaluations },
+  { href: "/catalog", label: "Catalog", show: canUseCatalog },
   { href: "/purchase-orders", label: "Purchase orders", show: canViewPOs },
   { href: "/approvals", label: "Approvals", show: (u) => hasPermission(u, "approval.decide") || hasPermission(u, "finance.export") || isSomeonesManager(u) },
   { href: "/contracts", label: "Contracts", show: canViewContracts },

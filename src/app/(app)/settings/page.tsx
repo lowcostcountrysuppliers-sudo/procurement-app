@@ -11,6 +11,7 @@ const ITEMS: { href: string; title: string; text: string; module?: ModuleKey | M
   { href: "/settings/company", title: "Company details", text: "Legal details, logo and address printed on POs, PO numbering and the no-approval limit." },
   { href: "/settings/terms", title: "Terms & Conditions", text: "T&C templates printed on purchase orders." },
   { href: "/settings/tax-codes", title: "Tax codes", text: "VAT / KDV / sales tax rates used on purchase order lines and expenses.", module: ["purchase_orders", "expenses"] },
+  { href: "/settings/catalog", title: "Catalog", text: "Which price changes are large enough to be shown first when a price list is checked.", module: "catalog" },
   { href: "/settings/contract-types", title: "Contract types & templates", text: "NDA, supply agreements, SLA… and the templates that create first drafts.", module: "contracts" },
   { href: "/settings/clauses", title: "Clause library", text: "Standard contract clauses, written once and reused in templates. Add any missing clause.", module: "contracts" },
   { href: "/settings/evaluation", title: "Vendor evaluation", text: "Criteria and weights, who scores them, colour limits and reminders.", module: "evaluations" },
