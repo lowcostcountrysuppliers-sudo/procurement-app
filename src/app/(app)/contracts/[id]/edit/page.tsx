@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import { canManageContracts } from "@/lib/contracts";
 import { db } from "@/lib/db";
-import { formatDate } from "@/lib/po";
+import { isoDate } from "@/lib/po";
 import { ContractForm } from "../../contract-form";
 import { contractFormData } from "../../form-data";
 
@@ -18,7 +18,7 @@ export default async function EditContractPage({ params }: { params: Promise<{ i
     ownerId: c.ownerId, businessOwnerId: c.businessOwnerId ?? "", departmentId: c.departmentId ?? "", parentId: c.parentId ?? "",
     internalRef: c.internalRef ?? "", description: c.description ?? "", currencyCode: c.currencyCode,
     totalValue: Number(c.totalValue) ? String(Number(c.totalValue)) : "", annualValue: Number(c.annualValue) ? String(Number(c.annualValue)) : "",
-    startDate: formatDate(c.startDate), endDate: formatDate(c.endDate), noticeDays: c.noticeDays == null ? "" : String(c.noticeDays),
+    startDate: isoDate(c.startDate), endDate: isoDate(c.endDate), noticeDays: c.noticeDays == null ? "" : String(c.noticeDays),
     evergreen: String(c.evergreen), autoRenew: String(c.autoRenew),
     paymentTermId: c.paymentTermId ?? "", incoterm: c.incoterm ?? "", incotermPlace: c.incotermPlace ?? "",
   };

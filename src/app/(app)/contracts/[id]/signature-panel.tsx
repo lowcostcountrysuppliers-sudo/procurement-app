@@ -1,5 +1,6 @@
 import { contractAction } from "../actions";
-import { formatDate } from "@/lib/po";
+import { DateInput } from "@/components/date-input";
+import { formatDate, isoDate } from "@/lib/po";
 
 type Signer = { id: string; order: number; side: string; name: string; email: string; title: string | null; signedAt: Date | null; declinedAt: Date | null; declineReason: string | null; signatureKind: string | null };
 type C = { id: string; status: string; signedAt: Date | null; supplier: { name: string; email: string | null; contactName?: string | null }; owner: { name: string; email: string }; signers: Signer[] };
@@ -63,7 +64,7 @@ export function SignaturePanel({ contract: c, manage, signedVersionNo }: { contr
           <form action={contractAction} className="min-w-0 space-y-2 rounded-xl border border-slate-200 p-4">
             <input type="hidden" name="id" value={c.id} /><input type="hidden" name="op" value="activate" />
             <p className="font-medium text-slate-900">Or: signed on paper / another tool</p>
-            <label className="block text-xs text-slate-600">Signed on<input type="date" name="signedAt" defaultValue={formatDate(new Date())} className={`${ic} mt-1 block`} /></label>
+            <label className="block text-xs text-slate-600">Signed on<DateInput name="signedAt" defaultValue={isoDate(new Date())} className={`${ic} mt-1 block`} /></label>
             <label className="block text-xs text-slate-600">Signed copy (optional)<input type="file" name="file" accept=".pdf,.docx" className="mt-1 block w-full max-w-full text-sm" /></label>
             <button className="rounded-lg border border-slate-300 px-3 py-2">Mark as signed and active</button>
           </form>

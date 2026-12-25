@@ -12,6 +12,7 @@ import { canManageSpend, spendCompanyIds } from "@/lib/spend";
 import { FIELDS, aliasKey, findColumns, headKey, type Columns } from "@/lib/spend-parse";
 import { MAX_FILE_MB, MAX_ROWS, checkImport, guessOptions, packRows, sameCompany, type ImportOptions } from "@/lib/spend-import";
 import type { Prisma, SpendRuleField } from "@/generated/prisma/client";
+import { formatDate } from "@/lib/dates";
 
 async function requireManager() {
   const user = await requireUser();
@@ -60,7 +61,7 @@ export async function uploadPurchases(formData: FormData) {
     // The sheet with the most headings we know, and the most rows when several look the same.
     const best = book.sheets.map((x, i) => ({ i, name: x.name, known: x.first.length > 1 ? Object.keys(findColumns(x.first).columns).length : -1, size: x.size ?? 0 }))
       .filter((x) => !done.has(x.name)).sort((x, y) => y.known - x.known || y.size - x.size)[0];
-    if (!best) return fail(`This file was already uploaded on ${same[0].savedAt?.toISOString().slice(0, 10)} (${same[0].fileName}). Remove it below first if you want to upload it again.`);
+    if (!best) return fail(`This file was already uploaded on ${formatDate(same[0].savedAt)} (${same[0].fileName}). Remove it below first if you want to upload it again.`);
     if (best.known < 0) return fail("The file has no rows. The first row of the sheet must have the headings.");
     part = await readInto(user.tenantId, book, best.i);
   } catch (e) {

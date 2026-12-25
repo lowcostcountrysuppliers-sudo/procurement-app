@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { DateInput } from "@/components/date-input";
 import { useFormAction } from "@/components/use-form-action";
 import { startEvaluations } from "../actions";
 
@@ -35,7 +36,7 @@ export function StartForm(p: Props) {
         <h2 className="font-semibold text-slate-900 sm:col-span-3">1. Period and deadline</h2>
         <label className="text-sm font-medium text-slate-700">How often<select value={p.kind} onChange={(e) => load(e.target.value)} className={ic}><option value="year">Yearly</option><option value="quarter">Quarterly</option></select></label>
         <label className="text-sm font-medium text-slate-700">Period<select name="period" value={p.period} onChange={(e) => load(p.kind, e.target.value)} className={ic}>{p.periods.map((x) => <option key={x}>{x}</option>)}</select></label>
-        <label className="text-sm font-medium text-slate-700">Deadline for scores<input type="date" name="deadline" required min={p.minDate} value={deadline} onChange={(e) => setDeadline(e.target.value)} className={ic} /></label>
+        <label className="text-sm font-medium text-slate-700">Deadline for scores<DateInput name="deadline" required min={p.minDate} value={deadline} onValue={setDeadline} className={ic} /></label>
       </section>
 
       <section className={card}>

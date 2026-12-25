@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { DateInput } from "@/components/date-input";
 import { useFormAction } from "@/components/use-form-action";
 import type { FormState } from "../actions";
 
@@ -24,8 +25,8 @@ export function TripForm({ action, value, types, currency, approvalAbove, advanc
       {state.error && <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-red-700">{state.error}</p>}
       <label className="block font-medium text-slate-700">Where to and why<input name="title" required maxLength={120} defaultValue={value.title} placeholder="e.g. Customer visit in Munich" className={`${input} mt-1 block w-full`} /></label>
       <div className="grid gap-4 sm:grid-cols-2">
-        <label className="font-medium text-slate-700">First day<input name="startsOn" type="date" required defaultValue={value.startsOn} className={`${input} mt-1 block w-full`} /></label>
-        <label className="font-medium text-slate-700">Last day<input name="endsOn" type="date" required defaultValue={value.endsOn} className={`${input} mt-1 block w-full`} /></label>
+        <label className="font-medium text-slate-700">First day<DateInput name="startsOn" required defaultValue={value.startsOn} className={`${input} mt-1 block w-full`} /></label>
+        <label className="font-medium text-slate-700">Last day<DateInput name="endsOn" required defaultValue={value.endsOn} className={`${input} mt-1 block w-full`} /></label>
       </div>
       <fieldset>
         <legend className="font-medium text-slate-700">Costs you expect, in {currency}</legend>

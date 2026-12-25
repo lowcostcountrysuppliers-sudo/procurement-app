@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { DateInput } from "@/components/date-input";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { today } from "@/lib/dates";
-import { canViewAllPOs, formatDate, formatMoney } from "@/lib/po";
+import { canViewAllPOs, formatDate, formatMoney, isoDate } from "@/lib/po";
 import { moduleOn } from "@/lib/modules";
 import { canManageEvaluations, encodeScorer, evaluationWhere, myDepartments, poFacts, scoreIsMine, scorerName, scorerOptions, supplierRecipient } from "@/lib/evaluations";
 import { TONE_LABEL, TONE_TEXT, scoreTone } from "@/lib/evaluation-shared";
@@ -98,7 +99,7 @@ export default async function EvaluationPage({ params, searchParams }: { params:
               <input type="hidden" name="evaluationId" value={id} />
               <input name="description" required placeholder="What must the supplier improve?" aria-label="What must the supplier improve?" className={input} />
               <select name="ownerId" required defaultValue={user.id} aria-label="Responsible person" className={input}>{people.people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
-              <input type="date" name="dueDate" required min={formatDate(today())} aria-label="Due date" className={input} />
+              <DateInput name="dueDate" required min={isoDate(today())} aria-label="Due date" className={input} />
               <SubmitButton className={primary}>Add action</SubmitButton>
             </form>
           )}
@@ -125,7 +126,7 @@ export default async function EvaluationPage({ params, searchParams }: { params:
             <>
               <form action={evaluationAction} className="flex items-center gap-2">
                 <input type="hidden" name="id" value={id} />
-                <input type="date" name="deadline" defaultValue={formatDate(e.deadline)} min={formatDate(today())} required aria-label="New deadline" className={input} />
+                <DateInput name="deadline" defaultValue={isoDate(e.deadline)} min={isoDate(today())} required aria-label="New deadline" className={input} />
                 <SubmitButton name="op" value="deadline" className={secondary}>Change deadline</SubmitButton>
               </form>
               {op("remind", "Send reminder now")}

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { DateInput } from "@/components/date-input";
 import { useFormAction } from "@/components/use-form-action";
 import { sendQuestionnaire } from "../actions";
 
@@ -17,7 +18,7 @@ export function SendForm({ questionnaires, suppliers, supplierId, minDate, deadl
       <div className="font-normal sm:col-span-2 lg:col-span-3"><h2 className="font-semibold text-slate-900">Send a questionnaire</h2><p className="text-slate-600">The supplier gets a link by email and answers without an account.</p></div>
       <label>Supplier<select name="supplierId" required value={id} onChange={(e) => { setId(e.target.value); setTo(suppliers.find((s) => s.id === e.target.value)?.to ?? { email: "", name: "" }); }} className={ic}><option value="">Choose a supplier…</option>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
       <label>Questionnaire<select name="questionnaireId" required className={ic}>{questionnaires.map((q) => <option key={q.id} value={q.id}>{q.name}</option>)}</select></label>
-      <label>Answer by<input type="date" name="deadline" required min={minDate} defaultValue={deadline} className={ic} /></label>
+      <label>Answer by<DateInput name="deadline" required min={minDate} defaultValue={deadline} className={ic} /></label>
       <label>Contact name<input name="name" value={to.name} onChange={(e) => setTo({ ...to, name: e.target.value })} className={ic} /></label>
       <label>Email address<input name="email" type="email" required value={to.email} onChange={(e) => setTo({ ...to, email: e.target.value })} className={ic} /></label>
       <button disabled={pending} className="rounded-md bg-blue-700 px-4 py-2 font-medium text-white hover:bg-blue-800 disabled:opacity-50">{pending ? "Sending…" : "Send questionnaire"}</button>

@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { requireUser, hasPermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { today } from "@/lib/dates";
-import { formatDate } from "@/lib/po";
+import { formatDate, isoDate } from "@/lib/po";
 import { canManageEvaluations, getQuestionnaires, supplierRecipient } from "@/lib/evaluations";
 import { TONE_TEXT, asQuestions, percentTone } from "@/lib/evaluation-shared";
 import { EvaluationHeader, Notice, secondary } from "../ui";
@@ -23,7 +23,7 @@ export default async function QuestionnairesPage({ searchParams }: { searchParam
     <div className="max-w-6xl space-y-5">
       <EvaluationHeader active="questionnaires">{hasPermission(user, "admin.settings") && <Link href="/settings/questionnaires" className={secondary}>Edit questions</Link>}</EvaluationHeader>
       <Notice msg={sp.msg} error={sp.error} />
-      <SendForm questionnaires={questionnaires.map((q) => ({ id: q.id, name: `${q.name} (${asQuestions(q.questions).length} questions)` }))} suppliers={suppliers.map((s) => ({ id: s.id, name: s.name, to: supplierRecipient(s) }))} supplierId={sp.supplier ?? ""} minDate={formatDate(now)} deadline={formatDate(new Date(now.getTime() + 14 * 86_400_000))} />
+      <SendForm questionnaires={questionnaires.map((q) => ({ id: q.id, name: `${q.name} (${asQuestions(q.questions).length} questions)` }))} suppliers={suppliers.map((s) => ({ id: s.id, name: s.name, to: supplierRecipient(s) }))} supplierId={sp.supplier ?? ""} minDate={isoDate(now)} deadline={isoDate(new Date(now.getTime() + 14 * 86_400_000))} />
       <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
         <table className="w-full text-left text-sm">
           <thead className="bg-slate-50 text-xs text-slate-500"><tr>{["Supplier", "Questionnaire", "Sent to", "Deadline", "Result", "Status"].map((h) => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr></thead>

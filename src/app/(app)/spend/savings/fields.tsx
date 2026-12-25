@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { DateInput } from "@/components/date-input";
 
 type Option = { id: string; name: string };
 export type Values = { title: string; type: string; ownerId: string; companyId: string; supplierId: string; categoryId: string; itemNo: string; currencyCode: string; oldPrice: string; newPrice: string; yearlyQty: string; expected: string; achieved: string; startsOn: string; note: string };
@@ -14,6 +15,7 @@ const TYPES = [
 export function SavingFields({ values, owners, companies, suppliers, categories, currencies, existing }: { values: Values; owners: Option[] | null; companies: Option[]; suppliers: Option[]; categories: Option[]; currencies: string[]; existing: boolean }) {
   const [v, setV] = useState(values);
   const set = (k: keyof Values) => (e: { target: { value: string } }) => setV({ ...v, [k]: e.target.value });
+  const pick = (k: keyof Values) => (value: string) => setV({ ...v, [k]: value });
   const cash = v.type === "CASH", avoid = v.type === "AVOIDANCE", all = v.oldPrice !== "" && v.newPrice !== "" && v.yearlyQty !== "";
   const result = (Number(v.oldPrice) - Number(v.newPrice)) * Number(v.yearlyQty), amount = (n: number) => `${v.currencyCode} ${n.toLocaleString("en-GB", { maximumFractionDigits: 0 })}`;
   const select = (name: keyof Values, text: string, options: Option[], empty?: string) => (
@@ -45,7 +47,7 @@ export function SavingFields({ values, owners, companies, suppliers, categories,
       </div>
       <div className="grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {num("expected", cash ? "Cash that stays in the bank" : "Expected saving per year", !cash && all && result > 0 ? `${Math.round(result)} (calculated)` : undefined)}
-        <label className={label}>Valid from<input name="startsOn" type="date" value={v.startsOn} onChange={set("startsOn")} className={input} /></label>
+        <label className={label}>Valid from<DateInput name="startsOn" value={v.startsOn} onValue={pick("startsOn")} className={input} /></label>
         {existing && num("achieved", "Achieved, entered by hand", !cash && v.itemNo && v.oldPrice && v.newPrice ? "Calculated by the app" : undefined)}
       </div>
       {!cash && all && <p role="status" className={`rounded-lg px-3 py-2 text-sm ${result > 0 ? "bg-emerald-50 text-emerald-900" : "bg-amber-50 text-amber-800"}`}>{result > 0 ? <>The app calculates <b>{amount(result)}</b> per year from the prices and the quantity.{v.expected !== "" && Math.abs(Number(v.expected) - result) > 1 && " Your own amount in “Expected saving” is used instead. Empty the field to use the calculation."}</> : `The ${avoid ? "agreed" : "new"} price must be lower than the ${avoid ? "price the supplier asked for" : "old price"}.`}</p>}

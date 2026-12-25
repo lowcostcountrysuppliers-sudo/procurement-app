@@ -1,3 +1,4 @@
+import { formatDate } from "@/lib/dates";
 import Link from "next/link";
 import type { RenewalItem } from "@/lib/renewals";
 
@@ -49,7 +50,7 @@ export function RenewalCalendar({ items, monday, prevHref, nextHref, allHref, ne
           );
         })}
       </div>
-      {empty && nextRenewal && <p className="mt-3 text-xs text-slate-500">Nothing this week. Next: <Link href={`/contracts/${nextRenewal.id}/renewal`} className="text-indigo-700 hover:underline">{nextRenewal.supplier} · {nextRenewal.name}</Link>, {nextRenewal.keyKind === "notice" ? "cancel by" : "ends"} {nextRenewal.keyDate.toISOString().slice(0, 10)}.</p>}
+      {empty && nextRenewal && <p className="mt-3 text-xs text-slate-500">Nothing this week. Next: <Link href={`/contracts/${nextRenewal.id}/renewal`} className="text-indigo-700 hover:underline">{nextRenewal.supplier} · {nextRenewal.name}</Link>, {nextRenewal.keyKind === "notice" ? "cancel by" : "ends"} {formatDate(nextRenewal.keyDate)}.</p>}
     </section>
   );
 }

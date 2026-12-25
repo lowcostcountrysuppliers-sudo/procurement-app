@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { DateInput } from "@/components/date-input";
 import { db } from "@/lib/db";
 import { ApprovalStepper } from "@/components/approval-stepper";
 import { SubmitButton } from "@/components/submit-button";
@@ -132,7 +133,7 @@ export default async function ClaimPage({ params, searchParams }: { params: Prom
           <form action={payAction} className="space-y-2">
             <input type="hidden" name="ids" value={id} /><input type="hidden" name="back" value="claim" />
             <h2 className="font-semibold text-slate-900">Payment</h2>
-            <label className="block text-slate-700">Paid on<input type="date" name="paidOn" required defaultValue={today().toISOString().slice(0, 10)} className={field} /></label>
+            <label className="block text-slate-700">Paid on<DateInput name="paidOn" required defaultValue={today().toISOString().slice(0, 10)} className={field} /></label>
             <SubmitButton className={primary}>{`Mark ${money(pay)} as paid`}</SubmitButton>
           </form>
           {!mine && !c.exportedAt && (

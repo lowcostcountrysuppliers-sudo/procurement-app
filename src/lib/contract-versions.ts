@@ -1,6 +1,7 @@
 import "server-only";
 import { db } from "@/lib/db";
 import { ALLOWED_CONTRACT_FILES, textFromFile } from "@/lib/contract-files";
+import { formatDate } from "@/lib/dates";
 
 export async function addVersion(contractId: string, v: { source: string; byName: string; byUserId?: string | null; note?: string | null; file?: File | null; text?: string | null }) {
   let data: Uint8Array<ArrayBuffer> | null = null, text = v.text ?? null, fileName: string | null = null, mime: string | null = null, size: number | null = null;
@@ -55,15 +56,14 @@ export async function contractPdfDetails(contractId: string, versionNo: number, 
   const tcBody = (c.termsText ?? c.termsTemplate?.body ?? "").trim();
   const co = c.company, su = c.supplier;
   const cityLine = (x: { postalCode?: string | null; city?: string | null }) => [x.postalCode, x.city].filter(Boolean).join(" ");
-  const d = (x: Date | null | undefined) => (x ? x.toISOString().slice(0, 10) : "");
   const money = (v: unknown) => Number(v) ? `${c.currencyCode} ${Number(v).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "";
   const contact = su.contacts.find((x) => x.isPrimary) ?? su.contacts[0];
   const clean = (xs: (string | null | undefined)[]) => xs.filter((v): v is string => !!v && !!v.trim());
   const details: [string, string][] = [
     ["Contract type", c.type?.name ?? ""],
     ["Category", c.category ? `${c.category.code} ${c.category.name}`.trim() : ""],
-    ["Effective date", d(c.startDate)],
-    ["End date", c.evergreen ? "No end date (evergreen)" : d(c.endDate)],
+    ["Effective date", formatDate(c.startDate)],
+    ["End date", c.evergreen ? "No end date (evergreen)" : formatDate(c.endDate)],
     ["Total value", money(c.totalValue)],
     ["Annual value", money(c.annualValue)],
     ["Payment terms", c.paymentTerm?.name ?? ""],
@@ -76,7 +76,7 @@ export async function contractPdfDetails(contractId: string, versionNo: number, 
       lines: clean([[co.addressLine1, co.addressLine2, cityLine(co), co.countryCode].filter(Boolean).join(", "), [co.phone && `Tel ${co.phone}`, co.email, co.website].filter(Boolean).join(" · "), [co.vatNumber && `VAT ${co.vatNumber}`, co.companyRegNo && `Reg. no. ${co.companyRegNo}`].filter(Boolean).join(" · ")]),
       logo: co.logo && co.logoMime ? { data: co.logo, mime: co.logoMime } : null,
     },
-    ref: { number: c.number, version: versionNo, date: d(date ?? new Date()) },
+    ref: { number: c.number, version: versionNo, date: formatDate(date ?? new Date()) },
     typeLabel: c.type?.name,
     parties: [
       { label: "Buyer:", lines: clean([buyerName, co.addressLine1, co.addressLine2, cityLine(co), co.countryCode, co.vatNumber && `VAT ${co.vatNumber}`, `Contact: ${c.owner.name}${c.owner.email ? `, ${c.owner.email}` : ""}`, `(hereinafter "Buyer")`]) },

@@ -1,8 +1,9 @@
 import Link from "next/link";
+import { DateInput } from "@/components/date-input";
 import type { CurrentUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { today } from "@/lib/dates";
-import { formatDate } from "@/lib/po";
+import { isoDate } from "@/lib/po";
 import { AUDIT_LABEL, AUDIT_STYLE, TONE_BOX, TONE_TEXT, auditState, percentTone, scoreTone } from "@/lib/evaluation-shared";
 import { SubmitButton } from "@/components/submit-button";
 import { saveAudit } from "../../evaluations/actions";
@@ -24,10 +25,10 @@ export async function SupplierEvaluations({ user, supplier: s }: { user: Current
     <section className="grid gap-6 rounded-xl border border-slate-200 bg-white p-5 text-sm md:grid-cols-2">
       <div className="space-y-3">
         <div className="flex items-center gap-2"><h2 className="font-semibold text-slate-900">Supplier audit</h2><span className={`rounded-full px-2 py-0.5 text-xs font-medium ${AUDIT_STYLE[state]}`}>{AUDIT_LABEL[state]}</span></div>
-        <form key={`${formatDate(s.lastAuditDate)}-${formatDate(s.plannedAuditDate)}`} action={saveAudit} className="flex flex-wrap items-end gap-3">
+        <form key={`${isoDate(s.lastAuditDate)}-${isoDate(s.plannedAuditDate)}`} action={saveAudit} className="flex flex-wrap items-end gap-3">
           <input type="hidden" name="id" value={s.id} /><input type="hidden" name="from" value="supplier" />
-          <label className="font-medium text-slate-700">Last audit<input type="date" name="last" max={formatDate(today())} defaultValue={formatDate(s.lastAuditDate)} className={field} /></label>
-          <label className="font-medium text-slate-700">Planned audit<input type="date" name="planned" defaultValue={formatDate(s.plannedAuditDate)} className={field} /></label>
+          <label className="font-medium text-slate-700">Last audit<DateInput name="last" max={isoDate(today())} defaultValue={isoDate(s.lastAuditDate)} className={field} /></label>
+          <label className="font-medium text-slate-700">Planned audit<DateInput name="planned" defaultValue={isoDate(s.plannedAuditDate)} className={field} /></label>
           <SubmitButton name="op" value="save" className="rounded-md bg-blue-700 px-3 py-2 font-medium text-white hover:bg-blue-800">Save</SubmitButton>
           {s.plannedAuditDate && <SubmitButton name="op" value="remove" className="py-2 text-red-600 hover:underline">Remove</SubmitButton>}
         </form>

@@ -1,7 +1,6 @@
 import { getCurrentUser } from "@/lib/auth";
 import { KIND_LABEL, applyFilter, canViewSpend, loadSpend } from "@/lib/spend";
 import { fileResponse } from "@/lib/files";
-import { formatDate } from "@/lib/po";
 import { regionOf } from "@/lib/suppliers";
 import { XLSX_MIME, toXlsx } from "@/lib/xlsx-write";
 
@@ -15,7 +14,7 @@ export async function GET(req: Request) {
   const rows = [...r.lines].sort((a, b) => a.date.getTime() - b.date.getTime()).map((l) => {
     const sup = s.supplier.get(l.supplierId), cat = l.categoryId ? s.category.get(l.categoryId) : null;
     return [
-      formatDate(l.date), sup?.number ?? null, sup?.name ?? null, sup?.countryCode ?? null, sup?.countryCode ? regionOf(sup.countryCode) : null, sup?.countryCode ? (s.lowCost.has(sup.countryCode) ? "Yes" : "No") : null,
+      l.date, sup?.number ?? null, sup?.name ?? null, sup?.countryCode ?? null, sup?.countryCode ? regionOf(sup.countryCode) : null, sup?.countryCode ? (s.lowCost.has(sup.countryCode) ? "Yes" : "No") : null,
       cat?.code ?? null, cat?.name ?? "Not sorted", cat?.kind ? KIND_LABEL[cat.kind] : null, l.itemNo, l.description, l.quantity, round(l.amount), l.currency, round(l.value),
       l.gl, l.costCentre, l.department, l.termId ? s.terms.get(l.termId)?.name ?? null : null, l.underContract ? "Yes" : "No", l.poNo, l.invoiceNo, l.buyerId ? s.buyers.get(l.buyerId) ?? null : null, company.get(l.companyId) ?? null, l.source === "po" ? "PO in this app" : "Uploaded file",
     ];
