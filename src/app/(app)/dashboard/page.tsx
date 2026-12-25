@@ -11,6 +11,7 @@ import { canShop } from "@/lib/catalog";
 import { canReceive, ON_ITS_WAY, receivable } from "@/lib/receipts";
 import { canSeeInvoices, forMeWhere, invoiceAccess, invoiceWhere, pendingInvoiceDocs } from "@/lib/invoices";
 import { pendingRequestDocs } from "@/lib/requests";
+import { canUseTickets, ticketAccess, ticketSettings, todayAt } from "@/lib/tickets";
 import { ApprovalMini } from "@/components/approval-stepper";
 import { EvaluationTasks } from "./evaluation-tasks";
 import { AT_RISK_NOTE, AtRiskList, CategoryDonut, RenewalCalendar } from "@/components/renewal-calendar";
@@ -33,6 +34,7 @@ const ACTION_LABEL: Record<string, string> = {
   "invoice.uploaded": "Invoice uploaded", "invoice.typed": "Invoice typed in", "invoice.checked": "Invoice compared with the order", "invoice.decided": "Decision on an invoice", "invoice.approved": "Invoice approved", "invoice.rejected": "Invoice rejected", "invoice.credit_requested": "Credit note requested",
   "invoice.paid": "Invoice paid", "invoice.payment_undone": "Invoice payment undone", "invoice.cancelled": "Invoice cancelled", "invoice.deleted": "Invoice deleted", "invoice.settings_changed": "Invoice settings changed",
   "request.sent_back": "Catalog request sent back", "request.taken_back": "Catalog request taken back", "request.deleted": "Catalog request deleted", "request.asked": "Question sent to the buyer", "request.answered": "Question answered",
+  "ticket.opened": "Ticket opened", "ticket.started": "Work on a ticket started", "ticket.given": "Ticket given to a colleague", "ticket.moved": "Ticket moved to another department", "ticket.closed": "Ticket closed", "ticket.reopened": "Ticket opened again", "ticket.settings_changed": "Ticket settings changed",
 };
 
 export default async function DashboardPage() {
@@ -69,6 +71,9 @@ export default async function DashboardPage() {
     invoices?.finance ? db.invoice.count({ where: { companyId: invoices.companyId, status: "READY" } }) : 0,
     waiting ? db.purchaseOrder.count({ where: { AND: [receivable(user), ON_ITS_WAY, { noMoreAt: null, lines: { some: { deliveredOn: null } } }] } }) : 0,
   ]);
+  // Tickets: a tile for everybody who has some or works on them.
+  const withTickets = await canUseTickets(user), desk = withTickets ? await ticketAccess(user) : null, mine = { assigneeId: user.id, status: { not: "CLOSED" as const } };
+  const [myTickets, lateTickets] = desk ? await Promise.all([db.ticket.count({ where: mine }), db.ticket.count({ where: { ...mine, neededBy: { lt: todayAt(await ticketSettings(desk.companyId)) } } })]) : [0, 0];
   const flows = await latestRoundsFor(pending.map((p) => ({ docType: p.docType, docId: p.id })));
   const renewals = showContracts ? await renewalItems(user, 400) : null;
   const risk = renewals ? atRisk(renewals.items) : [];
@@ -96,6 +101,7 @@ export default async function DashboardPage() {
           {showContracts && canManageContracts(user) && <Link href="/contracts/new" className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50">+ Contract</Link>}
           {canShop(user) && !hasPermission(user, "po.manage") && <Link href="/catalog/shop" className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700">Shop in the catalog</Link>}
           {withExpenses && <Link href="/expenses" className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50">+ Expense</Link>}
+          {desk?.create && <Link href="/tickets/new" className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50">+ Ticket</Link>}
         </div>
       </div>
 
@@ -107,6 +113,7 @@ export default async function DashboardPage() {
         {waiting && <Tile icon="▣" tone="indigo" label="Orders to receive" value={String(toReceive)} href="/goods-receipt" />}
         {invoices && <Tile icon="▤" tone="amber" label="Invoices waiting for you" value={String(invoicesForMe)} href="/invoices?show=me" />}
         {invoices?.finance && <Tile icon="€" tone="green" label="Invoices to pay" value={String(invoicesToPay)} href="/invoices/pay" />}
+        {desk && (desk.team.length > 0 || myTickets > 0) && <Tile icon="✎" tone="indigo" label="Tickets waiting for you" value={String(myTickets)} href="/tickets" note={lateTickets ? `${lateTickets} late` : undefined} />}
         {toPay !== null && <Tile icon="€" tone="green" label="Expenses to pay" value={String(toPay)} href="/expenses/pay" />}
       </div>
 

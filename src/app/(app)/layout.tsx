@@ -16,6 +16,7 @@ import { canViewSavings } from "@/lib/savings";
 import { expensesOn, isSomeonesManager } from "@/lib/expenses";
 import { canReceive } from "@/lib/receipts";
 import { canSeeInvoices } from "@/lib/invoices";
+import { canUseTickets } from "@/lib/tickets";
 import type { CurrentUser } from "@/lib/auth";
 
 // Each menu item is shown only to users whose role allows it. Modules not built yet are shown (greyed) to admins only.
@@ -31,7 +32,7 @@ const NAV: (MenuItem & { show: (u: CurrentUser) => boolean | Promise<boolean> })
   { group: "Money", icon: "invoices", href: "/invoices", label: "Invoices", show: canSeeInvoices },
   { group: "Money", icon: "expenses", href: "/expenses", label: "Expenses", show: expensesOn },
   { group: "Money", icon: "spend", href: "/spend", label: "Spend analysis", show: (u) => canViewSpend(u) || canViewSavings(u) },
-  { group: "Company", icon: "tickets", href: "#", label: "Tickets", soon: true, show: (u) => hasPermission(u, "admin.settings") },
+  { group: "Company", icon: "tickets", href: "/tickets", label: "Tickets", show: canUseTickets },
   { group: "Company", icon: "settings", href: "/settings", label: "Settings", show: (u) => hasPermission(u, "admin.settings") },
   { group: "Company", icon: "platform", href: "/platform", label: "Platform (owner)", show: isPlatformAdmin },
 ];

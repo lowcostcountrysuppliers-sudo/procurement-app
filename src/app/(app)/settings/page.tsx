@@ -18,6 +18,7 @@ const ITEMS: { href: string; title: string; text: string; module?: ModuleKey | M
   { href: "/settings/questionnaires", title: "Supplier questionnaires", text: "Yes/No questions suppliers answer through an emailed link.", module: "evaluations" },
   { href: "/settings/categories", title: "Categories", text: "Purchasing categories with codes, used on suppliers and purchase orders." },
   { href: "/settings/codes", title: "GL accounts & cost centres", text: "Your accounting codes for purchase order lines and expenses. Upload them from Excel and decide if they are required.", module: ["purchase_orders", "expenses"] },
+  { href: "/settings/tickets", title: "Tickets", text: "Who gets the tickets of each department, the problems people can choose, the morning email and the Monday report.", module: "tickets" },
   { href: "/settings/spend", title: "Spend analysis", text: "Low cost countries and the size groups for suppliers.", module: "spend" },
   { href: "/settings/payment-terms", title: "Payment terms", text: "Payment terms you can choose on suppliers and purchase orders." },
 ];
