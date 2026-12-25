@@ -46,6 +46,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
     po.approvedById ? db.user.findUnique({ where: { id: po.approvedById }, select: { name: true } }) : null,
   ]);
   const lineInfo = await db.purchaseOrderLine.findMany({ where: { poId: id }, orderBy: { lineNo: "asc" }, select: { id: true, unitPrice: true, catalogItemId: true, catalogPrice: true, catalogContract: true, lineNo: true, itemNo: true, description: true, quantity: true, uom: true, dueDate: true, deliveredOn: true, category: { select: { name: true } }, glAccount: { select: { code: true, name: true } }, costCentre: { select: { code: true, name: true } } } });
+  const request = po.requestId ? await db.purchaseRequest.findUnique({ where: { id: po.requestId }, select: { id: true, number: true, purpose: true, approvedById: true, autoApproved: true, userId: true, user: { select: { name: true } } } }) : null;
   const h = await headers();
   const origin = `${h.get("x-forwarded-proto") ?? "http"}://${h.get("host")}`;
   const ackUrl = po.ackToken ? `${origin}/ack/${po.ackToken}` : null;
@@ -82,7 +83,7 @@ export default async function PoPage({ params, searchParams }: { params: Promise
         );
       })()}
       {(() => {
-        const next = po.status === "DRAFT" ? (manage ? "Check the lines and submit it. Small orders are approved automatically." : null)
+        const next = po.status === "DRAFT" ? (manage ? request?.approvedById ? "Check the lines, add the tax and submit it. The manager already approved the request, so it is not approved twice." : "Check the lines and submit it. Small orders are approved automatically." : null)
           : po.status === "REJECTED" ? (manage ? "Change it and submit it again." : null)
           : po.status === "PENDING_APPROVAL" ? (decide ? "Your approval is needed." : `Waiting for approval${active[0] ? ` by ${active[0].label}` : ""}.`)
           : po.status === "APPROVED" ? (manage ? "Approved. Send it to the supplier." : "Approved, waiting to be sent to the supplier.")
@@ -149,7 +150,8 @@ export default async function PoPage({ params, searchParams }: { params: Promise
         <div><p className="text-slate-500">Buyer</p><p>{po.buyer.name}</p></div>
         <div><p className="text-slate-500">Approval</p><p>{po.autoApproved ? "Not needed (below limit)" : approver ? `${approver.name}, ${formatDate(po.approvedAt)}` : po.status === "PENDING_APPROVAL" ? "Waiting" : "—"}</p></div>
         <div><p className="text-slate-500">Order confirmation</p><p>{po.ackAt ? `${formatDate(po.ackAt)}, ${po.ackByName}` : po.ackDueDate ? `Due by ${formatDate(po.ackDueDate)}` : "—"}</p></div>
-        {po.internalNotes && <div className="sm:col-span-4"><p className="text-slate-500">Internal notes</p><p className="whitespace-pre-line">{po.internalNotes}</p></div>}
+        {request && <div className="sm:col-span-4"><p className="text-slate-500">From a catalog request</p><p>{manage ? <Link href={`/catalog/requests/${request.id}`} className="text-blue-700 hover:underline">{request.number}</Link> : request.number} of {request.user.name}: {request.purpose}. {request.autoApproved ? "No manager approval was needed (small request)." : "The manager approved it, so this PO needs no second approval while the amount is not higher."}</p></div>}
+        {po.internalNotes && !request && <div className="sm:col-span-4"><p className="text-slate-500">Internal notes</p><p className="whitespace-pre-line">{po.internalNotes}</p></div>}
       </section>
 
       <div className="overflow-x-auto rounded-xl border border-slate-200 shadow-sm"><PoDocument doc={doc} /></div>

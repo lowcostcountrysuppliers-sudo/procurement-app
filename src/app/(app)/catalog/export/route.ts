@@ -18,7 +18,7 @@ export async function GET(request: Request) {
     ["Supplier", 28, (o) => o.supplierName], ["Supplier part number", 22, (o) => o.supplierPartNo], ["ERP part number", 18, (o) => o.erpPartNo], ["Description", 45, (o) => o.description], ["Unit price", 12, (o) => o.price], ["Currency", 10, (o) => (o.price === null ? null : o.currency)], ["Unit", 8, (o) => o.unit],
     ...tiers.map((n): [string, number, (o: Offer) => Cell] => [`Price from ${n.toLocaleString("en-GB", { useGrouping: false })} pcs`, 20, (o) => o.breaks.find((b) => b.qty === n)?.price ?? null]),
     ["Minimum order quantity", 24, (o) => o.minQty], ["Pack size", 12, (o) => o.packSize], ["Delivery time (days)", 20, (o) => o.leadTimeDays], ["Category", 20, (o) => category.get(o.itemId) ?? null], ["Manufacturer", 20, (o) => o.manufacturer], ["Manufacturer part number", 26, (o) => o.manufacturerPartNo],
-    ["Price valid until", 18, (o) => date(o.validTo)], ["Link", 30, (o) => o.link], ["Contract", 14, (o) => o.contract?.number ?? null], ["Contract price", 16, (o) => o.contract?.tiers[0].price ?? null],
+    ["Price valid until", 18, (o) => date(o.validTo)], ["Link", 30, (o) => o.link], ["Picture", 30, (o) => o.imageUrl], ["Contract", 14, (o) => o.contract?.number ?? null], ["Contract price", 16, (o) => o.contract?.tiers[0].price ?? null],
   ];
   const data = await toXlsx("Catalog", [columns.map((c) => c[0]), ...offers.map((o) => columns.map((c) => c[2](o)))], columns.map((c) => c[1]));
   return fileResponse({ data, mime: XLSX_MIME, fileName: "catalog.xlsx" });

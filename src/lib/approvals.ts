@@ -18,7 +18,8 @@ export type ChainStep = { stepNo: number; label: string; roleId: string | null; 
 // Works out who must approve: every active rule that matches adds its steps, lowest amount tier first.
 // With no matching rule, any user who may approve decides. Expenses and trips go to the own manager,
 // then to Finance; those of a Manager or Director go to Finance only.
-// For expenses and trips, `submitter` is the person whose money it is: their own manager can be a step, and
+// A request from the catalog goes to the own manager only: the PO made from it follows the rules for POs.
+// For requests, expenses and trips, `submitter` is the person whose money it is: their own manager can be a step, and
 // a step that only they could decide goes to the company admin instead.
 export async function buildChain(opts: {
   companyId: string; docType: ApprovalDocType; amount: number | null; categoryIds: string[]; departmentId: string | null;
@@ -62,6 +63,7 @@ export async function buildChain(opts: {
     seen.add(`u:${manager.userId}`);
     chain.push({ stepNo, label: `${manager.user.name} (own manager)`, roleId: null, userId: manager.userId });
   };
+  if (docType === "PURCHASE_REQUEST") { await toManager(1); return chain; }
   for (const rule of matching) {
     for (const s of rule.steps) {
       const stepNo = chain.length ? chain[chain.length - 1].stepNo + 1 : 1;

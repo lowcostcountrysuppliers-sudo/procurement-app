@@ -89,11 +89,11 @@ export async function checkPriceList(imp: Imp, dates: Dates = { from: today(), t
 
 // What the file changes on an existing item. Empty cells never delete anything, so ERP part numbers stay.
 function merge(item: Item, r: PriceRow, categoryId: string | null) {
-  type Texts = "erpPartNo" | "description" | "unit" | "manufacturer" | "manufacturerPartNo" | "categoryId" | "link";
+  type Texts = "erpPartNo" | "description" | "unit" | "manufacturer" | "manufacturerPartNo" | "categoryId" | "link" | "imageUrl";
   const out: Partial<Record<Texts, string> & Record<"minQty" | "packSize" | "leadTimeDays", number>> = {};
   const put = <K extends keyof typeof out>(k: K, v: (typeof out)[K] | null) => { const old = item[k]; if (v != null && v !== (old !== null && typeof old === "object" ? Number(old) : old)) out[k] = v; };
   put("erpPartNo", r.erpPartNo); put("description", r.description); put("manufacturer", r.manufacturer); put("manufacturerPartNo", r.manufacturerPartNo); put("categoryId", categoryId);
-  put("minQty", r.minQty === null ? null : Math.round(r.minQty * 1e4) / 1e4); put("packSize", r.packSize === null ? null : Math.round(r.packSize * 1e4) / 1e4); put("leadTimeDays", r.leadTimeDays); put("link", r.link);
+  put("minQty", r.minQty === null ? null : Math.round(r.minQty * 1e4) / 1e4); put("packSize", r.packSize === null ? null : Math.round(r.packSize * 1e4) / 1e4); put("leadTimeDays", r.leadTimeDays); put("link", r.link); put("imageUrl", r.picture);
   if (r.unit && readUnit(item.unit) !== r.unit) out.unit = r.unit;
   return out;
 }
@@ -108,11 +108,11 @@ export async function writePriceList(imp: Imp & { id: string }, c: Awaited<Retur
   });
   const newItems = c.fresh.map((r) => {
     const i = { supplierPartNo: r.partNo, erpPartNo: r.erpPartNo, description: r.description!, manufacturer: r.manufacturer, manufacturerPartNo: r.manufacturerPartNo };
-    return { id: randomUUID(), tenantId, supplierId, ...i, partKey: r.key, ...keys(i), unit: r.unit ?? c.options.unit ?? "pcs", categoryId: c.categoryOf(r.category), minQty: r.minQty, packSize: r.packSize, leadTimeDays: r.leadTimeDays, link: r.link, importId };
+    return { id: randomUUID(), tenantId, supplierId, ...i, partKey: r.key, ...keys(i), unit: r.unit ?? c.options.unit ?? "pcs", categoryId: c.categoryOf(r.category), minQty: r.minQty, packSize: r.packSize, leadTimeDays: r.leadTimeDays, link: r.link, imageUrl: r.picture, importId };
   });
   const edits = c.updates.map(({ item, row }) => {
     const n = { ...item, ...merge(item, row, c.categoryOf(row.category)) };
-    return { id: item.id, erpPartNo: n.erpPartNo, description: n.description, unit: n.unit, manufacturer: n.manufacturer, manufacturerPartNo: n.manufacturerPartNo, categoryId: n.categoryId, minQty: n.minQty, packSize: n.packSize, leadTimeDays: n.leadTimeDays, link: n.link, ...keys(n) };
+    return { id: item.id, erpPartNo: n.erpPartNo, description: n.description, unit: n.unit, manufacturer: n.manufacturer, manufacturerPartNo: n.manufacturerPartNo, categoryId: n.categoryId, minQty: n.minQty, packSize: n.packSize, leadTimeDays: n.leadTimeDays, link: n.link, imageUrl: n.imageUrl, ...keys(n) };
   });
   const newPrices = [...c.fresh.map((r, i) => price(newItems[i].id, r, true)), ...c.updates.filter((u) => u.reprice).map((u) => price(u.item.id, u.row, false))];
   const off = switchOff ? c.absent.map((i) => i.id) : [];
@@ -125,8 +125,8 @@ export async function writePriceList(imp: Imp & { id: string }, c: Awaited<Retur
     for (const part of chunks(newItems)) await tx.catalogItem.createMany({ data: part });
     for (const part of chunks(edits)) await tx.$executeRaw`
       UPDATE "CatalogItem" i SET "erpPartNo" = x."erpPartNo", "erpKey" = x."erpKey", "description" = x."description", "unit" = x."unit", "manufacturer" = x."manufacturer", "manufacturerPartNo" = x."manufacturerPartNo", "mfrKey" = x."mfrKey",
-        "categoryId" = x."categoryId", "minQty" = x."minQty", "packSize" = x."packSize", "leadTimeDays" = x."leadTimeDays", "link" = x."link", "searchText" = x."searchText", "isAvailable" = i."isAvailable" OR ${c.hasPrices}, "offByImportId" = CASE WHEN ${c.hasPrices} THEN NULL ELSE i."offByImportId" END, "updatedAt" = now()
-      FROM jsonb_to_recordset(${JSON.stringify(part)}::jsonb) AS x("id" text, "erpPartNo" text, "erpKey" text, "description" text, "unit" text, "manufacturer" text, "manufacturerPartNo" text, "mfrKey" text, "categoryId" text, "minQty" numeric, "packSize" numeric, "leadTimeDays" int, "link" text, "searchText" text)
+        "categoryId" = x."categoryId", "minQty" = x."minQty", "packSize" = x."packSize", "leadTimeDays" = x."leadTimeDays", "link" = x."link", "imageUrl" = x."imageUrl", "searchText" = x."searchText", "isAvailable" = i."isAvailable" OR ${c.hasPrices}, "offByImportId" = CASE WHEN ${c.hasPrices} THEN NULL ELSE i."offByImportId" END, "updatedAt" = now()
+      FROM jsonb_to_recordset(${JSON.stringify(part)}::jsonb) AS x("id" text, "erpPartNo" text, "erpKey" text, "description" text, "unit" text, "manufacturer" text, "manufacturerPartNo" text, "mfrKey" text, "categoryId" text, "minQty" numeric, "packSize" numeric, "leadTimeDays" int, "link" text, "imageUrl" text, "searchText" text)
       WHERE i."id" = x."id" AND i."tenantId" = ${tenantId}`;
     for (const part of chunks(newPrices)) await tx.catalogPrice.createMany({ data: part });
     if (off.length) await tx.catalogItem.updateMany({ where: { tenantId, id: { in: off } }, data: { isAvailable: false, offByImportId: importId } });

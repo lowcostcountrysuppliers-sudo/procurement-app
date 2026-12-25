@@ -7,6 +7,8 @@ import { canManageContracts, canViewContracts } from "@/lib/contracts";
 import { atRisk, renewalItems, weekStart } from "@/lib/renewals";
 import { contractValueSummary, valueByCategory } from "@/lib/contract-stats";
 import { expenseAccess, expensesOn, pendingExpenseDocs } from "@/lib/expenses";
+import { canShop } from "@/lib/catalog";
+import { pendingRequestDocs } from "@/lib/requests";
 import { ApprovalMini } from "@/components/approval-stepper";
 import { EvaluationTasks } from "./evaluation-tasks";
 import { AT_RISK_NOTE, AtRiskList, CategoryDonut, RenewalCalendar } from "@/components/renewal-calendar";
@@ -23,6 +25,8 @@ const ACTION_LABEL: Record<string, string> = {
   "expense.submitted": "Expenses sent for approval", "expense.auto_approved": "Expenses approved automatically", "expense.approved": "Expenses approved", "expense.rejected": "Expenses rejected", "expense.sent_back": "Expenses sent back",
   "expense.taken_back": "Expenses taken back", "expense.paid": "Expenses paid", "expense.payment_undone": "Expense payment undone", "expense.exported": "Expenses exported for the accounts", "expense.settings_changed": "Expense settings changed",
   "trip.submitted": "Trip sent for approval", "trip.approved": "Trip approved", "trip.rejected": "Trip rejected", "trip.sent_back": "Trip sent back", "trip.cancelled": "Trip cancelled", "trip.advance_paid": "Money in advance paid", "trip.advance_returned": "Advance given back",
+  "po.approved_by_request": "Purchase order approved with the request", "request.submitted": "Catalog request sent for approval", "request.auto_approved": "Small catalog request sent to the buyer", "request.approved": "Catalog request approved", "request.rejected": "Catalog request rejected",
+  "request.sent_back": "Catalog request sent back", "request.taken_back": "Catalog request taken back", "request.deleted": "Catalog request deleted", "request.asked": "Question sent to the buyer", "request.answered": "Question answered",
 };
 
 export default async function DashboardPage() {
@@ -47,6 +51,7 @@ export default async function DashboardPage() {
     ...poDocs.map((p) => ({ id: p.id, docType: "PURCHASE_ORDER" as const, href: `/purchase-orders/${p.id}`, label: p.number, kind: "PO", supplier: p.supplier.name, by: p.buyer.name, amount: formatMoney(p.netTotal, p.currencyCode), submitted: p.submittedAt })),
     ...contractDocs.map((c) => ({ id: c.id, docType: "CONTRACT" as const, href: `/contracts/${c.id}`, label: c.number, kind: "Contract", supplier: c.supplier.name, by: c.owner.name, amount: formatMoney(c.totalValue || c.annualValue, c.currencyCode), submitted: c.submittedAt })),
     ...(await pendingExpenseDocs(user, tasks)),
+    ...(await pendingRequestDocs(user, tasks)),
   ];
   const withExpenses = expensesOn(user), access = withExpenses ? await expenseAccess(user) : null;
   const toPay = access?.finance ? await db.expenseClaim.count({ where: { companyId: access.companyId, status: "APPROVED" } }) + await db.expenseTrip.count({ where: { companyId: access.companyId, status: "APPROVED", advanceAsked: { gt: 0 }, advancePaidOn: null } }) : null;
@@ -75,6 +80,7 @@ export default async function DashboardPage() {
         <div className="flex gap-2">
           {hasPermission(user, "po.manage") && <Link href="/purchase-orders/new" className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700">+ Purchase order</Link>}
           {showContracts && canManageContracts(user) && <Link href="/contracts/new" className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50">+ Contract</Link>}
+          {canShop(user) && !hasPermission(user, "po.manage") && <Link href="/catalog/shop" className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700">Shop in the catalog</Link>}
           {withExpenses && <Link href="/expenses" className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50">+ Expense</Link>}
         </div>
       </div>

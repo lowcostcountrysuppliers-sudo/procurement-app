@@ -3,7 +3,7 @@
 export type Tier = { qty: number; price: number };
 export type Offer = {
   itemId: string; supplierId: string; supplierName: string; supplierPartNo: string; erpPartNo: string | null; description: string; unit: string; categoryId: string | null;
-  manufacturer: string | null; manufacturerPartNo: string | null; link: string | null; available: boolean;
+  manufacturer: string | null; manufacturerPartNo: string | null; link: string | null; imageUrl: string | null; preferred: boolean; available: boolean;
   currency: string | null; price: number | null; breaks: Tier[]; // null: no price yet
   startsOn: string | null; // the first price starts later
   validTo: string | null; expired: boolean;
@@ -22,6 +22,9 @@ export function priceAt(o: Offer, qty: number): { price: number; contract: strin
   return { price: tierFor(o.breaks, qty)?.price ?? o.price, contract: null };
 }
 
+// The quantity to propose: the smallest one the supplier sells.
+export const startQty = (o: { minQty: number | null; packSize: number | null }) => Math.max(o.minQty ?? 0, o.packSize ?? 0) || 1;
+
 const n = (v: number) => v.toLocaleString("en-GB", { maximumFractionDigits: 4 });
 export const unitPrice = (v: number, currency: string) => new Intl.NumberFormat("en-GB", { style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: 6 }).format(v);
 const day = (iso: string) => iso.split("-").reverse().join("/");
@@ -31,7 +34,7 @@ export function offerWarnings(o: Offer, qty: number): string[] {
   const out: string[] = [], p = priceAt(o, qty);
   if (!o.available) out.push("The supplier no longer offers this item.");
   if (!p) out.push(o.startsOn ? `The price starts on ${day(o.startsOn)}.` : "This item has no price.");
-  else if (o.expired && !p.contract) out.push(`The price expired on ${day(o.validTo!)}. Ask the supplier for a new one.`);
+  else if (o.expired && !p.contract) out.push(`The price expired on ${day(o.validTo!)}, so the supplier may change it.`);
   if (qty > 0) {
     if (o.minQty && qty < o.minQty) out.push(`The minimum order quantity is ${n(o.minQty)} ${o.unit}.`);
     // Quantities can have decimals, so the rest of the division is compared with a small tolerance.

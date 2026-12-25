@@ -70,9 +70,10 @@ model Tenant {
   savingTargets   SavingTarget[]
 
   // Catalog: price changes from this percentage are shown first when a price list is checked
-  catalogChangePct Decimal         @default(10) @db.Decimal(4, 1)
+  catalogChangePct Decimal           @default(10) @db.Decimal(4, 1)
   catalogItems     CatalogItem[]
   catalogImports   CatalogImport[]
+  requests         PurchaseRequest[]
 
   expenses      Expense[]
   expenseClaims ExpenseClaim[]
@@ -150,9 +151,12 @@ model Company {
   // PO lines need these codes before the PO can be submitted
   glRequired           Boolean @default(false)
   costCentreRequired   Boolean @default(false)
+  // Catalog requests of employees up to this net amount (company currency) go to the buyer without the manager (0 = off)
+  requestDirectLimit   Decimal @default(0) @db.Decimal(18, 2)
+  nextRequestNumber    Int     @default(1)
 
-  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  currency       Currency        @relation(fields: [currencyCode], references: [code])
+  tenant         Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  currency       Currency          @relation(fields: [currencyCode], references: [code])
   memberships    Membership[]
   departments    Department[]
   costCentres    CostCentre[]
@@ -165,6 +169,7 @@ model Company {
   approvalRules  ApprovalRule[]
   contracts      Contract[]
   savings        Saving[]
+  requests       PurchaseRequest[]
 
   expenseSettings ExpenseSettings?
   expenseTypes    ExpenseType[]
@@ -206,6 +211,7 @@ model User {
   expenseClaims      ExpenseClaim[]
   expenseTrips       ExpenseTrip[]
   catalogBasket      CatalogBasketItem[]
+  requests           PurchaseRequest[]
 
   @@index([tenantId])
 }
@@ -475,6 +481,7 @@ model Supplier {
   plannedAuditDate DateTime?      @db.Date // yearly by default; null = not planned or not needed
   auditExempt      Boolean        @default(false) // the planned audit was removed on purpose
   auditRemindedFor DateTime?      @db.Date // planned date the reminder email was sent for
+  isPreferred      Boolean        @default(false) // shown first in the catalog shop
   createdAt        DateTime       @default(now())
   updatedAt        DateTime       @updatedAt
 
@@ -578,6 +585,7 @@ model PurchaseOrder {
   notes           String? // printed on the PO
   internalNotes   String? // not printed
   departmentId    String?
+  requestId       String? // the employee's catalog request this PO comes from
   netTotal        Decimal    @default(0) @db.Decimal(18, 2)
   taxTotal        Decimal    @default(0) @db.Decimal(18, 2)
   grossTotal      Decimal    @default(0) @db.Decimal(18, 2)
@@ -609,8 +617,10 @@ model PurchaseOrder {
   attachments   PoAttachment[]
   department    Department?             @relation(fields: [departmentId], references: [id])
   reminders     DeliveryReminder[]
+  request       PurchaseRequest?        @relation(fields: [requestId], references: [id], onDelete: SetNull)
 
   @@unique([companyId, number])
+  @@index([requestId])
   @@index([tenantId, status])
   @@index([tenantId, supplierId])
 }
@@ -701,6 +711,7 @@ enum ApprovalDocType {
   CONTRACT
   EXPENSE
   EXPENSE_TRIP // follows the rules for expenses
+  PURCHASE_REQUEST // from the catalog shop, approved by the own manager
 }
 
 enum ApproverType {
@@ -1661,6 +1672,8 @@ model CatalogItem {
   packSize           Decimal? @db.Decimal(18, 4) // sold in multiples of this quantity
   leadTimeDays       Int?
   link               String?
+  imageUrl           String? // web address of a picture
+  isPreferred        Boolean  @default(false) // shown first in the shop
   isAvailable        Boolean  @default(true)
   offByImportId      String? // the upload that made the item unavailable
   importId           String? // the upload that added the item
@@ -1668,12 +1681,13 @@ model CatalogItem {
   createdAt          DateTime @default(now())
   updatedAt          DateTime @default(now()) @updatedAt
 
-  tenant   Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  supplier Supplier            @relation(fields: [supplierId], references: [id], onDelete: Cascade)
-  category Category?           @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  tenant   Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  supplier Supplier              @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  category Category?             @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   prices   CatalogPrice[]
   basket   CatalogBasketItem[]
   poLines  PurchaseOrderLine[]
+  requests PurchaseRequestLine[]
 
   @@unique([supplierId, partKey])
   @@index([tenantId, erpKey])
@@ -1745,4 +1759,73 @@ model CatalogBasketItem {
   item CatalogItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
 
   @@unique([userId, itemId])
+}
+
+enum RequestStatus {
+  DRAFT // sent back by the manager or taken back by the employee
+  IN_APPROVAL
+  APPROVED // the buyer has the draft POs
+  REJECTED
+  ASKED // a question to the buyer, not answered yet
+  ANSWERED
+}
+
+// What an employee asks for: products from the catalog shop, or a question to the buyer about something that is not in it.
+model PurchaseRequest {
+  id           String        @id @default(cuid())
+  tenantId     String
+  companyId    String
+  number       String // e.g. "REQ-000031", unique per company
+  userId       String
+  status       RequestStatus
+  purpose      String // what it is for, or the question
+  neededBy     DateTime?     @db.Date
+  shipTo       String?
+  currencyCode String        @db.Char(3) // company currency
+  total        Decimal?      @db.Decimal(18, 2) // net, company currency; empty = no exchange rate
+  departmentId String?
+  autoApproved Boolean       @default(false) // below the limit for small requests
+  inBasket     Boolean       @default(false) // being changed: the products are in the employee's basket
+  comment      String? // of the manager, or the buyer's answer
+  commentById  String?
+  submittedAt  DateTime
+  approvedAt   DateTime? // approved, or answered by the buyer
+  approvedById String?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  tenant  Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company Company               @relation(fields: [companyId], references: [id])
+  user    User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lines   PurchaseRequestLine[]
+  pos     PurchaseOrder[]
+
+  @@unique([companyId, number])
+  @@index([tenantId, status])
+  @@index([userId, submittedAt])
+}
+
+// Prices are kept as they were when the request was sent.
+model PurchaseRequestLine {
+  id             String  @id @default(cuid())
+  requestId      String
+  lineNo         Int
+  itemId         String?
+  supplierId     String
+  supplierName   String
+  description    String
+  supplierPartNo String
+  erpPartNo      String?
+  imageUrl       String?
+  unit           String
+  quantity       Decimal @db.Decimal(18, 4)
+  unitPrice      Decimal @db.Decimal(18, 6)
+  currencyCode   String  @db.Char(3)
+  contractNumber String?
+
+  request PurchaseRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  item    CatalogItem?    @relation(fields: [itemId], references: [id], onDelete: SetNull)
+
+  @@index([requestId])
+  @@index([itemId])
 }

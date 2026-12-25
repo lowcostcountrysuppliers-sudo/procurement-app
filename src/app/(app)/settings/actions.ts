@@ -651,6 +651,18 @@ export async function saveSpendSettings(formData: FormData) {
   back(path, { saved: "the settings" });
 }
 
+// Small requests of employees go to the buyer without the manager. Empty or 0 = off.
+export async function saveRequestLimit(formData: FormData) {
+  const user = await requireAdmin(), path = "/settings/catalog", companyId = String(formData.get("companyId") ?? "");
+  const limit = formData.get("on") ? Number(String(formData.get("limit") ?? "").replace(",", ".")) : 0;
+  if (!hasPermission(user, "admin.settings", companyId)) return back(path, { error: "Choose a company." });
+  if (formData.get("on") && !(limit > 0 && limit < 1e9)) return back(path, { error: "Enter an amount above 0." });
+  await db.company.updateMany({ where: { id: companyId, tenantId: user.tenantId }, data: { requestDirectLimit: Math.round(limit * 100) / 100 } });
+  await audit({ tenantId: user.tenantId, userId: user.id, action: "catalog.settings_changed", entityType: "Company", entityId: companyId, details: { requestDirectLimit: limit } });
+  revalidatePath(path);
+  back(path, { saved: "the settings" });
+}
+
 export async function saveCatalogSettings(formData: FormData) {
   const user = await requireAdmin(), path = "/settings/catalog", catalogChangePct = Number(formData.get("pct"));
   if (!(catalogChangePct >= 0.1 && catalogChangePct <= 100)) return back(path, { error: "Enter a percentage from 0.1 to 100." });

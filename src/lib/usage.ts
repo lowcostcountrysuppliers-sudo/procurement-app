@@ -9,6 +9,7 @@ export const USAGE_METRICS = [
   { key: "logins", name: "Sign-ins" },
   { key: "suppliers", name: "Suppliers added" },
   { key: "pos", name: "Purchase orders created" },
+  { key: "requests", name: "Catalog requests sent" },
   { key: "contracts", name: "Contracts created" },
   { key: "evaluations", name: "Supplier evaluations started" },
   { key: "uploads", name: "Purchase files uploaded" },
@@ -30,6 +31,7 @@ export async function monthlyUsage(tenantId?: string, n = 6) {
     UNION ALL SELECT 'logins', to_char("createdAt", 'YYYY-MM'), count(*)::int FROM "AuditLog" WHERE "createdAt" >= ${from} AND action IN ('user.login', 'tenant.signup') ${only} GROUP BY 2
     UNION ALL SELECT 'suppliers', to_char("createdAt", 'YYYY-MM'), count(*)::int FROM "Supplier" WHERE "createdAt" >= ${from} ${only} GROUP BY 2
     UNION ALL SELECT 'pos', to_char("createdAt", 'YYYY-MM'), count(*)::int FROM "PurchaseOrder" WHERE "createdAt" >= ${from} ${only} GROUP BY 2
+    UNION ALL SELECT 'requests', to_char("createdAt", 'YYYY-MM'), count(*)::int FROM "PurchaseRequest" WHERE "createdAt" >= ${from} ${only} GROUP BY 2
     UNION ALL SELECT 'contracts', to_char("createdAt", 'YYYY-MM'), count(*)::int FROM "Contract" WHERE "createdAt" >= ${from} ${only} GROUP BY 2
     UNION ALL SELECT 'evaluations', to_char("createdAt", 'YYYY-MM'), count(*)::int FROM "SupplierEvaluation" WHERE "createdAt" >= ${from} ${only} GROUP BY 2
     UNION ALL SELECT 'uploads', to_char("savedAt", 'YYYY-MM'), count(*)::int FROM "SpendImport" WHERE "savedAt" >= ${from} ${only} GROUP BY 2
