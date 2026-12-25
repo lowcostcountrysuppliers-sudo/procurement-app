@@ -7,13 +7,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-cert
 FROM base AS deps
 COPY package.json package-lock.json prisma.config.ts ./
 COPY prisma ./prisma
-RUN npm ci
+# Downloads are kept on the server between updates
+RUN --mount=type=cache,target=/root/.npm npm ci
 
 # Build the app
 FROM deps AS build
 COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
-RUN npm run build
+# So is the work of the last build
+RUN --mount=type=cache,target=/app/.next/cache npm run build
 
 # Runs database migrations and reference data, then exits
 FROM build AS migrator

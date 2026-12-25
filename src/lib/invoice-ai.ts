@@ -20,7 +20,7 @@ const Reading = z.object({
   supplier_vat: z.string().nullable().describe("VAT or tax number of that company, not the one of the customer"),
   number: z.string().nullable().describe("Invoice number or credit note number"),
   date: z.string().nullable().describe("Invoice date as YYYY-MM-DD"),
-  due_date: z.string().nullable().describe("Last day to pay as YYYY-MM-DD, only when a date is printed"),
+  due_date: z.string().nullable().describe("Last day to pay as YYYY-MM-DD, only when a date is printed. Labels are for example: due date, expiry, scadenza, Fälligkeit, betaling senest, forfaldsdato, vade. It can also stand without a label beside the way of payment and the amount, on any page"),
   days_to_pay: z.number().nullable().describe("Days to pay without cash discount, only when printed, e.g. 30"),
   currency: z.string().nullable().describe("ISO code, e.g. EUR, GBP, TRY"),
   po_numbers: z.array(z.string()).describe("Order numbers of the customer printed anywhere on the invoice, also in the text of a line. Labels are for example: your order, your ref., PO, requisition, Ihre Bestellung, Deres ref., Rekv., Vs. ordine, sipariş no. Not the names of people and not the order number of the supplier"),
@@ -51,6 +51,7 @@ Copy only what is printed. When a field is not there or cannot be read, use null
 - Numbers can use a comma or a point for decimals: 1.234,50 and 1,234.50 are the same amount. Give plain numbers.
 - Quantities can have three decimals: 1,000 is one piece when price and line amount are the same, not one thousand. Quantity times price, less the discount, must give the line amount.
 - A company name can be in the logo only.
+- A printed day to pay is more exact than the terms, because "90 days" often means from the end of the month. Look for it on every page.
 - A long order number can be broken over two lines, for example 2024-0815-4471 and below it 2. Copy it as one number.
 - When two currencies are shown, for example US$ above a column of amounts with €, copy the one beside the amounts and list currency under unsure.
 - Dates are usually day first in Europe and Türkiye, month first in the USA. Use the country of the supplier to decide. Today is ${day}.
