@@ -9,7 +9,7 @@ import { formatMoment, isoDate } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { invoiceReader } from "@/lib/invoice-ai";
 import { whyText } from "@/lib/invoice-mail";
-import { canDecideLine, checkOf, decidersOf, doubleOf, forMeWhere, groupsOf, INVOICE_INCLUDE, invoiceSettings, invoiceWhere, requireInvoices, signed, statusText, withWhom } from "@/lib/invoices";
+import { canDecideLine, checkOf, decidersOf, doubleOf, forMeWhere, groupsOf, INVOICE_INCLUDE, invoiceSettings, invoiceWhere, otherAccount, requireInvoices, signed, statusText, withWhom } from "@/lib/invoices";
 import { formatDate, formatMoney } from "@/lib/po";
 import { canReceivePo } from "@/lib/receipts";
 import { getCategoryOptions } from "@/lib/suppliers";
@@ -53,6 +53,8 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
   const deciders = undecided.length ? (await decidersOf(inv)).map((d) => d.name).join(", ") : "";
   const orders = poIds.map((p) => inv.lines.find((l) => l.poId === p)!.po!), openTasks = priceTasks.filter((t) => !t.doneAt);
 
+  const account = access.viewAll && !["PAID", "CANCELLED"].includes(inv.status) ? otherAccount(inv) : null;
+
   return (
     <div className="max-w-7xl space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
@@ -77,6 +79,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
           {draft && inv.reading === "READING" && <><ReadingRefresh /><p className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-slate-800">The app is reading the invoice. This takes a few seconds.</p></>}
           {draft && inv.reading === "FAILED" && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-slate-800"><span>The app could not read this file. Please type the invoice, or try once more.</span>{op("read", "Read again")}</div>}
           {double && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"><b>Possible double.</b> {inv.supplier?.name} already has {credit ? "credit note" : "invoice"} <Link href={`/invoices/${double.id}`} className="font-semibold underline">{double.number}</Link> for {formatMoney(double.total ?? 0, double.currencyCode)}, added {formatDate(double.createdAt)}. It is not paid twice.</p>}
+          {account && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"><b>{account.saved ? "Another bank account." : "New bank account."}</b> {account.saved ? `The invoice says ${account.read}, Supplier Master says ${account.saved}.` : `The invoice says that the bank account is new${account.read ? `: ${account.read}` : ""}. None is saved in Supplier Master.`} Call the supplier on a number you already know before you pay. A changed bank account is a common fraud.</p>}
           {draft && access.finance && inv.reading !== "READING" && <Draft inv={inv} main={!!main} />}
 
           {undecided.length > 0 && inv.status === "DIFFERENCE" && <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-slate-800"><b>{undecided.length} line{undecided.length === 1 ? " does" : "s do"} not match.</b> {undecided.some((r) => r.may) ? "You ordered this, so please decide." : `${deciders} decides.`}</p>}
@@ -160,7 +163,7 @@ async function Draft({ inv, main }: { inv: Inv; main: boolean }) {
   return (
     <>
       {!main && <form action={invoiceAction} className={`${card} flex flex-wrap items-center gap-3 text-sm`}><input type="hidden" name="id" value={inv.id} /><span className="font-medium text-slate-700">PDF or photo of the invoice</span><input type="file" name="file" required accept="image/jpeg,image/png,image/webp,application/pdf" className="text-sm file:mr-3 file:rounded-md file:border file:border-slate-300 file:bg-white file:px-3 file:py-1.5 file:text-sm file:font-medium" /><SubmitButton name="op" value="attach" className={secondary}>Add the file</SubmitButton><span className="text-slate-500">Add it first: the form below is not saved by this button.</span></form>}
-      <DraftForm key={inv.reading} id={inv.id} deletable={!inv.checkedAt} canRead={main && invoiceReader()} read={inv.reading === "DONE"} unsure={inv.unsure} needsApprover={s.withoutPo !== "FINANCE"} thenFinance={s.withoutPo !== "MANAGER"}
+      <DraftForm key={inv.reading} id={inv.id} deletable={!inv.checkedAt} canRead={main && invoiceReader()} read={inv.reading === "DONE"} printedOrders={inv.unsure.includes("po_numbers") ? ((inv.readValue as { po_numbers?: string[] } | null)?.po_numbers ?? []).join(", ") : ""} unsure={inv.unsure} needsApprover={s.withoutPo !== "FINANCE"} thenFinance={s.withoutPo !== "MANAGER"}
         options={{ currencies: currencies.map((c) => c.code), categories: cats.map(opt), glAccounts: gls.map(opt), costCentres: ccs.map(opt), departments: deps.map((d) => ({ value: d.id, label: d.name })), approvers: people.map((p) => ({ value: p.userId, label: `${p.user.name} (${p.role.name})` })) }}
         value={{
           kind: inv.kind, supplierId: inv.supplierId ?? "", supplierText: inv.supplier?.name ?? "", printedSupplier: inv.supplierName ?? "", number: inv.number ?? "", invoiceDate: isoDate(inv.invoiceDate), dueOn: isoDate(inv.dueOn), currencyCode: inv.currencyCode, net: n(inv.net), vat: n(inv.vat), total: n(inv.total),

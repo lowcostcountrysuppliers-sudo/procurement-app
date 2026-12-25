@@ -19,8 +19,8 @@ const cents = (v: number) => Math.round((v + Math.sign(v) * 1e-9) * 100) / 100;
 const card = "rounded-2xl border border-slate-200 bg-white p-5";
 
 // Finance checks what the app read, with the invoice beside it. Yellow fields need a second look.
-export function DraftForm({ id, value, options, unsure, read, canRead, deletable, needsApprover, thenFinance }: {
-  id: string; value: Value; unsure: string[]; read: boolean; canRead: boolean; deletable: boolean; needsApprover: boolean; thenFinance: boolean;
+export function DraftForm({ id, value, options, unsure, read, printedOrders, canRead, deletable, needsApprover, thenFinance }: {
+  id: string; value: Value; unsure: string[]; read: boolean; printedOrders: string; canRead: boolean; deletable: boolean; needsApprover: boolean; thenFinance: boolean;
   options: { currencies: string[]; categories: Opt[]; glAccounts: Opt[]; costCentres: Opt[]; departments: Opt[]; approvers: Opt[] };
 }) {
   const [v, setV] = useState(value), [orders, setOrders] = useState<Orders | null>(null), [seen, setSeen] = useState<Set<string>>(new Set());
@@ -50,6 +50,7 @@ export function DraftForm({ id, value, options, unsure, read, canRead, deletable
     <form onSubmit={onSubmit} className="space-y-5">
       <input type="hidden" name="id" value={id} /><input type="hidden" name="data" value={JSON.stringify(v)} />
       {read && <p className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-slate-800"><b>Please compare with the invoice.</b> The app read it for you.{unsure.length > 0 ? " It is not sure about the yellow fields." : " It is sure about every field."}{unsure.includes("kind") && <b className="text-red-700"> This does not look like an invoice. Is it a delivery note or an order confirmation? Then delete it.</b>}</p>}
+      {unsure.includes("down_payment") && <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-slate-800"><b>This is a down payment.</b> Nothing has arrived yet, so it is not compared with the order. Choose the manager who confirms it. When the final invoice comes, check that the down payment was taken off.</p>}
       <section className={`${card} grid gap-4 sm:grid-cols-2 lg:grid-cols-3`}>
         <label className={label}>What is it?<select value={v.kind} onChange={(e) => set("kind", e.target.value as Value["kind"])} className={f(check("kind", "kind"))}><option value="INVOICE">Invoice</option><option value="CREDIT_NOTE">Credit note</option></select></label>
         <div className="sm:col-span-2"><Suggest kind="supplier" label="Supplier" placeholder="Type a name or number" value={v.supplierId} text={v.supplierText} unsure={check("supplier", "supplierId") || !v.supplierId} onPick={(s) => set("supplierId", s?.value ?? "")} />{!v.supplierId && v.printedSupplier && <p className="mt-1 text-xs text-slate-500">On the invoice: {v.printedSupplier}. Not in the list? A buyer adds new suppliers in Supplier Master.</p>}</div>
@@ -64,6 +65,7 @@ export function DraftForm({ id, value, options, unsure, read, canRead, deletable
           <label className="flex items-center gap-2"><input type="radio" checked={v.withoutPo} onChange={() => set("withoutPo", true)} className="h-4 w-4" />Without an order, for example electricity or rent</label>
         </div>}
         {!credit && v.withoutPo && needsApprover && <label className={`${label} max-w-md`}>Who confirms it?<select value={v.approverId} onChange={(e) => set("approverId", e.target.value)} className={f(false)}><option value="">Choose a manager</option>{options.approvers.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select><span className="mt-1 block text-xs font-normal text-slate-500">{thenFinance ? "After that, Finance confirms it too." : "After that, it goes to the payment list."}</span></label>}
+        {!credit && !v.withoutPo && printedOrders && <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">The invoice names order {printedOrders}. There is no sent order with this number for the supplier. Please choose the lines of the order yourself, or ask the buyer.</p>}
         {!credit && !v.withoutPo && list && !list.pos.length && <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">There is no sent order for this supplier. Choose &quot;Without an order&quot;, or ask the buyer.</p>}
         <div className="space-y-4">
           {v.lines.map((l, i) => {

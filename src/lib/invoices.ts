@@ -75,7 +75,7 @@ export async function rulesFor(s: InvoiceSettings, company: string, currency: st
 // ---------- The comparison ----------
 
 export const INVOICE_INCLUDE = {
-  supplier: { select: { id: true, name: true, number: true, email: true } }, company: { select: { id: true, name: true, currencyCode: true } },
+  supplier: { select: { id: true, name: true, number: true, email: true, iban: true } }, company: { select: { id: true, name: true, currencyCode: true } },
   lines: { orderBy: { lineNo: "asc" }, include: { po: { select: { id: true, number: true, buyerId: true, supplierId: true, currencyCode: true, buyer: { select: { id: true, name: true, email: true, isActive: true, managerId: true } } } } } },
 } satisfies Prisma.InvoiceInclude;
 export type InvoiceRow = Prisma.InvoiceGetPayload<{ include: typeof INVOICE_INCLUDE }>;
@@ -246,6 +246,13 @@ export async function paidTotals(companyId: string, currency: string) {
     for (const t of [y, y.months[on.getUTCMonth()]]) { t.n += r.kind === "INVOICE" ? r._count : 0; t.net += net ?? 0; t.total += total ?? 0; t.missing ||= net === null || total === null; }
   }
   return [...years.values()].sort((a, b) => b.year - a.year);
+}
+
+// A bank account on the invoice that is not the one in Supplier Master, or that the invoice itself calls new. Payments use Supplier Master.
+export function otherAccount(inv: { readValue: unknown; supplier: { iban: string | null } | null }) {
+  const plain = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, ""), saved = plain(inv.supplier?.iban ?? "");
+  const value = inv.readValue as { ibans?: string[]; new_bank?: boolean } | null, read = (value?.ibans ?? []).map(plain).filter((x) => /^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(x));
+  return (saved && read.length && !read.includes(saved)) || (!saved && value?.new_bank) ? { read: read.join(", "), saved } : null;
 }
 
 // What was checked, for the payment list.

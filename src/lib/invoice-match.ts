@@ -32,7 +32,7 @@ export function compare(lines: { qty: number; net: number; uom: string | null }[
   const base = { qty, net, price, uom, ordered: null, orderPrice: null, good: null, damaged: 0, before: 0, pct: 0, tooMuch: 0, notHere: 0, excess: 0, lower: false, rounding: false, waiting: false, issues: [] as Issue[] };
   if (!order) {
     // Discounts and cents of rounding are fine. Everything else that nobody ordered has to be decided.
-    const small = Math.abs(net) <= r.rounding + 1e-9;
+    const small = Math.abs(net) <= Math.max(r.rounding, 0.05) + 1e-9;
     return small || net < 0 ? { ...base, state: "OK", rounding: small } : { ...base, state: "DIFF", issues: ["EXTRA"], tooMuch: net, excess: qty };
   }
   const o = { ...base, ordered: order.ordered, orderPrice: order.price, good: order.needsReceipt ? order.good : null, damaged: order.damaged, before: order.before };
@@ -102,7 +102,7 @@ export const isService = (uom: string) => SERVICE.has(uom.toLowerCase().replace(
 
 // Which order line an invoice line means: by part number, then by description, then by price and quantity.
 export type OrderLine = { key: string; itemNo: string | null; supplierPartNo: string | null; description: string; quantity: number; unitPrice: number };
-const words = (s: string) => new Set(s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/×/g, "x").split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 0));
+const words = (s: string) => new Set(s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/×/g, "x").replace(/[ø⌀](?=\s*\d)/g, " ").split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 0));
 const alike = (a: Set<string>, b: Set<string>) => { let n = 0; for (const w of a) if (b.has(w)) n++; return a.size + b.size ? (2 * n) / (a.size + b.size) : 0; };
 export function matchLines(lines: { itemNo: string | null; supplierPartNo: string | null; description: string; quantity: number; net: number }[], orders: OrderLine[], rounding = 1): (string | null)[] {
   const used = new Set<string>();
