@@ -38,7 +38,9 @@ export function compare(lines: { qty: number; net: number; uom: string | null }[
   const o = { ...base, ordered: order.ordered, orderPrice: order.price, good: order.needsReceipt ? order.good : null, damaged: order.damaged, before: order.before };
   const issues: Issue[] = [];
   const more = net - order.price * qty, eps = 0.01 * lines.length + 1e-6, pct = order.price > 0 ? (price / order.price - 1) * 100 : more > eps ? 100 : 0;
-  const dearer = more > eps && !(pct <= r.pricePct + 1e-9 && more <= r.priceMax + 1e-9);
+  // Finance chooses how far a price may differ, up or down. 0 is an exact match.
+  const small = Math.abs(pct) <= r.pricePct + 1e-9 && Math.abs(more) <= r.priceMax + 1e-9;
+  const dearer = more > eps && !small;
   if (dearer) issues.push("PRICE");
 
   const limit = 1 + r.qtyPct / 100, all = order.before + qty, arrived = order.good + order.damaged;
@@ -51,7 +53,7 @@ export function compare(lines: { qty: number; net: number; uom: string | null }[
   const excess = waiting ? tooMany : over;
   if (excess > 0) issues.push("QTY");
   const tooMuch = cents((dearer ? more : 0) + excess * unitCost);
-  return { ...o, state: issues.length ? "DIFF" : waiting ? "WAIT" : "OK", issues, waiting, pct: Math.round(pct * 10) / 10, tooMuch, notHere: cents(missing * price), excess, lower: more < -eps };
+  return { ...o, state: issues.length ? "DIFF" : waiting ? "WAIT" : "OK", issues, waiting, pct: Math.round(pct * 10) / 10, tooMuch, notHere: cents(missing * price), excess, lower: more < -eps && !small };
 }
 
 export type Decision = "ACCEPT" | "REJECT" | "HOLD";
