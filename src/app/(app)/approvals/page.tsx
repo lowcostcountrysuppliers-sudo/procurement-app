@@ -52,7 +52,7 @@ export default async function ApprovalsPage() {
       <section className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
         <table className="w-full text-left text-sm">
           <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-            <tr>{["Document", "Approval workflow", "Supplier or title", "Requested by", "Value", "Submitted"].map((h) => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr>
+            <tr>{["Document", "Approval workflow", "Supplier or title", "Requested by", "Value", "Submitted"].map((h) => <th key={h} className={`px-4 py-3 font-medium ${h === "Value" ? "text-right" : ""}`}>{h}</th>)}</tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {docs.map((p) => (

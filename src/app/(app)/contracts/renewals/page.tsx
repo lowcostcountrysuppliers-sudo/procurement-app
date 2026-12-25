@@ -48,7 +48,7 @@ export default async function RenewalsPage({ searchParams }: { searchParams: Pro
       <section className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
         <h2 className="px-5 pt-4 font-semibold text-slate-900">All upcoming renewals</h2>
         <table className="mt-2 w-full text-left text-sm">
-          <thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr>{["Contract", "Supplier", "Owner", "Value / year", "Last day to cancel", "Ends", "Decision"].map((h) => <th key={h} className="whitespace-nowrap px-4 py-2 font-medium">{h}</th>)}</tr></thead>
+          <thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr>{["Contract", "Supplier", "Owner", "Value / year", "Last day to cancel", "Ends", "Decision"].map((h) => <th key={h} className={`whitespace-nowrap px-4 py-2 font-medium ${h === "Value / year" ? "text-right" : ""}`}>{h}</th>)}</tr></thead>
           <tbody className="divide-y divide-slate-100">
             {items.map((i) => (
               <tr key={i.id} className="hover:bg-slate-50">

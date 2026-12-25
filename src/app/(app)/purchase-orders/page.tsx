@@ -70,7 +70,7 @@ export default async function PurchaseOrdersPage({ searchParams }: { searchParam
       <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
         <table className="w-full text-left text-sm">
           <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-            <tr>{["PO / version", "Status", "Company / buyer", "Supplier", "Net total", "Next delivery"].map((x) => <th key={x} className="px-4 py-3 font-medium">{x}</th>)}</tr>
+            <tr>{["PO / version", "Status", "Company / buyer", "Supplier", "Net total", "Next delivery"].map((x) => <th key={x} className={`px-4 py-3 font-medium ${x === "Net total" ? "text-right" : ""}`}>{x}</th>)}</tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {pos.map((po) => {

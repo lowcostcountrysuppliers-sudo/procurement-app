@@ -85,7 +85,7 @@ export default async function ContractsPage({ searchParams }: { searchParams: Pr
       <section className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
         <table className="w-full text-left text-sm">
           <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-            <tr>{["No.", "Name", "Type", "Supplier", "Owner", "Business owner", "Value / year", "Ends", "Days left", "Status"].map((h) => <th key={h} className="whitespace-nowrap px-3 py-3 font-medium">{h}</th>)}</tr>
+            <tr>{["No.", "Name", "Type", "Supplier", "Owner", "Business owner", "Value / year", "Ends", "Days left", "Status"].map((h) => <th key={h} className={`whitespace-nowrap px-3 py-3 font-medium ${h === "Value / year" ? "text-right" : ""}`}>{h}</th>)}</tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {rows.map((r) => {
