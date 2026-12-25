@@ -10,6 +10,8 @@ import { audit } from "@/lib/audit";
 import { activeDeciders, activeStep, buildChain, cancelOpenTasks, decide, latestRound, startApproval } from "@/lib/approvals";
 import { emailApprovers, emailDecision, emailSupplier } from "@/lib/po-mail";
 import { catalogOnLines } from "@/lib/catalog";
+import { withoutRequestSteps } from "@/lib/requests";
+import { emailOrdered } from "@/lib/request-mail";
 import { headerSchema, lineSchema, lineTotals, nextPoNumber, snapshotLine, toCompanyCurrency } from "@/lib/po";
 
 export type PoFormState = { error?: string };
@@ -158,19 +160,26 @@ export async function poAction(formData: FormData) {
         return done("Approved automatically (below the no-approval limit). You can now send it to the supplier.");
       }
       const lines = await db.purchaseOrderLine.findMany({ where: { poId: id }, select: { categoryId: true } });
-      const chain = await buildChain({
+      const rules = await buildChain({
         companyId: po.companyId, docType: "PURCHASE_ORDER", amount, departmentId: po.departmentId,
         categoryIds: lines.map((l) => l.categoryId).filter((c): c is string => !!c),
       });
+      const { chain, approvedBy, number, raised } = await withoutRequestSteps(po, rules);
+      if (!chain.length && approvedBy) {
+        await db.purchaseOrder.update({ where: { id }, data: { status: "APPROVED", submittedAt: new Date(), approvedAt: new Date(), autoApproved: false, approvedById: approvedBy.id } });
+        await log("approved_by_request", { request: number });
+        return done(`Approved: ${approvedBy.name} already approved request ${number}, so no second approval is needed. You can now send it to the supplier.`);
+      }
       await db.$transaction(async (tx) => {
         await startApproval(tx, { tenantId: po.tenantId, companyId: po.companyId, docType: "PURCHASE_ORDER", docId: id }, chain);
         await tx.purchaseOrder.update({ where: { id }, data: { status: "PENDING_APPROVAL", submittedAt: new Date(), autoApproved: false, approvedById: null, approvedAt: null } });
       });
       await log("submitted", { approvers: chain.map((c) => c.label) });
       after(() => emailApprovers(id));
+      const why = raised ? ` The amount is higher than in the approved request ${number}, so it needs a new approval.` : approvedBy && chain.length < rules.length ? ` ${approvedBy.name} already approved request ${number} and is not asked again.` : "";
       return done(amount === null
-        ? `Sent for approval (no exchange rate for ${po.currencyCode} → ${company.currencyCode}, so all amount tiers apply).`
-        : `Sent for approval: ${[...new Set(chain.map((c) => c.label))].join(" → ")}.`);
+        ? `Sent for approval (no exchange rate for ${po.currencyCode} → ${company.currencyCode}, so all amount tiers apply).${why}`
+        : `Sent for approval: ${[...new Set(chain.map((c) => c.label))].join(" → ")}.${why}`);
     }
     case "remind_approvers": {
       if (!can("po.manage") || po.status !== "PENDING_APPROVAL") return fail("Not waiting for approval.");
@@ -224,10 +233,12 @@ export async function poAction(formData: FormData) {
       ]);
       if (op === "mark_sent") {
         await log("sent", { by: "buyer's own email" });
+        after(() => emailOrdered(id));
         return done("Marked as sent. No email was sent from the app. Use the link or Print / PDF below to send it yourself. Delivery reminders will still go out.");
       }
       const emailedTo = await emailSupplier(id, { name: user.name, email: user.email });
       await log("sent", emailedTo ? { emailedTo } : {});
+      after(() => emailOrdered(id));
       return done(emailedTo
         ? `Sent. We emailed the order link to ${emailedTo}${emailedTo.toLowerCase() === user.email.toLowerCase() ? "" : ", with a copy to you"}.`
         : "Marked as sent. We could not email it (no supplier email address, or email is not set up), so send the supplier the link below.");

@@ -9,6 +9,7 @@ import { changeSupplierStatus } from "../actions";
 import { canManageEvaluations } from "@/lib/evaluations";
 import { SupplierEvaluations } from "./evaluations";
 import { formatDate, formatMoment } from "@/lib/dates";
+import { moduleOn } from "@/lib/modules";
 
 export default async function SupplierPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ saved?: string; msg?: string; error?: string }> }) {
   const user = await requireUser();
@@ -41,6 +42,7 @@ export default async function SupplierPage({ params, searchParams }: { params: P
           <div className="ml-auto flex flex-wrap gap-2">
             {s.status === "ACTIVE" || s.status === "DRAFT" ? (
               <>
+                {moduleOn(user.tenant, "catalog") && (s.isPreferred ? op("unprefer", "★ Preferred (remove)", "border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100", "Employees no longer see this supplier's products first") : op("prefer", "☆ Mark as preferred", "border border-slate-300 hover:bg-slate-50", "In the catalog, employees see this supplier's products first"))}
                 {op("archive", "Deactivate", "border border-slate-300 hover:bg-slate-50", "Hide from new POs; keeps all history")}
                 {op("block", "Block", "border border-amber-300 text-amber-700 hover:bg-amber-50", "For suppliers you must not buy from")}
               </>

@@ -5,6 +5,7 @@ import { requireUser, type CurrentUser } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { buildChain, canDecide, latestRound, otherDeciders, startApproval } from "@/lib/approvals";
 import { today } from "@/lib/dates";
+import { canShop } from "@/lib/catalog";
 import { moduleOn } from "@/lib/modules";
 import { formatMoney } from "@/lib/po";
 import { loadConverter } from "@/lib/rates";
@@ -285,7 +286,7 @@ export async function pendingExpenseDocs(user: CurrentUser, tasks: OpenTask[]) {
   return docs.filter((_, i) => keep[i]);
 }
 
-export const isSomeonesManager = async (user: CurrentUser) => expensesOn(user) && (await db.user.count({ where: { managerId: user.id, isActive: true } })) > 0;
+export const isSomeonesManager = async (user: CurrentUser) => (expensesOn(user) || canShop(user)) && (await db.user.count({ where: { managerId: user.id, isActive: true } })) > 0;
 
 export const describe = (e: { merchant: string | null; type: { isDistance: boolean; name: string } | null; fromPlace: string | null; toPlace: string | null }) =>
   e.type?.isDistance ? `${e.fromPlace} → ${e.toPlace}` : e.merchant ?? "New receipt";

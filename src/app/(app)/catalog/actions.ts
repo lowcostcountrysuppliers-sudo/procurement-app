@@ -10,7 +10,8 @@ import { isoDate, readTyped, today } from "@/lib/dates";
 import { openSheets } from "@/lib/sheet-import";
 import { packRows } from "@/lib/spend-import";
 import { headKey } from "@/lib/spend-parse";
-import { BUYABLE, canUseCatalog, catalogCompanies, catalogWhere, createDraftPos, loadOffers } from "@/lib/catalog";
+import { BUYABLE, canShop, canUseCatalog, catalogCompanies, catalogWhere, createDraftPos, loadOffers, shopMembership } from "@/lib/catalog";
+import { shopOffers } from "@/lib/shop";
 import { offerWarnings, partKey, readUnit, type Offer, type Tier } from "@/lib/catalog-shared";
 import { CATALOG_FIELDS, findCatalogColumns, readLink, round6, tierQty, type CatalogColumns, type CatalogOptions } from "@/lib/catalog-parse";
 import { MAX_ITEMS, MAX_LIST_MB, checkPriceList, keys, writePriceList } from "@/lib/catalog-import";
@@ -181,13 +182,15 @@ export async function saveItem(_prev: ItemState, formData: FormData): Promise<It
   if (!unit) return { error: "Enter a unit, for example pcs." };
   const linkText = str(formData, "link", 1000), link = linkText ? readLink(linkText) : null;
   if (linkText && !link) return { error: "The link must start with https:// or www." };
+  const pictureText = str(formData, "imageUrl", 1000), imageUrl = pictureText ? readLink(pictureText) : null;
+  if (pictureText && !imageUrl) return { error: "The web address of the picture must start with https:// or www." };
   const categoryId = str(formData, "categoryId") || null;
   if (categoryId && !(await db.category.count({ where: { id: categoryId, tenantId: t } }))) return { error: "Choose a category from the list." };
   for (const [k, label] of [["minQty", "minimum order quantity"], ["packSize", "pack size"], ["leadTimeDays", "delivery time"]] as const) if (str(formData, k) && positive(str(formData, k)) === null) return { error: `The ${label} must be a number above 0.` };
   const lead = positive(str(formData, "leadTimeDays"));
   if (lead && lead > 1000) return { error: "The delivery time is longer than 1,000 days." };
   const main = { supplierPartNo, erpPartNo: str(formData, "erpPartNo", 60) || null, description, manufacturer: str(formData, "manufacturer", 100) || null, manufacturerPartNo: str(formData, "manufacturerPartNo", 60) || null };
-  const data = { ...main, partKey: partKey(supplierPartNo), ...keys(main), unit, categoryId, link, minQty: positive(str(formData, "minQty")), packSize: positive(str(formData, "packSize")), leadTimeDays: lead === null ? null : Math.max(1, Math.round(lead)) };
+  const data = { ...main, partKey: partKey(supplierPartNo), ...keys(main), unit, categoryId, link, imageUrl, isPreferred: formData.get("isPreferred") === "on", minQty: positive(str(formData, "minQty")), packSize: positive(str(formData, "packSize")), leadTimeDays: lead === null ? null : Math.max(1, Math.round(lead)) };
   let itemId = id;
   try {
     if (id) {
@@ -235,12 +238,13 @@ export async function switchItem(formData: FormData) {
 
 const MAX_BASKET = 1000;
 export async function addToBasket(itemId: string, quantity: number): Promise<{ error?: string; warnings?: string[]; total?: number }> {
-  const user = await requireBuyer(), qty = Math.round(Number(quantity) * 1e4) / 1e4;
+  const user = await requireUser(), qty = Math.round(Number(quantity) * 1e4) / 1e4, buyer = canUseCatalog(user);
+  if (!canShop(user)) return { error: "You cannot order from the catalog." };
   if (!(qty > 0) || qty > 1e9) return { error: "Enter a quantity above 0." };
-  const [offer] = await loadOffers(user.tenantId, catalogCompanies(user)[0].id, [String(itemId)]);
-  if (!offer) return { error: "This item no longer exists." };
+  const companyId = shopMembership(user).companyId, [offer] = buyer ? await loadOffers(user.tenantId, companyId, [String(itemId)]) : await shopOffers(user.tenantId, companyId, [String(itemId)]);
+  if (!offer) return { error: buyer ? "This item no longer exists." : "This product is no longer available." };
   if (!offer.available) return { error: "This item is no longer available." };
-  if ((await db.catalogBasketItem.count({ where: { userId: user.id } })) >= MAX_BASKET) return { error: `The basket is full (${n(MAX_BASKET)} items). Create the draft POs first.` };
+  if ((await db.catalogBasketItem.count({ where: { userId: user.id } })) >= MAX_BASKET) return { error: `The basket is full (${n(MAX_BASKET)} items). ${buyer ? "Create the draft POs first." : "Send your request first."}` };
   const row = await db.catalogBasketItem.upsert({ where: { userId_itemId: { userId: user.id, itemId: offer.itemId } }, create: { userId: user.id, itemId: offer.itemId, quantity: qty }, update: { quantity: { increment: qty } } });
   revalidatePath("/catalog", "layout");
   return { warnings: offerWarnings(offer, Number(row.quantity)), total: Number(row.quantity) };

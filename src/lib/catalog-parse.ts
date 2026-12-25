@@ -21,6 +21,7 @@ export const CATALOG_FIELDS = [
   { key: "validFrom", label: "Price valid from" },
   { key: "validTo", label: "Price valid until" },
   { key: "link", label: "Link" },
+  { key: "picture", label: "Picture (web address)" },
 ] as const;
 export type CatalogField = (typeof CATALOG_FIELDS)[number]["key"];
 export type CatalogColumns = Partial<Record<CatalogField, number>>;
@@ -44,7 +45,8 @@ const NAMES: Record<CatalogField, string> = {
   leadTime: "deliverytime deliverytimedays deliverydays leadtime leadtimedays leaddays deliveryindays lieferzeit lieferzeittage lieferzeitintagen teslimsuresi teslimatsuresi temin teminsuresi termin",
   validFrom: "pricevalidfrom validfrom valid effectivefrom effectivedate pricedate startdate gultigab gultigvon gecerlilikbaslangici gecerlilikbaslangic baslangictarihi",
   validTo: "pricevaliduntil validuntil validto validthrough expirydate expires expirationdate enddate gultigbis gecerlilikbitisi gecerliliktarihi gecerlilikbitis bitistarihi",
-  link: "link url web website webaddress productpage productlink producturl pictureurl imageurl image picture bild bildlink urunlinki resim",
+  link: "link url web website webaddress productpage productlink producturl urunlinki",
+  picture: "pictureurl picturelink imageurl imagelink photourl picture image photo bildurl bildlink bild foto gorselurl gorsellinki gorsel resimurl resimlinki resim",
 };
 const byName = columnFinder(NAMES), PRICE_WORD = /price|preis|fiyat|cost/;
 export function findCatalogColumns(rows: string[][]) {
@@ -78,7 +80,7 @@ export const headingPer = (head: string) => { const m = plain(head).match(/(?:\b
 export type PriceRow = {
   row: number; partNo: string; key: string; description: string | null; price: number | null; tiers: Tier[]; currency: string | null; unit: string | null;
   erpPartNo: string | null; manufacturer: string | null; manufacturerPartNo: string | null; category: string | null; minQty: number | null; packSize: number | null;
-  leadTimeDays: number | null; validFrom: Date | null; validTo: Date | null; link: string | null;
+  leadTimeDays: number | null; validFrom: Date | null; validTo: Date | null; link: string | null; picture: string | null;
 };
 export type Problem = { row: number; message: string };
 
@@ -155,7 +157,7 @@ export function readPriceList(head: string[], body: string[][], nums: number[], 
       row, partNo, key: partKey(partNo), price, tiers, currency, validFrom, validTo, from: amount(r, "fromQty"),
       description: text(cell(r, "description"), 500), unit: cell(r, "unit") ? readUnit(cell(r, "unit")) : null, erpPartNo: text(cell(r, "erpPartNo"), 60),
       manufacturer: text(cell(r, "manufacturer"), 100), manufacturerPartNo: text(cell(r, "manufacturerPartNo"), 60), category: text(cell(r, "category"), 200),
-      minQty: amount(r, "minQty") ?? (c.price === undefined && (prices.baseQty ?? 0) > 1 ? prices.baseQty : null), packSize: amount(r, "packSize"), leadTimeDays: days(cell(r, "leadTime")), link: readLink(cell(r, "link")),
+      minQty: amount(r, "minQty") ?? (c.price === undefined && (prices.baseQty ?? 0) > 1 ? prices.baseQty : null), packSize: amount(r, "packSize"), leadTimeDays: days(cell(r, "leadTime")), link: readLink(cell(r, "link")), picture: readLink(cell(r, "picture")),
     };
     groups.set(item.key, [...(groups.get(item.key) ?? []), item]);
   });

@@ -33,8 +33,8 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
   const suggested = randomBytes(9).toString("base64url");
   const roleOptions = roles.map((r) => <option key={r.id} value={r.id}>{r.name}{ROLE_HELP[r.key] ? ` – ${ROLE_HELP[r.key]}` : ""}</option>);
 
-  // The own manager and the employee number are used for expenses.
-  const withExpenses = moduleOn(admin.tenant, "expenses");
+  // The own manager approves expenses and catalog requests; the employee number is for expenses.
+  const withExpenses = moduleOn(admin.tenant, "expenses"), withManager = withExpenses || moduleOn(admin.tenant, "catalog");
   const people = [...new Map(members.filter((m) => m.user.isActive).map((m) => [m.userId, m.user.name])).entries()];
 
   return (
@@ -50,7 +50,7 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
         <label>Email<input name="email" type="email" required className={`${cell} mt-1 block w-full`} /></label>
         <label>Role<select name="roleId" required defaultValue={roles.find((r) => r.key === "buyer")?.id} className={`${cell} mt-1 block w-full`}>{roleOptions}</select></label>
         <label>Department<DepartmentSelect names={deptNames} className={`${cell} block w-full`} /></label>
-        {withExpenses && <label>Own manager<select name="managerId" className={`${cell} mt-1 block w-full`}><option value="">Nobody</option>{people.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>}
+        {withManager && <label>Own manager<select name="managerId" className={`${cell} mt-1 block w-full`}><option value="">Nobody</option>{people.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>}
         {withExpenses && <label>Employee number (optional)<input name="employeeNumber" maxLength={40} className={`${cell} mt-1 block w-full`} /></label>}
         <label>Temporary password<input name="password" defaultValue={suggested} required minLength={10} className={`${cell} mt-1 block w-full font-mono`} /></label>
         <p className="text-xs text-slate-500 sm:col-span-2">We email the new user their login link and temporary password (if email is set up in Settings). It is also shown once after you click Add user, so you can send it yourself. Forgot it? Use <b>Reset password</b> below.</p>
@@ -67,7 +67,7 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
             </div>
             <select name="roleId" defaultValue={m.roleId} aria-label="Role" className={`${cell} w-40`}>{roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select>
             <DepartmentSelect names={deptNames} defaultValue={m.department?.name ?? ""} compact className={`${cell} w-40`} />
-            {withExpenses && <select name="managerId" defaultValue={m.user.managerId ?? ""} aria-label="Own manager" title="Approves this person's expenses" className={`${cell} w-44`}><option value="">No own manager</option>{people.filter(([id]) => id !== m.userId).map(([id, name]) => <option key={id} value={id}>Manager: {name}</option>)}</select>}
+            {withManager && <select name="managerId" defaultValue={m.user.managerId ?? ""} aria-label="Own manager" title="Approves this person's catalog requests and expenses" className={`${cell} w-44`}><option value="">No own manager</option>{people.filter(([id]) => id !== m.userId).map(([id, name]) => <option key={id} value={id}>Manager: {name}</option>)}</select>}
             {withExpenses && <input name="employeeNumber" defaultValue={m.user.employeeNumber ?? ""} maxLength={40} aria-label="Employee number" placeholder="Employee no." title="For the export to your accounts" className={`${cell} w-28`} />}
             <label className="flex items-center gap-1 text-xs text-slate-600"><input type="checkbox" name="isActive" defaultChecked={m.user.isActive} /> Active</label>
             <span className="w-36 text-xs text-slate-500">{m.user.lastLoginAt ? `Last login ${formatDate(m.user.lastLoginAt)}` : "Never logged in"}</span>

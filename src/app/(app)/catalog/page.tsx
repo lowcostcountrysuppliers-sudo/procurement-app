@@ -1,7 +1,9 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { BUYABLE, canUseCatalog, catalogCompanies, catalogWhere, loadOffers, type CatalogFilter } from "@/lib/catalog";
+import { BUYABLE, canShop, canUseCatalog, catalogCompanies, catalogWhere, loadOffers, type CatalogFilter } from "@/lib/catalog";
+import { startQty } from "@/lib/catalog-shared";
 import { AddToBasket } from "./add-to-basket";
 import { CatalogHeader, Notice, PriceCell, input, num, primary, secondary, th } from "./ui";
 
@@ -9,7 +11,7 @@ const PAGE = 50;
 
 export default async function CatalogPage({ searchParams }: { searchParams: Promise<CatalogFilter & { page?: string; msg?: string }> }) {
   const user = await requireUser();
-  if (!canUseCatalog(user)) return <p className="text-slate-600">The catalog is for buyers and company admins.</p>;
+  if (!canUseCatalog(user)) redirect(canShop(user) ? "/catalog/shop" : "/dashboard");
   const sp = await searchParams, f = { q: sp.q ?? "", supplier: sp.supplier ?? "", category: sp.category ?? "", show: sp.show ?? "" };
   const t = user.tenantId, where = catalogWhere(t, f);
   const [total, any, suppliers, categories] = await Promise.all([
@@ -57,13 +59,13 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
               <tbody className="divide-y divide-slate-100 align-top">
                 {offers.map((o) => (
                   <tr key={o.itemId}>
-                    <td className="px-4 py-3"><Link href={`/catalog/${o.itemId}`} className="font-medium text-blue-700 hover:underline">{o.description}</Link><span className="block text-xs text-slate-500">{[o.supplierPartNo, [o.manufacturer, o.manufacturerPartNo].filter(Boolean).join(" "), o.categoryId && category.get(o.categoryId)].filter(Boolean).join(" · ")}</span></td>
+                    <td className="px-4 py-3"><Link href={`/catalog/${o.itemId}`} className="font-medium text-blue-700 hover:underline">{o.description}</Link>{o.preferred && <span className="ml-2 whitespace-nowrap rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">★ Preferred</span>}<span className="block text-xs text-slate-500">{[o.supplierPartNo, [o.manufacturer, o.manufacturerPartNo].filter(Boolean).join(" "), o.categoryId && category.get(o.categoryId)].filter(Boolean).join(" · ")}</span></td>
                     <td className="whitespace-nowrap px-4 py-3">{o.erpPartNo ?? <span className="text-slate-400">–</span>}</td>
                     <td className="px-4 py-3 text-slate-700">{o.supplierName}{others.get(o.itemId)! > 0 && <Link href={`/catalog/${o.itemId}#compare`} className="block text-xs font-medium text-blue-700 hover:underline">Compare {others.get(o.itemId)! + 1} suppliers</Link>}</td>
                     <td className="whitespace-nowrap px-4 py-3"><PriceCell o={o} /></td>
                     <td className="px-4 py-3 text-slate-700">{o.unit}</td>
                     <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-600">{o.minQty && <span className="block">Minimum {num(o.minQty)}</span>}{o.packSize && <span className="block">Packs of {num(o.packSize)}</span>}{o.leadTimeDays && <span className="block">{o.leadTimeDays} day{o.leadTimeDays === 1 ? "" : "s"}</span>}{!o.minQty && !o.packSize && !o.leadTimeDays && <span className="text-slate-400">–</span>}</td>
-                    <td className="px-4 py-3">{o.available && (o.price !== null || o.contract) && <AddToBasket itemId={o.itemId} label={o.supplierPartNo} start={Math.max(o.minQty ?? 0, o.packSize ?? 0) || 1} unit={o.unit} />}</td>
+                    <td className="px-4 py-3">{o.available && (o.price !== null || o.contract) && <AddToBasket itemId={o.itemId} label={o.supplierPartNo} start={startQty(o)} unit={o.unit} />}</td>
                   </tr>
                 ))}
                 {!offers.length && <tr><td colSpan={7} className="px-4 py-10 text-center text-slate-500">No items match your search.</td></tr>}

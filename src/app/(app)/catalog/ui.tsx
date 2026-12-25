@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
 import type { CurrentUser } from "@/lib/auth";
+import { canUseCatalog, catalogCompanies } from "@/lib/catalog";
 import { unitPrice, type Offer } from "@/lib/catalog-shared";
 
 export { Notice, Tile, card, primary, secondary } from "../spend/ui";
@@ -8,9 +9,16 @@ export const input = "rounded-md border border-slate-300 bg-white px-2 py-1.5 te
 export const th = "whitespace-nowrap px-4 py-3 font-medium";
 export const num = (v: number) => v.toLocaleString("en-GB", { maximumFractionDigits: 4 });
 
-export async function CatalogHeader({ user, active, intro, children }: { user: CurrentUser; active?: "items" | "basket" | "upload"; intro: string; children?: React.ReactNode }) {
-  const inBasket = await db.catalogBasketItem.count({ where: { userId: user.id } });
-  const tabs = [{ key: "items", href: "/catalog", label: "Items" }, { key: "basket", href: "/catalog/basket", label: "Basket", count: inBasket }, { key: "upload", href: "/catalog/upload", label: "Price lists" }];
+export async function CatalogHeader({ user, active, intro, children }: { user: CurrentUser; active?: "items" | "shop" | "basket" | "requests" | "upload"; intro: string; children?: React.ReactNode }) {
+  const buyer = canUseCatalog(user);
+  const [inBasket, questions] = await Promise.all([
+    db.catalogBasketItem.count({ where: { userId: user.id } }),
+    buyer ? db.purchaseRequest.count({ where: { companyId: { in: catalogCompanies(user).map((c) => c.id) }, status: "ASKED" } }) : 0,
+  ]);
+  const basket = { key: "basket", href: "/catalog/basket", label: "Basket", count: inBasket }, shop = { key: "shop", href: "/catalog/shop", label: "Shop", count: 0 };
+  const tabs = buyer
+    ? [{ key: "items", href: "/catalog", label: "Items", count: 0 }, shop, basket, { key: "requests", href: "/catalog/requests", label: "Requests", count: questions }, { key: "upload", href: "/catalog/upload", label: "Price lists", count: 0 }]
+    : [shop, basket, { key: "requests", href: "/catalog/requests", label: "My requests", count: 0 }];
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -29,12 +37,13 @@ export async function CatalogHeader({ user, active, intro, children }: { user: C
 }
 
 // The price of an item with its quantity prices, and the contract price when there is one.
-export function PriceCell({ o }: { o: Offer }) {
+// In the shop, employees see that a contract gives the price, not its number.
+export function PriceCell({ o, shop }: { o: Offer; shop?: boolean }) {
   const c = o.contract && [...o.contract.tiers].sort((a, b) => a.qty - b.qty);
   if (o.price === null && !c) return <span className="text-amber-700">{o.startsOn ? `From ${o.startsOn.split("-").reverse().join("/")}` : "No price"}</span>;
   return (
     <>
-      {c && <span className="block font-semibold tabular-nums text-slate-900">{unitPrice(c[0].price, o.currency!)} <span className="ml-1 rounded-full bg-green-50 px-2 py-0.5 text-xs font-medium text-green-700">Contract {o.contract!.number}</span></span>}
+      {c && <span className="block font-semibold tabular-nums text-slate-900">{unitPrice(c[0].price, o.currency!)} <span className="ml-1 rounded-full bg-green-50 px-2 py-0.5 text-xs font-medium text-green-700">{shop ? "Contract price" : `Contract ${o.contract!.number}`}</span></span>}
       {c && c[0].qty > 1 && <span className="block text-xs text-slate-500">contract price from {num(c[0].qty)} {o.unit}</span>}
       {o.price !== null && <span className={`block tabular-nums ${c ? "text-xs text-slate-500" : "font-semibold text-slate-900"}`}>{c ? "Price list: " : ""}{unitPrice(o.price, o.currency!)}</span>}
       {!c && o.breaks.map((b) => <span key={b.qty} className="block text-xs tabular-nums text-slate-500">from {num(b.qty)}: {unitPrice(b.price, o.currency!)}</span>)}

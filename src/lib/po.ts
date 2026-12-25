@@ -119,7 +119,7 @@ export const headerSchema = z.object({
   internalNotes: optText(2000),
 });
 
-const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+export const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
 export function lineTotals(lines: (LineInput & { taxRate: number })[]) {
   let net = 0, tax = 0;

@@ -7,11 +7,14 @@ import { plain } from "@/lib/spend-parse";
 import { partKey, priceAt, readUnit, unitPrice, type Offer, type Tier } from "@/lib/catalog-shared";
 import { lineTotals, nextPoNumber } from "@/lib/po";
 import { audit } from "@/lib/audit";
-import type { Prisma } from "@/generated/prisma/client";
+import type { Prisma, Supplier } from "@/generated/prisma/client";
 
 // The catalog is for the people who order: buyers and company admins.
 export const canUseCatalog = (u: CurrentUser) => moduleOn(u.tenant, "catalog") && hasPermission(u, "po.manage");
 export const catalogCompanies = (u: CurrentUser) => u.memberships.filter((m) => hasPermission(u, "po.manage", m.companyId)).map((m) => m.company).filter((c, i, all) => all.findIndex((x) => x.id === c.id) === i);
+// The shop is for everyone: employees send what they need to their manager, buyers and admins order themselves.
+export const canShop = (u: CurrentUser) => moduleOn(u.tenant, "catalog") && moduleOn(u.tenant, "purchase_orders") && u.memberships.length > 0;
+export const shopMembership = (u: CurrentUser) => (canUseCatalog(u) && u.memberships.find((m) => hasPermission(u, "po.manage", m.companyId))) || u.memberships[0];
 export const BUYABLE = ["ACTIVE", "DRAFT"] as const; // suppliers that can receive POs
 
 export const searchText = (i: { supplierPartNo: string; erpPartNo?: string | null; description: string; manufacturer?: string | null; manufacturerPartNo?: string | null }) =>
@@ -63,7 +66,7 @@ async function contractPrices(companyId: string, supplierIds: string[], keys: Se
 // Items with today's prices, in the order of the ids.
 export async function loadOffers(tenantId: string, companyId: string, ids: string[], day = today()): Promise<Offer[]> {
   if (!ids.length) return [];
-  const [items, prices] = await Promise.all([db.catalogItem.findMany({ where: { tenantId, id: { in: ids } }, include: { supplier: { select: { name: true } } } }), pricesOn(ids, day)]);
+  const [items, prices] = await Promise.all([db.catalogItem.findMany({ where: { tenantId, id: { in: ids } }, include: { supplier: { select: { name: true, isPreferred: true } } } }), pricesOn(ids, day)]);
   const none = items.filter((i) => !prices.has(i.id)).map((i) => i.id);
   const [contracts, later] = await Promise.all([
     contractPrices(companyId, [...new Set(items.map((i) => i.supplierId))], new Set(items.flatMap((i) => [i.partKey, i.erpKey].filter((x): x is string => !!x))), day),
@@ -76,7 +79,7 @@ export async function loadOffers(tenantId: string, companyId: string, ids: strin
     const fits = all.filter((x) => x.currency === currency && x.unit === readUnit(i.unit)), number = fits[0]?.number, other = all.find((x) => !fits.includes(x));
     const offer: Offer = {
       itemId: i.id, supplierId: i.supplierId, supplierName: i.supplier.name, supplierPartNo: i.supplierPartNo, erpPartNo: i.erpPartNo, description: i.description, unit: i.unit, categoryId: i.categoryId,
-      manufacturer: i.manufacturer, manufacturerPartNo: i.manufacturerPartNo, link: i.link, available: i.isAvailable,
+      manufacturer: i.manufacturer, manufacturerPartNo: i.manufacturerPartNo, link: i.link, imageUrl: i.imageUrl, preferred: i.isPreferred || i.supplier.isPreferred, available: i.isAvailable,
       currency, price: p ? Number(p.price) : null, breaks: p?.breaks ?? [], startsOn: isoDate(later.find((x) => x.itemId === i.id)?._min.validFrom) || null,
       validTo: isoDate(p?.validTo) || null, expired: !!p?.validTo && p.validTo < day,
       contract: number ? { number, tiers: fits.filter((x) => x.number === number).map((x) => ({ qty: x.qty, price: x.price })) } : null,
@@ -105,6 +108,7 @@ export async function basketOf(user: CurrentUser, companyId: string) {
   const rows = await db.catalogBasketItem.findMany({ where: { userId: user.id, item: { tenantId: user.tenantId } }, orderBy: { createdAt: "asc" } });
   const offers = new Map((await loadOffers(user.tenantId, companyId, rows.map((r) => r.itemId))).map((o) => [o.itemId, o]));
   const suppliers = new Map((await db.supplier.findMany({ where: { tenantId: user.tenantId, id: { in: [...new Set([...offers.values()].map((o) => o.supplierId))] } } })).map((s) => [s.id, s]));
+  const allowed: readonly string[] = canUseCatalog(user) ? BUYABLE : ["ACTIVE"];
   // One group is one PO: the same supplier and currency.
   const groups = new Map<string, { supplier: NonNullable<ReturnType<typeof suppliers.get>>; currency: string | null; blocked: string | null; lines: { id: string; qty: number; offer: Offer; price: ReturnType<typeof priceAt> }[] }>();
   for (const r of rows) {
@@ -116,48 +120,59 @@ export async function basketOf(user: CurrentUser, companyId: string) {
     groups.set(key, g);
   }
   for (const g of groups.values()) {
-    g.blocked = !(BUYABLE as readonly string[]).includes(g.supplier.status) ? `${g.supplier.name} is ${g.supplier.status.toLowerCase()} and cannot receive POs.`
+    g.blocked = !allowed.includes(g.supplier.status) ? `${g.supplier.name} is ${g.supplier.status.toLowerCase()} and cannot receive POs.`
       : g.lines.some((l) => !l.price) ? "Remove the items without a price first." : g.lines.length > 500 ? "A PO can have at most 500 lines. Remove some items first." : null;
   }
   return [...groups].map(([key, g]) => ({ key, ...g })).sort((a, b) => a.supplier.name.localeCompare(b.supplier.name));
 }
 
-// One draft PO per supplier and currency, with the same defaults as a PO made by hand.
+type DraftLine = { itemNo: string | null; supplierPartNo: string; description: string; uom: string; quantity: number; unitPrice: number; categoryId: string | null; catalogItemId: string | null; catalogPrice: number | null; catalogContract: string | null; dueDate?: Date | null };
+type Draft = { supplier: Supplier; currency: string; buyerId: string; departmentId: string | null; lines: DraftLine[]; shipTo?: string | null; requestId?: string; internalNotes?: string };
+
+// Makes draft POs from catalog items, with the same defaults as a PO made by hand.
+export async function draftPoMaker(tenantId: string, companyId: string) {
+  const company = await db.company.findFirstOrThrow({ where: { id: companyId, tenantId }, include: { termsTemplates: { where: { isActive: true } }, glAccounts: { where: { isActive: true } } } });
+  const categories = new Map((await db.category.findMany({ where: { tenantId, isActive: true } })).map((c) => [c.id, c]));
+  const terms = new Set((await db.paymentTerm.findMany({ where: { tenantId }, select: { id: true } })).map((x) => x.id));
+  return async (tx: Prisma.TransactionClient, d: Draft) => {
+    const s = d.supplier;
+    const { lines, net, tax, gross } = lineTotals(d.lines.map((l) => {
+      const cat = l.categoryId ? categories.get(l.categoryId) : undefined;
+      return { ...l, categoryId: cat?.id ?? null, taxRate: 0, glAccountId: (cat?.glCode && company.glAccounts.find((x) => x.code === cat.glCode)?.id) || null };
+    }));
+    const po = await tx.purchaseOrder.create({
+      data: {
+        tenantId, companyId, supplierId: s.id, number: await nextPoNumber(tx, companyId), buyerId: d.buyerId, createdById: d.buyerId, currencyCode: d.currency, orderDate: today(), shipTo: d.shipTo ?? company.defaultShipTo,
+        paymentTermId: s.paymentTermId && terms.has(s.paymentTermId) ? s.paymentTermId : null, incoterm: s.incoterm, incotermPlace: s.incotermPlace,
+        termsTemplateId: (company.termsTemplates.find((x) => x.id === s.termsTemplateId) ?? company.termsTemplates.find((x) => x.isDefault))?.id ?? null,
+        departmentId: d.departmentId, requestId: d.requestId, internalNotes: d.internalNotes, netTotal: net, taxTotal: tax, grossTotal: gross,
+        lines: { create: lines.map((l, i) => ({ ...l, lineNo: (i + 1) * 10 })) },
+      },
+      select: { id: true, number: true },
+    });
+    return { ...po, net };
+  };
+}
+
+// One draft PO per supplier and currency.
 export async function createDraftPos(user: CurrentUser, companyId: string, only: string | null) {
   const all = (await basketOf(user, companyId)).filter((g) => !only || g.key === only), t = user.tenantId;
   const ready = all.filter((g) => !g.blocked);
   if (!ready.length) return { error: all[0]?.blocked ?? "Your basket is empty." };
-  const company = await db.company.findFirstOrThrow({ where: { id: companyId, tenantId: t }, include: { termsTemplates: { where: { isActive: true } }, glAccounts: { where: { isActive: true } } } });
-  const categories = new Map((await db.category.findMany({ where: { tenantId: t, isActive: true } })).map((c) => [c.id, c]));
-  const terms = new Set((await db.paymentTerm.findMany({ where: { tenantId: t }, select: { id: true } })).map((x) => x.id));
+  const makePo = await draftPoMaker(t, companyId), departmentId = user.memberships.find((m) => m.companyId === companyId && m.departmentId)?.departmentId ?? null;
   const made: { id: string; number: string }[] = [];
   for (const g of ready) {
-    const { lines, net, tax, gross } = lineTotals(g.lines.map(({ offer: o, qty, price }) => {
-      const cat = o.categoryId ? categories.get(o.categoryId) : undefined;
-      return {
-        itemNo: o.erpPartNo, supplierPartNo: o.supplierPartNo, description: o.description, uom: o.unit, quantity: qty, unitPrice: price!.price, categoryId: cat?.id ?? null, taxRate: 0,
-        glAccountId: (cat?.glCode && company.glAccounts.find((x) => x.code === cat.glCode)?.id) || null, catalogItemId: o.itemId, catalogPrice: price!.price, catalogContract: price!.contract,
-      };
+    const lines = g.lines.map(({ offer: o, qty, price }) => ({
+      itemNo: o.erpPartNo, supplierPartNo: o.supplierPartNo, description: o.description, uom: o.unit, quantity: qty, unitPrice: price!.price, categoryId: o.categoryId, catalogItemId: o.itemId, catalogPrice: price!.price, catalogContract: price!.contract,
     }));
-    const s = g.supplier;
     const po = await db.$transaction(async (tx) => {
       // A second click finds the items already gone.
       const gone = await tx.catalogBasketItem.deleteMany({ where: { userId: user.id, id: { in: g.lines.map((l) => l.id) } } });
-      if (gone.count !== g.lines.length) return null;
-      return tx.purchaseOrder.create({
-        data: {
-          tenantId: t, companyId, supplierId: s.id, number: await nextPoNumber(tx, companyId), buyerId: user.id, createdById: user.id, currencyCode: g.currency!, orderDate: today(), shipTo: company.defaultShipTo,
-          paymentTermId: s.paymentTermId && terms.has(s.paymentTermId) ? s.paymentTermId : null, incoterm: s.incoterm, incotermPlace: s.incotermPlace,
-          termsTemplateId: (company.termsTemplates.find((x) => x.id === s.termsTemplateId) ?? company.termsTemplates.find((x) => x.isDefault))?.id ?? null,
-          departmentId: user.memberships.find((m) => m.companyId === companyId && m.departmentId)?.departmentId ?? null, netTotal: net, taxTotal: tax, grossTotal: gross,
-          lines: { create: lines.map((l, i) => ({ ...l, lineNo: (i + 1) * 10 })) },
-        },
-        select: { id: true, number: true },
-      });
+      return gone.count === g.lines.length ? makePo(tx, { supplier: g.supplier, currency: g.currency!, buyerId: user.id, departmentId, lines }) : null;
     });
     if (!po) continue;
     made.push(po);
-    await audit({ tenantId: t, userId: user.id, action: "po.created", entityType: "PurchaseOrder", entityId: po.id, details: { number: po.number, net, from: "catalog" } });
+    await audit({ tenantId: t, userId: user.id, action: "po.created", entityType: "PurchaseOrder", entityId: po.id, details: { number: po.number, net: po.net, from: "catalog" } });
   }
   return made.length ? { made } : { error: "These items were already ordered. Look under Purchase orders." };
 }

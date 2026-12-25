@@ -1,14 +1,15 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { BUYABLE, canUseCatalog, catalogCompanies, loadOffers } from "@/lib/catalog";
-import { priceAt, unitPrice, type Tier } from "@/lib/catalog-shared";
+import { BUYABLE, canShop, canUseCatalog, catalogCompanies, loadOffers } from "@/lib/catalog";
+import { priceAt, startQty, unitPrice, type Tier } from "@/lib/catalog-shared";
 import { getCategoryOptions } from "@/lib/suppliers";
 import { formatDate, isoDate, today } from "@/lib/dates";
 import { toCompanyCurrency } from "@/lib/po";
 import { SubmitButton } from "@/components/submit-button";
 import { AddToBasket } from "../add-to-basket";
+import { Picture } from "../picture";
 import { ItemForm, PriceForm } from "../item-form";
 import { switchItem } from "../actions";
 import { Notice, PriceCell, card, input, num, secondary } from "../ui";
@@ -17,8 +18,9 @@ const cellTh = "whitespace-nowrap py-2 pr-4 font-medium", td = "py-2 pr-4";
 
 export default async function ItemPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ msg?: string; qty?: string }> }) {
   const user = await requireUser();
-  if (!canUseCatalog(user)) return <p className="text-slate-600">The catalog is for buyers and company admins.</p>;
-  const { id } = await params, sp = await searchParams, t = user.tenantId, company = catalogCompanies(user)[0];
+  const { id } = await params;
+  if (!canUseCatalog(user)) redirect(canShop(user) ? `/catalog/shop/${id}` : "/dashboard");
+  const sp = await searchParams, t = user.tenantId, company = catalogCompanies(user)[0];
   const item = await db.catalogItem.findFirst({ where: { id, tenantId: t }, include: { supplier: true, category: true, prices: { orderBy: [{ validFrom: "desc" }, { createdAt: "desc" }], take: 100 } } });
   if (!item) notFound();
   const same = [...(item.erpKey ? [{ erpKey: item.erpKey }] : []), ...(item.mfrKey ? [{ mfrKey: item.mfrKey }] : [])];
@@ -28,7 +30,7 @@ export default async function ItemPage({ params, searchParams }: { params: Promi
     db.user.findMany({ where: { tenantId: t, id: { in: item.prices.flatMap((p) => p.createdById ?? []) } }, select: { id: true, name: true } }),
   ]);
   const [offer, ...others] = await loadOffers(t, company.id, [id, ...twins.map((x) => x.id)]);
-  const start = Math.max(offer.minQty ?? 0, offer.packSize ?? 0) || 1, qty = Number(sp.qty) > 0 && Number(sp.qty) <= 1e9 ? Number(sp.qty) : start;
+  const start = startQty(offer), qty = Number(sp.qty) > 0 && Number(sp.qty) <= 1e9 ? Number(sp.qty) : start;
   // Prices in different currencies are compared in the company currency.
   const compare = others.length ? (await Promise.all([offer, ...others].map(async (o) => {
     const p = priceAt(o, qty);
@@ -43,12 +45,14 @@ export default async function ItemPage({ params, searchParams }: { params: Promi
       <Link href="/catalog" className="text-sm text-blue-700 hover:underline">← Catalog</Link>
       <Notice msg={sp.msg} />
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
+        <Picture src={item.imageUrl} name={item.description} className="h-24 w-24" />
+        <div className="flex-1">
           <h1 className="text-2xl font-semibold text-slate-900">{item.description}</h1>
+          {offer.preferred && <p className="text-sm font-medium text-amber-800">★ Preferred{item.isPreferred ? "" : " (the supplier is preferred)"}</p>}
           <p className="text-sm text-slate-600"><Link href={`/suppliers/${item.supplierId}`} className="text-blue-700 hover:underline">{item.supplier.name}</Link> · {item.supplierPartNo}{item.erpPartNo && ` · ERP ${item.erpPartNo}`}</p>
           {!item.isAvailable && <p className="mt-1 text-sm font-medium text-amber-700">No longer available. Buyers do not find this item.</p>}
           {!buyable && <p className="mt-1 text-sm font-medium text-red-700">{item.supplier.name} is {item.supplier.status.toLowerCase()} and cannot receive POs.</p>}
-          {item.link && <a href={item.link} target="_blank" rel="noopener noreferrer" className="text-sm text-blue-700 hover:underline">Picture or product page ↗</a>}
+          {item.link && <a href={item.link} target="_blank" rel="noopener noreferrer" className="text-sm text-blue-700 hover:underline">Product page ↗</a>}
         </div>
         <form action={switchItem}><input type="hidden" name="id" value={id} /><input type="hidden" name="to" value={item.isAvailable ? "off" : "on"} /><SubmitButton className={secondary}>{item.isAvailable ? "Mark as not available" : "Make available again"}</SubmitButton></form>
       </div>
@@ -98,7 +102,7 @@ export default async function ItemPage({ params, searchParams }: { params: Promi
       <section className={card}>
         <h2 className="mb-3 font-semibold text-slate-900">Item details</h2>
         <ItemForm key={item.updatedAt.toISOString()} today={isoDate(today())} currencies={[]} categories={categories.map((c) => ({ value: c.id, label: `${c.code} ${c.name}` }))}
-          values={{ id, supplierPartNo: item.supplierPartNo, erpPartNo: s(item.erpPartNo), description: item.description, unit: item.unit, categoryId: s(item.categoryId), manufacturer: s(item.manufacturer), manufacturerPartNo: s(item.manufacturerPartNo), minQty: s(item.minQty), packSize: s(item.packSize), leadTimeDays: s(item.leadTimeDays), link: s(item.link) }} />
+          values={{ id, supplierPartNo: item.supplierPartNo, erpPartNo: s(item.erpPartNo), description: item.description, unit: item.unit, categoryId: s(item.categoryId), manufacturer: s(item.manufacturer), manufacturerPartNo: s(item.manufacturerPartNo), minQty: s(item.minQty), packSize: s(item.packSize), leadTimeDays: s(item.leadTimeDays), link: s(item.link), imageUrl: s(item.imageUrl), isPreferred: s(item.isPreferred) }} />
       </section>
     </div>
   );

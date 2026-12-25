@@ -30,7 +30,9 @@ export function ItemForm({ values, suppliers, categories, currencies, today }: {
         {field("minQty", "Minimum order quantity", { type: "number", min: 0, step: "any" })}
         {field("packSize", "Sold in packs of", { type: "number", min: 0, step: "any" })}
         {field("leadTimeDays", "Delivery time (days)", { type: "number", min: 1, max: 1000, step: 1 })}
-        {field("link", "Link to a picture or product page", { maxLength: 1000, placeholder: "https://" }, "sm:col-span-2")}
+        {field("link", "Link to the product page", { maxLength: 1000, placeholder: "https://" }, "sm:col-span-3")}
+        {field("imageUrl", "Web address of a picture", { maxLength: 1000, placeholder: "https://…/picture.jpg" }, "sm:col-span-3")}
+        <label className="flex items-center gap-2 text-sm text-slate-700 sm:col-span-3"><input type="checkbox" name="isPreferred" defaultChecked={values.isPreferred === "true"} className="h-4 w-4" /> ★ Preferred: employees see this item first</label>
       </div>
       {!values.id && <PriceFields currencies={currencies} currency={currency} setCurrency={setCurrency} today={today} />}
       <button disabled={pending} className={save}>{pending ? "Saving…" : values.id ? "Save changes" : "Add item"}</button>

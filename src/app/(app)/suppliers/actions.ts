@@ -197,6 +197,12 @@ export async function changeSupplierStatus(formData: FormData) {
     revalidatePath("/suppliers");
     redirect(`/suppliers?deleted=${encodeURIComponent(s.name)}`);
   }
+  if (op === "prefer" || op === "unprefer") {
+    await db.supplier.update({ where: { id }, data: { isPreferred: op === "prefer" } });
+    await audit({ tenantId: user.tenantId, userId: user.id, action: op === "prefer" ? "supplier.marked as preferred" : "supplier.no longer preferred", entityType: "Supplier", entityId: id, details: { name: s.name } });
+    revalidatePath("/suppliers"); revalidatePath("/catalog", "layout");
+    return back(`msg=${encodeURIComponent(op === "prefer" ? "Marked as preferred. In the catalog, employees see the products of this supplier first." : "The supplier is no longer marked as preferred.")}`);
+  }
   const status = ({ archive: "ARCHIVED", block: "BLOCKED", activate: "ACTIVE" } as const)[op as "archive" | "block" | "activate"];
   if (!status) return back("");
   await db.supplier.update({ where: { id }, data: { status } });

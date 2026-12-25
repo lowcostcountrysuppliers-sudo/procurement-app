@@ -1,17 +1,21 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { basketOf, canUseCatalog, catalogCompanies } from "@/lib/catalog";
+import { basketOf, canShop, canUseCatalog, catalogCompanies } from "@/lib/catalog";
 import { offerWarnings, unitPrice } from "@/lib/catalog-shared";
 import { formatMoney } from "@/lib/po";
 import { SubmitButton } from "@/components/submit-button";
 import { changeBasket } from "../actions";
+import { BasketForEmployee } from "./for-employee";
 import { CatalogHeader, Notice, card, input, primary, secondary } from "../ui";
 
-export default async function BasketPage({ searchParams }: { searchParams: Promise<{ company?: string; error?: string; made?: string }> }) {
+export default async function BasketPage({ searchParams }: { searchParams: Promise<{ company?: string; msg?: string; error?: string; made?: string }> }) {
   const user = await requireUser();
-  if (!canUseCatalog(user)) return <p className="text-slate-600">The catalog is for buyers and company admins.</p>;
-  const sp = await searchParams, companies = catalogCompanies(user), company = companies.find((c) => c.id === sp.company) ?? companies[0];
+  if (!canShop(user)) redirect("/dashboard");
+  const sp = await searchParams;
+  if (!canUseCatalog(user)) return <BasketForEmployee user={user} msg={sp.msg} />;
+  const companies = catalogCompanies(user), company = companies.find((c) => c.id === sp.company) ?? companies[0];
   const [groups, made] = await Promise.all([
     basketOf(user, company.id),
     sp.made ? db.purchaseOrder.findMany({ where: { tenantId: user.tenantId, createdById: user.id, id: { in: sp.made.split(",").slice(0, 50) } }, orderBy: { number: "asc" }, select: { id: true, number: true, supplier: { select: { name: true } } } }) : [],
@@ -20,7 +24,7 @@ export default async function BasketPage({ searchParams }: { searchParams: Promi
   return (
     <div className="max-w-5xl space-y-5">
       <CatalogHeader user={user} active="basket" intro="Each supplier gets its own draft purchase order." />
-      <Notice error={sp.error} />
+      <Notice msg={sp.msg} error={sp.error} />
       {made.length > 0 && (
         <div role="status" className="rounded-md bg-green-50 px-3 py-2 text-sm text-green-800">{made.length} draft POs were created. Open each one, add the delivery date and tax, and submit it:
           <ul className="mt-1">{made.map((p) => <li key={p.id}><Link href={`/purchase-orders/${p.id}`} className="font-medium underline">{p.number}</Link> {p.supplier.name}</li>)}</ul></div>
