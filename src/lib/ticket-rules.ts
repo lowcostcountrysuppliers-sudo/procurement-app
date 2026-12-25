@@ -89,6 +89,9 @@ export type Timed = { openedAt: Date; startedAt: Date | null; closedAt: Date | n
 export const tookMs = (t: Timed) => t.closedAt!.getTime() - t.openedAt.getTime();
 export const average = (list: Timed[]) => (list.length ? list.reduce((a, t) => a + tookMs(t), 0) / list.length : null);
 
+// Closed on or before the day it was needed.
+export const onTime = (t: Timed, zone: string) => dayOf(t.closedAt!, zone) <= t.neededBy;
+
 // What happened in a period, and what was waiting at its end (or now, when it is still running).
 export function figures<T extends Timed>(all: T[], p: { from: Date; to: Date }, zone: string, now = new Date()) {
   const start = startOf(p.from, zone), stop = startOf(p.to, zone), running = now < stop, end = running ? now : stop;
@@ -96,5 +99,5 @@ export function figures<T extends Timed>(all: T[], p: { from: Date; to: Date }, 
   const opened = all.filter((t) => t.openedAt >= start && t.openedAt < stop), closed = all.filter((t) => t.closedAt && t.closedAt >= start && t.closedAt < stop);
   const waiting = all.filter((t) => t.openedAt <= end && (!t.closedAt || t.closedAt >= end));
   const started = waiting.filter((t) => t.startedAt && t.startedAt <= end);
-  return { opened, closed, open: waiting.length - started.length, inProgress: started.length, waiting, late: waiting.filter((t) => t.neededBy < lastDay).length, average: average(closed), running, future: start > now };
+  return { opened, closed, open: waiting.length - started.length, inProgress: started.length, waiting, late: waiting.filter((t) => t.neededBy < lastDay).length, average: average(closed), onTime: closed.filter((t) => onTime(t, zone)).length, running, future: start > now };
 }
