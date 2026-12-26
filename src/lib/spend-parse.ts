@@ -8,7 +8,7 @@ export const spendCurrencyOf = (chosen: string | null, company: string) => chose
 export const FIELDS = [
   { key: "supplier", label: "Supplier", required: true },
   { key: "date", label: "Date", required: true },
-  { key: "amount", label: "Amount without VAT", required: true },
+  { key: "amount", label: "Amount without tax", required: true },
   { key: "currency", label: "Currency", required: true },
   { key: "supplierNumber", label: "Supplier number", required: false },
   { key: "country", label: "Supplier country", required: false },

@@ -63,7 +63,7 @@ export async function syncDelivered(poId: string) {
 
 const COUNTS = { notIn: ["DRAFT", "CANCELLED", "REJECTED"] } satisfies Prisma.EnumInvoiceStatusFilter;
 export async function poProgress(poId: string) {
-  const po = await db.purchaseOrder.findUniqueOrThrow({ where: { id: poId }, include: { lines: { orderBy: { lineNo: "asc" } }, company: { select: { invoiceSettings: true } } } });
+  const po = await db.purchaseOrder.findUniqueOrThrow({ where: { id: poId }, include: { lines: { orderBy: { lineNo: "asc" } }, company: { select: { invoiceSettings: true, countryCode: true } } } });
   const [arrived, receipts, invoices] = await Promise.all([
     arrivedOf(po.lines.map((l) => ({ ...l, poId }))),
     db.goodsReceipt.findMany({ where: { poId }, orderBy: [{ receivedOn: "asc" }, { createdAt: "asc" }], select: { id: true, number: true, receivedOn: true, cancelledAt: true } }),

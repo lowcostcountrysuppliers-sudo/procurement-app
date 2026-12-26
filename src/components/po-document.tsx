@@ -1,5 +1,6 @@
 import "server-only";
 import { db } from "@/lib/db";
+import { percent, taxIdName, usesSalesTax } from "@/lib/tax";
 import { ALL_COUNTRIES } from "@/lib/suppliers";
 import { formatDate, formatMoney, lineChanges, snapshotLine, type SnapshotLine } from "@/lib/po";
 
@@ -29,7 +30,7 @@ type Doc = NonNullable<Awaited<ReturnType<typeof loadPoDocument>>>;
 
 export function PoDocument({ doc }: { doc: Doc }) {
   const { po, previous, terms } = doc;
-  const c = po.company, s = po.supplier;
+  const c = po.company, s = po.supplier, usa = usesSalesTax(c.countryCode);
   const { marks, deleted } = lineChanges(po.lines.map(snapshotLine), previous);
   const totalWeight = po.lines.reduce((n, l) => n + Number(l.quantity) * Number(l.unitWeightKg ?? 0), 0);
   const addr = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join("\n");
@@ -56,14 +57,14 @@ export function PoDocument({ doc }: { doc: Doc }) {
           <h2 className="text-[10px] font-semibold uppercase text-slate-500">Supplier</h2>
           <p className="font-semibold">{s.name}</p>
           <p className="whitespace-pre-line">{addr(s.addressLine1, s.addressLine2, [s.postalCode, s.city].filter(Boolean).join(" "), countryName(s.countryCode))}</p>
-          <p className="mt-1">Supplier no.: {s.erpNumber || s.number}{s.vatNumber && ` · VAT ${s.vatNumber}`}</p>
+          <p className="mt-1">Supplier no.: {s.erpNumber || s.number}{s.vatNumber && ` · ${taxIdName(s.countryCode ?? "")} ${s.vatNumber}`}</p>
           {s.contacts[0] && <p>Attn: {s.contacts[0].name}{s.contacts[0].email && ` · ${s.contacts[0].email}`}</p>}
         </div>
         <div>
           <h2 className="text-[10px] font-semibold uppercase text-slate-500">Buyer</h2>
           <p className="font-semibold">{c.legalName || c.name}</p>
           <p className="whitespace-pre-line">{addr(c.addressLine1, c.addressLine2, [c.postalCode, c.city].filter(Boolean).join(" "), countryName(c.countryCode))}</p>
-          <p className="mt-1">{[c.vatNumber && `VAT ${c.vatNumber}`, c.companyRegNo && `Reg. ${c.companyRegNo}`].filter(Boolean).join(" · ")}</p>
+          <p className="mt-1">{[c.vatNumber && `${taxIdName(c.countryCode)} ${c.vatNumber}`, c.companyRegNo && `Reg. ${c.companyRegNo}`].filter(Boolean).join(" · ")}</p>
         </div>
       </section>
 
@@ -105,7 +106,7 @@ export function PoDocument({ doc }: { doc: Doc }) {
                 <p className="text-[11px] text-slate-600">
                   {[l.supplierPartNo && `Your part no.: ${l.supplierPartNo}`, l.drawingRefs && `Drawing: ${l.drawingRefs}`, l.material && `Material: ${l.material}`,
                     l.unitWeightKg != null && `Weight: ${Number(l.unitWeightKg)} kg/unit, ${(Number(l.unitWeightKg) * Number(l.quantity)).toLocaleString("en-GB")} kg total`,
-                    l.projectNo && `Project/SO: ${l.projectNo}`, l.category && `Category: ${l.category.code}`].filter(Boolean).join(" · ")}
+                    l.projectNo && `Project/SO: ${l.projectNo}`, l.category && `Category: ${l.category.code}`, usa && (Number(l.taxRate) ? `Sales tax ${percent(l.taxRate)}` : l.taxCodeId && "No sales tax")].filter(Boolean).join(" · ")}
                 </p>
               </td>
               <td className="whitespace-nowrap py-1.5 pr-2 text-right">{Number(l.quantity).toLocaleString("en-GB")} {l.uom}</td>
@@ -126,8 +127,8 @@ export function PoDocument({ doc }: { doc: Doc }) {
       {(marks.size > 0 || deleted.length > 0) && <p className="mt-1 text-[10px] text-slate-500">Changes since version {po.version - 1}: A = added, C = changed, D = deleted.</p>}
 
       <dl className="ml-auto mt-3 w-64 space-y-0.5">
-        <div className="flex justify-between"><dt>Net</dt><dd>{formatMoney(po.netTotal, po.currencyCode)}</dd></div>
-        <div className="flex justify-between"><dt>Tax</dt><dd>{formatMoney(po.taxTotal, po.currencyCode)}</dd></div>
+        <div className="flex justify-between"><dt>{usa ? "Without tax" : "Net"}</dt><dd>{formatMoney(po.netTotal, po.currencyCode)}</dd></div>
+        <div className="flex justify-between"><dt>{usa ? "Estimated sales tax" : "Tax"}</dt><dd>{formatMoney(po.taxTotal, po.currencyCode)}</dd></div>
         <div className="flex justify-between border-t border-slate-800 pt-0.5 font-bold"><dt>Total</dt><dd>{formatMoney(po.grossTotal, po.currencyCode)}</dd></div>
         {totalWeight > 0 && <div className="flex justify-between text-[11px] text-slate-600"><dt>Total weight</dt><dd>{totalWeight.toLocaleString("en-GB")} kg</dd></div>}
       </dl>

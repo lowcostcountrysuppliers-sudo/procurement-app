@@ -24,7 +24,7 @@ model Tenant {
   pricePerUser  Decimal?  @db.Decimal(10, 2) // per user per month
   priceCurrency String    @default("EUR") @db.Char(3)
   suspendedAt   DateTime? // set = nobody of this customer can sign in
-  modulesOff    String[]  @default(["xero"]) // keys from src/lib/modules.ts; Xero has few free places, so it starts switched off
+  modulesOff    String[]  @default(["xero", "quickbooks"]) // keys from src/lib/modules.ts; these start switched off, see STARTS_OFF there
   platformNotes String?
 
   companies         Company[]
@@ -48,12 +48,14 @@ model Tenant {
   invitation        CustomerInvitation?
 
   // Microsoft 365: the customer's directory, set when a company admin connects it
-  msTenantId     String?
-  msDomain       String? // shown in Settings, e.g. vega.com
-  msSignIn       Boolean        @default(true)
-  msPasswordsOff Boolean        @default(false) // only company admins may still use a password
-  teamsChannels  TeamsChannel[]
-  xeroLinks      XeroLink[]
+  msTenantId        String?
+  msDomain          String? // shown in Settings, e.g. vega.com
+  msSignIn          Boolean           @default(true)
+  msPasswordsOff    Boolean           @default(false) // only company admins may still use a password
+  teamsChannels     TeamsChannel[]
+  xeroLinks         XeroLink[]
+  quickbooksLinks   QuickbooksLink[]
+  deliveryAddresses DeliveryAddress[]
 
   // Vendor evaluation settings
   evalGreenFrom     Decimal @default(7.5) @db.Decimal(3, 1) // total score from which a supplier is green
@@ -201,6 +203,10 @@ model Company {
   xeroLink      XeroLink?
   xeroContacts  XeroContact[]
 
+  quickbooksLink    QuickbooksLink?
+  quickbooksVendors QuickbooksVendor[]
+  deliveryAddresses DeliveryAddress[]
+
   @@index([tenantId])
 }
 
@@ -341,6 +347,64 @@ model XeroContact {
   supplier Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
 
   @@id([companyId, supplierId])
+}
+
+model QuickbooksLink {
+  companyId      String    @id
+  tenantId       String
+  realmId        String // the id of the company in QuickBooks
+  orgName        String
+  currency       String    @db.Char(3)
+  multiCurrency  Boolean   @default(false)
+  accessToken    String? // both tokens are encrypted; no refresh token = disconnected
+  refreshToken   String?
+  accessUntil    DateTime?
+  connectedAt    DateTime  @default(now()) // only invoices that are ready after this are sent by themselves
+  brokenAt       DateTime? // QuickBooks no longer accepts the connection; an admin connects again
+  sendOn         Boolean   @default(true)
+  readPaid       Boolean   @default(true)
+  taxOwnLine     Boolean   @default(false) // sales tax: false = part of the cost of the lines, true = its own line
+  taxAccount     String? // for that line
+  accounts       Json      @default("{}") // chosen by an admin: GL account id to QuickBooks account id
+  defaultAccount String? // for lines without a GL account
+  lists          Json      @default("{}") // accounts of the QuickBooks company
+  listsAt        DateTime?
+  lookedAt       DateTime?
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([realmId])
+}
+
+// A vendor in QuickBooks has one currency, so a supplier can have several.
+model QuickbooksVendor {
+  companyId  String
+  supplierId String
+  currency   String @db.Char(3)
+  vendorId   String
+
+  company  Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  supplier Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+
+  @@id([companyId, supplierId, currency])
+}
+
+// Companies in the USA: the sales tax depends on where the goods go.
+model DeliveryAddress {
+  id        String  @id @default(cuid())
+  tenantId  String
+  companyId String
+  name      String
+  address   String
+  taxRate   Decimal @db.Decimal(6, 3)
+  isActive  Boolean @default(true)
+
+  tenant  Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  pos     PurchaseOrder[]
+
+  @@unique([companyId, name])
 }
 
 model Session {
@@ -607,6 +671,7 @@ model Supplier {
   catalogImports        CatalogImport[]
   savings               Saving[]
   xeroContacts          XeroContact[]
+  quickbooksVendors     QuickbooksVendor[]
 
   @@unique([tenantId, number])
   @@index([tenantId, name])
@@ -666,51 +731,52 @@ enum FreightBy {
 }
 
 model PurchaseOrder {
-  id              String     @id @default(cuid())
-  tenantId        String
-  companyId       String
-  number          String
-  version         Int        @default(1)
-  status          PoStatus   @default(DRAFT)
-  supplierId      String
-  currencyCode    String     @db.Char(3)
-  orderDate       DateTime   @db.Date
-  quoteNo         String?
-  quoteDate       DateTime?  @db.Date
-  ackDueDate      DateTime?  @db.Date
-  shipTo          String?
-  incoterm        String?
-  incotermPlace   String?
-  freightBy       FreightBy?
-  paymentTermId   String?
-  termsTemplateId String?
-  termsText       String? // copy of the T&C as sent, so later template edits do not change sent POs
-  buyerId         String
-  buyerPhone      String?
-  projectNo       String?
-  notes           String? // printed on the PO
-  internalNotes   String? // not printed
-  departmentId    String?
-  requestId       String? // the employee's catalog request this PO comes from
-  netTotal        Decimal    @default(0) @db.Decimal(18, 2)
-  taxTotal        Decimal    @default(0) @db.Decimal(18, 2)
-  grossTotal      Decimal    @default(0) @db.Decimal(18, 2)
-  createdById     String
-  submittedAt     DateTime?
-  approvedAt      DateTime?
-  approvedById    String?
-  autoApproved    Boolean    @default(false)
-  rejectedReason  String?
-  sentAt          DateTime?
-  ackToken        String?    @unique
-  ackAt           DateTime?
-  ackByName       String?
-  ackNote         String?
-  closedAt        DateTime?
-  closedAuto      Boolean    @default(false) // closed by the app: everything arrived and is paid
-  noMoreAt        DateTime? // "Nothing more will come": what is still open is not expected any more
-  createdAt       DateTime   @default(now())
-  updatedAt       DateTime   @updatedAt
+  id                String     @id @default(cuid())
+  tenantId          String
+  companyId         String
+  number            String
+  version           Int        @default(1)
+  status            PoStatus   @default(DRAFT)
+  supplierId        String
+  currencyCode      String     @db.Char(3)
+  orderDate         DateTime   @db.Date
+  quoteNo           String?
+  quoteDate         DateTime?  @db.Date
+  ackDueDate        DateTime?  @db.Date
+  shipTo            String?
+  deliveryAddressId String? // USA: gives the sales tax of the lines
+  incoterm          String?
+  incotermPlace     String?
+  freightBy         FreightBy?
+  paymentTermId     String?
+  termsTemplateId   String?
+  termsText         String? // copy of the T&C as sent, so later template edits do not change sent POs
+  buyerId           String
+  buyerPhone        String?
+  projectNo         String?
+  notes             String? // printed on the PO
+  internalNotes     String? // not printed
+  departmentId      String?
+  requestId         String? // the employee's catalog request this PO comes from
+  netTotal          Decimal    @default(0) @db.Decimal(18, 2)
+  taxTotal          Decimal    @default(0) @db.Decimal(18, 2)
+  grossTotal        Decimal    @default(0) @db.Decimal(18, 2)
+  createdById       String
+  submittedAt       DateTime?
+  approvedAt        DateTime?
+  approvedById      String?
+  autoApproved      Boolean    @default(false)
+  rejectedReason    String?
+  sentAt            DateTime?
+  ackToken          String?    @unique
+  ackAt             DateTime?
+  ackByName         String?
+  ackNote           String?
+  closedAt          DateTime?
+  closedAuto        Boolean    @default(false) // closed by the app: everything arrived and is paid
+  noMoreAt          DateTime? // "Nothing more will come": what is still open is not expected any more
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
 
   tenant        Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   company       Company                 @relation(fields: [companyId], references: [id])
@@ -726,6 +792,8 @@ model PurchaseOrder {
   department    Department?             @relation(fields: [departmentId], references: [id])
   reminders     DeliveryReminder[]
   request       PurchaseRequest?        @relation(fields: [requestId], references: [id], onDelete: SetNull)
+
+  deliveryAddress DeliveryAddress? @relation(fields: [deliveryAddressId], references: [id], onDelete: SetNull)
 
   receipts     GoodsReceipt[]
   invoiceLines InvoiceLine[]
@@ -2089,13 +2157,13 @@ model Invoice {
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
-  // The bill or credit note in Xero
-  xeroId    String?
-  xeroOrg   String? // the organisation it was sent to
-  xeroFound Boolean   @default(false) // somebody typed it in Xero; the app never deletes it there
-  xeroFor   DateTime? // checkedAt of the version that was sent; checked again = sent again
-  xeroAsked Boolean   @default(false) // send it even if it was ready before Xero was connected
-  xeroError String? // why it was not sent; nothing is tried again until somebody asks
+  // The bill or credit note in the accounting program (Xero or QuickBooks)
+  booksId    String?
+  booksOrg   String? // the organisation it was sent to; programOf() tells which program it is
+  booksFound Boolean   @default(false) // somebody typed it there; the app never deletes it
+  booksFor   DateTime? // checkedAt of the version that was sent; checked again = sent again
+  booksAsked Boolean   @default(false) // send it even if it was ready before the program was connected
+  booksError String? // why it was not sent; nothing is tried again until somebody asks
 
   tenant     Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   company    Company          @relation(fields: [companyId], references: [id])

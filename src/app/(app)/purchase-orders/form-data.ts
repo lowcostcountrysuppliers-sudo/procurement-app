@@ -5,14 +5,15 @@ import { hasPermission, type CurrentUser } from "@/lib/auth";
 import { INCOTERMS, getCategoryOptions, getPaymentTermOptions } from "@/lib/suppliers";
 import { redSupplierWarnings } from "@/lib/evaluations";
 import { canUseCatalog } from "@/lib/catalog";
+import { shipToOf, usesSalesTax } from "@/lib/tax";
 import type { PoFormData } from "./po-form";
 
-export async function poFormData(user: CurrentUser, keep: { paymentTermId?: string | null; glAccountIds?: string[]; costCentreIds?: string[] } = {}): Promise<Omit<PoFormData, "header" | "lines">> {
+export async function poFormData(user: CurrentUser, keep: { paymentTermId?: string | null; glAccountIds?: string[]; costCentreIds?: string[]; deliveryAddressId?: string | null } = {}): Promise<Omit<PoFormData, "header" | "lines">> {
   const companyIds = [...new Set(user.memberships.filter((m) => hasPermission(user, "po.manage", m.companyId)).map((m) => m.companyId))];
   await ensureDefaultDepartments(user.tenantId, companyIds);
   const codes = (ids: string[] = []) => ({ where: { companyId: { in: companyIds }, OR: [{ isActive: true }, { id: { in: ids } }] }, orderBy: { code: "asc" as const } });
   const [companies, suppliers, currencies, terms, tcs, cats, departments, glAccounts, costCentres] = await Promise.all([
-    db.company.findMany({ where: { id: { in: companyIds } }, include: { taxCodes: { where: { isActive: true }, orderBy: { ratePercent: "desc" } } }, orderBy: { name: "asc" } }),
+    db.company.findMany({ where: { id: { in: companyIds } }, include: { deliveryAddresses: { where: { OR: [{ isActive: true }, { id: keep.deliveryAddressId ?? "" }] }, orderBy: { name: "asc" } }, taxCodes: { where: { isActive: true }, orderBy: { ratePercent: "desc" } } }, orderBy: { name: "asc" } }),
     db.supplier.findMany({ where: { tenantId: user.tenantId, status: { in: ["ACTIVE", "DRAFT"] } }, orderBy: { name: "asc" } }),
     db.currency.findMany({ orderBy: { code: "asc" } }),
     getPaymentTermOptions(user.tenantId, keep.paymentTermId),
@@ -25,7 +26,7 @@ export async function poFormData(user: CurrentUser, keep: { paymentTermId?: stri
   const warnings = await redSupplierWarnings(user);
   return {
     companies: companies.map((c) => ({
-      id: c.id, name: c.name, currencyCode: c.currencyCode, defaultShipTo: c.defaultShipTo ?? "", glRequired: c.glRequired, costCentreRequired: c.costCentreRequired,
+      id: c.id, name: c.name, currencyCode: c.currencyCode, defaultShipTo: c.defaultShipTo ?? "", addresses: usesSalesTax(c.countryCode) ? c.deliveryAddresses.map((a) => ({ id: a.id, name: a.name, text: shipToOf(a), rate: Number(a.taxRate) })) : null, glRequired: c.glRequired, costCentreRequired: c.costCentreRequired,
       // Reverse charge: the buyer accounts for the tax, so nothing is added to the supplier's total.
       taxCodes: c.taxCodes.map((t) => t.kind === "REVERSE_CHARGE"
         ? { id: t.id, label: `${t.name} (reverse charge, 0% on PO)`, rate: 0 }

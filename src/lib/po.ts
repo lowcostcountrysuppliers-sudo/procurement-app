@@ -106,6 +106,7 @@ export const headerSchema = z.object({
   quoteDate: optDate,
   ackDueDate: optDate,
   shipTo: optText(500),
+  deliveryAddressId: optText(40),
   incoterm: optText(3),
   incotermPlace: optText(100),
   freightBy: z.enum(["SUPPLIER", "BUYER", ""]).transform((v) => (v === "" ? null : v)).optional(),

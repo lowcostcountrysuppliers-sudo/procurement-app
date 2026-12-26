@@ -57,6 +57,7 @@ Copy only what is printed. When a field is not there or cannot be read, use null
 - Dates are usually day first in Europe and Türkiye, month first in the USA. Use the country of the supplier to decide. Today is ${day}.
 - Amounts of a credit note are positive numbers here, whatever sign is printed.
 - Turkish invoices: KDV is VAT, "Mal Hizmet Toplam Tutarı" is the net amount, "Ödenecek Tutar" is the total to pay.
+- Invoices from the USA: sales tax counts as VAT here. When it is split into state, county and city tax, give the sum as vat. Tax is never a line.
 - Leave the currency null when neither a sign nor a code shows it. ${company} uses ${currency}, but that does not prove anything about the invoice.
 - Copy the lines of all pages, in the printed order.
 - List every field you are not certain about under unsure.

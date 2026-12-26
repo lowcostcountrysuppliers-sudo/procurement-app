@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
-import { SWITCHES } from "@/lib/modules";
+import { STARTS_OFF, SWITCHES } from "@/lib/modules";
 import { inviteCustomer } from "./actions";
 
 const input = "mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 text-sm";
@@ -18,11 +18,11 @@ export function InviteForm({ lengths }: { lengths: readonly number[] }) {
       </div>
       <fieldset>
         <legend className="font-semibold text-slate-900">Modules in the trial</legend>
-        <p className="mt-1 text-xs text-slate-500">Supplier Master is always included. Xero has only a few free places, so it starts switched off. You can change this later on the customer&apos;s page.</p>
+        <p className="mt-1 text-xs text-slate-500">Supplier Master is always included. Xero and QuickBooks start switched off. You can change this later on the customer&apos;s page.</p>
         <div className="mt-2 grid gap-2 sm:grid-cols-2">
           {SWITCHES.map((m) => (
             <label key={m.key} className="flex items-start gap-3 rounded-lg border border-slate-200 p-3">
-              <input type="checkbox" name={`module_${m.key}`} defaultChecked={v ? !v.off.includes(m.key) : m.key !== "xero"} className="mt-0.5 h-4 w-4" />
+              <input type="checkbox" name={`module_${m.key}`} defaultChecked={v ? !v.off.includes(m.key) : !STARTS_OFF.includes(m.key)} className="mt-0.5 h-4 w-4" />
               <span><span className="font-medium text-slate-900">{m.name}</span><span className="block text-xs text-slate-500">{m.text}</span></span>
             </label>
           ))}

@@ -52,7 +52,7 @@ export default async function SpendPage({ searchParams }: { searchParams: Promis
   ];
   return (
     <div className="max-w-7xl space-y-5">
-      <SpendHeader active="overview" s={s} path="/spend" manage={manage} filter={f} toSort={unsortedCount(s)} intro={`All purchases without VAT, in ${c}: your sent POs${manage ? " and the files you uploaded" : " and uploaded files"}.`}>
+      <SpendHeader active="overview" s={s} path="/spend" manage={manage} filter={f} toSort={unsortedCount(s)} intro={`All purchases without tax, in ${c}: your sent POs${manage ? " and the files you uploaded" : " and uploaded files"}.`}>
         <a href={`/spend/export${query()}`} className={secondary}>Export Excel</a>
         {manage && <Link href="/spend/upload" className={primary}>Upload purchases</Link>}
       </SpendHeader>

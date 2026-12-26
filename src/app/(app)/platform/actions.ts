@@ -8,6 +8,7 @@ import { audit } from "@/lib/audit";
 import { emailEnabled, nameCase, sendMail } from "@/lib/email";
 import { hashCode, newCode } from "@/lib/contract-sign";
 import { SWITCHES } from "@/lib/modules";
+import { disconnectQuickbooks } from "@/lib/quickbooks";
 import { disconnectXero } from "@/lib/xero";
 import { requirePlatformAdmin, requirePlatformOwner } from "@/lib/platform";
 import { addMonths, platformEmails, today } from "@/lib/subscription";
@@ -78,6 +79,7 @@ export async function saveCustomer(fd: FormData) {
   await db.tenant.update({ where: { id }, data });
   // Without this the connection would keep one of the few places. The choices of the customer stay saved.
   if (modulesOff.includes("xero")) for (const l of await db.xeroLink.findMany({ where: { tenantId: id, connectionId: { not: null } } })) await disconnectXero(l.companyId);
+  if (modulesOff.includes("quickbooks")) for (const l of await db.quickbooksLink.findMany({ where: { tenantId: id, refreshToken: { not: null } } })) await disconnectQuickbooks(l.companyId);
   if (changes.length) await audit({ tenantId: id, userId: admin.id, action: "platform.customer_updated", entityType: "Tenant", entityId: id, details: { changes } as never });
   revalidatePath("/platform", "layout");
   to(page, { msg: "Saved." });

@@ -3,6 +3,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import { db } from "@/lib/db";
+import { usesSalesTax } from "@/lib/tax";
 import { expenseSettings } from "@/lib/expenses";
 import { cents, sum } from "@/lib/expense-rules";
 import { CURRENCIES } from "@/lib/reference-data";
@@ -99,7 +100,7 @@ export function toFields(r: Reading, types: { id: string; name: string }[], taxC
 
 // Runs after the upload. Never overwrites something the person already typed.
 export async function readReceipt(expenseId: string) {
-  const e = await db.expense.findUnique({ where: { id: expenseId }, include: { file: true, company: { select: { currencyCode: true } } } });
+  const e = await db.expense.findUnique({ where: { id: expenseId }, include: { file: true, company: { select: { currencyCode: true, countryCode: true } } } });
   if (!e?.file || e.reading !== "READING") return;
   const failed = () => db.expense.updateMany({ where: { id: expenseId, reading: "READING" }, data: { reading: "FAILED" } });
   try {
@@ -111,6 +112,7 @@ export async function readReceipt(expenseId: string) {
     if (!reading?.is_receipt || (!reading.merchant && !reading.total && !reading.date)) return void (await failed());
     // A receipt that was scanned sideways or upside down is shown upright.
     const turned = TURN[reading.letters_point] ? await turnReceipt(e.file, TURN[reading.letters_point]) : null;
+    if (usesSalesTax(e.company.countryCode)) Object.assign(reading, { vat: [], vat_total: null, vat_rates: [], net: null, other_tax: null, unsure: reading.unsure.filter((x) => x !== "vat") }); // part of the cost
     const { fields: f, unsure } = toFields(reading, types, taxCodes);
     // The same shop as last time is most likely the same type of expense.
     if (!f.typeId && f.merchant) {

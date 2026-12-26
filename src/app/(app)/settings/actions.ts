@@ -3,9 +3,11 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { CURRENCIES } from "@/lib/reference-data";
+import { CURRENCIES, DEFAULT_TAX_CODES } from "@/lib/reference-data";
 import { requireUser, hasPermission, hashPassword } from "@/lib/auth";
+import { adminCompanies } from "@/lib/books-access";
 import { db } from "@/lib/db";
+import { shipToOf, usesSalesTax } from "@/lib/tax";
 import { isPlatformAdmin } from "@/lib/platform";
 import { seatError } from "@/lib/subscription";
 import { audit } from "@/lib/audit";
@@ -110,7 +112,7 @@ export async function saveCompany(formData: FormData) {
   const id = String(formData.get("id") ?? "");
   const path = `/settings/company?company=${id}`;
   if (!user.memberships.some((m) => m.companyId === id)) return back("/settings/company", { error: "Company not found." });
-  const raw = Object.fromEntries(Object.keys(companySchema.shape).map((k) => [k, String(formData.get(k) ?? "")]));
+  const raw = Object.fromEntries(Object.keys(companySchema.shape).map((k) => [k, String(formData.get(k) ?? "").replace(/\r\n/g, "\n")]));
   const parsed = companySchema.safeParse(raw);
   if (!parsed.success) return redirect(`${path}&error=${encodeURIComponent(parsed.error.issues[0].message)}`);
   const data: Record<string, unknown> = Object.fromEntries(
@@ -190,6 +192,38 @@ export async function saveTaxCode(formData: FormData) {
   await audit({ tenantId: user.tenantId, userId: user.id, action: id ? "tax_code.updated" : "tax_code.created", entityType: "TaxCode", details: { ...parsed.data, isActive } });
   revalidatePath(path);
   back(path, { saved: parsed.data.code });
+}
+
+const addressSchema = z.object({
+  name: z.string().trim().min(2, "Give the address a short name, for example Austin plant").max(80),
+  address: z.string().trim().min(5, "Enter the full address").max(400),
+  taxRate: z.string().trim().transform((v) => Number(v.replace(",", ".").replace(/\s*%$/, "") || NaN)).refine((v) => v >= 0 && v <= 25, "Enter the sales tax as a number from 0 to 25, for example 8.25"),
+});
+
+export async function saveDeliveryAddress(formData: FormData) {
+  const user = await requireAdmin(), companyId = String(formData.get("companyId") ?? ""), id = String(formData.get("id") ?? ""), path = "/settings/sales-tax";
+  const company = adminCompanies(user).find((c) => c.id === companyId);
+  if (!company || !usesSalesTax(company.countryCode)) return back(path, { error: "Company not found." });
+  const parsed = addressSchema.safeParse(Object.fromEntries(["name", "address", "taxRate"].map((k) => [k, String(formData.get(k) ?? "").replace(/\r\n/g, "\n")])));
+  if (!parsed.success) return back(path, { error: parsed.error.issues[0].message });
+  const data = { ...parsed.data, taxRate: Math.round(parsed.data.taxRate * 1000) / 1000, isActive: !id || formData.get("isActive") === "on" };
+  const old = id ? await db.deliveryAddress.findFirst({ where: { id, companyId } }) : null;
+  if (id && !old) return back(path, { error: "Address not found." });
+  try {
+    if (old) await db.deliveryAddress.update({ where: { id }, data }); else await db.deliveryAddress.create({ data: { ...data, tenantId: user.tenantId, companyId } });
+  } catch (e) {
+    if (isUniqueError(e)) return back(path, { error: `There is already an address with the name "${data.name}".` });
+    throw e;
+  }
+  // The usual address is the one under Company details, so that every place in the app uses the same.
+  const was = old && company.defaultShipTo === shipToOf(old);
+  const usual = formData.get("usual") === "on" && data.isActive;
+  if (usual || was) await db.company.update({ where: { id: companyId }, data: { defaultShipTo: usual ? shipToOf(data) : null } });
+  // Every company in the USA needs this choice for lines without tax.
+  await db.taxCode.createMany({ data: DEFAULT_TAX_CODES.US.map((t) => ({ ...t, tenantId: user.tenantId, companyId })), skipDuplicates: true });
+  await audit({ tenantId: user.tenantId, userId: user.id, action: old ? "delivery_address.updated" : "delivery_address.created", entityType: "Company", entityId: companyId, details: { name: data.name, taxRate: data.taxRate, isActive: data.isActive } });
+  revalidatePath(path);
+  back(path, { saved: data.name });
 }
 
 const newUserSchema = z.object({

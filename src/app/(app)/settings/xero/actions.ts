@@ -4,14 +4,16 @@ import { after } from "next/server";
 import { redirect } from "next/navigation";
 import { audit } from "@/lib/audit";
 import { requireUser } from "@/lib/auth";
+import { adminCompanies, booksOn } from "@/lib/books-access";
+import { BooksError } from "@/lib/books";
+import { syncBooks } from "@/lib/books-sync";
 import { db } from "@/lib/db";
-import { connected, disconnectXero, listsOf, readLists, XeroError } from "@/lib/xero";
-import { adminCompanies, xeroOn } from "@/lib/xero-access";
-import { rateKeys, syncXero, taxFor } from "@/lib/xero-sync";
+import { connected, disconnectXero, listsOf, readLists } from "@/lib/xero";
+import { rateKeys, taxFor } from "@/lib/xero-sync";
 
 export async function xeroSettings(fd: FormData) {
   const user = await requireUser(), companyId = String(fd.get("companyId") ?? ""), op = String(fd.get("op") ?? "save");
-  if (!xeroOn(user) || !adminCompanies(user).some((c) => c.id === companyId)) redirect("/dashboard");
+  if (!booksOn(user, "xero") || !adminCompanies(user).some((c) => c.id === companyId)) redirect("/dashboard");
   const back = (p: Record<string, string>): never => redirect(`/settings/xero?${new URLSearchParams({ company: companyId, ...p })}`);
   const log = (action: string, details = {}) => audit({ tenantId: user.tenantId, userId: user.id, action: `xero.${action}`, entityType: "Company", entityId: companyId, details });
   const link = await db.xeroLink.findUnique({ where: { companyId } });
@@ -24,10 +26,10 @@ export async function xeroSettings(fd: FormData) {
   }
   if (op === "copy" || op === "read") {
     try { await readLists(companyId); } catch (e) {
-      if (!(e instanceof XeroError)) throw e;
+      if (!(e instanceof BooksError)) throw e;
       return back({ error: e.kind === "broken" ? "Xero no longer accepts the connection. Please connect it again." : "Xero does not answer right now. Please try again in a few minutes." });
     }
-    if (op === "read") return back({ msg: "The accounts and VAT rates are up to date." });
+    if (op === "read") return back({ msg: "The accounts and tax rates are up to date." });
     const lists = listsOf(await db.xeroLink.findUniqueOrThrow({ where: { companyId } }));
     // Only accounts for costs; what is already here stays as it is.
     const { count } = await db.glAccount.createMany({ data: (lists.accounts ?? []).filter((a) => a.kind === "EXPENSE").map((a) => ({ tenantId: user.tenantId, companyId, code: a.code, name: a.name.slice(0, 200) })), skipDuplicates: true });
@@ -45,8 +47,8 @@ export async function xeroSettings(fd: FormData) {
   // Switched on again: only invoices from now on, as after connecting.
   await db.xeroLink.update({ where: { companyId }, data: { ...data, ...(data.sendOn && !link.sendOn ? { connectedAt: new Date() } : {}) } });
   // A missing account may have been the reason why something was not sent.
-  await db.invoice.updateMany({ where: { companyId, xeroId: null, xeroError: { not: null } }, data: { xeroError: null, xeroAsked: true } });
+  await db.invoice.updateMany({ where: { companyId, booksId: null, booksError: { not: null } }, data: { booksError: null, booksAsked: true } });
   await log("settings", { sendOn: data.sendOn, asDraft: data.asDraft, readPaid: data.readPaid });
-  after(() => syncXero(companyId));
+  after(() => syncBooks(companyId));
   back({ saved: "your choices" });
 }

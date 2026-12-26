@@ -16,12 +16,12 @@ const field = "mt-1 block w-full rounded-md border border-slate-300 bg-white px-
 const money = (v: number, currency: string) => new Intl.NumberFormat("en-GB", { style: "currency", currency }).format(v);
 const cents = (v: number) => Math.round((v + Number.EPSILON) * 100) / 100;
 
-export function EmployeeBasket({ lines, rates, currency, limit, approver, first, values, today }: {
+export function EmployeeBasket({ lines, rates, currency, limit, approver, first, values, today, addresses }: {
   lines: Line[]; rates: Record<string, number>; currency: string; limit: number;
-  approver: { name: string; admin: boolean }; first: string; values: { purpose: string; neededBy: string; shipTo: string }; today: string;
+  approver: { name: string; admin: boolean }; first: string; values: { purpose: string; neededBy: string; shipTo: string }; today: string; addresses: { name: string; text: string }[];
 }) {
   const { state, onSubmit, pending } = useFormAction(sendRequest, {}), [removing, run] = useTransition();
-  const [typed, setTyped] = useState<Record<string, string>>({});
+  const [shipTo, setShipTo] = useState(values.shipTo.replace(/\r\n/g, "\n")), [typed, setTyped] = useState<Record<string, string>>({});
   const rows = lines.map((l) => { const text = typed[l.id] ?? String(l.qty), qty = Number(text) > 0 ? Number(text) : 0, p = qty ? priceAt(l.offer, qty) : null; return { ...l, text, qty, p, sum: p ? cents(p.price * qty) : null }; });
   // Totals per currency, and one total in the company's currency for the limit.
   const totals = new Map<string, number>();
@@ -56,7 +56,8 @@ export function EmployeeBasket({ lines, rates, currency, limit, approver, first,
         <h2 className="text-base font-semibold text-slate-900">Send your request</h2>
         <label className="block">What is it for?<textarea name="purpose" required rows={2} maxLength={200} defaultValue={values.purpose} placeholder="For example: safety equipment for the new team" className={field} /></label>
         <label className="block">Needed by (optional)<DateInput name="neededBy" min={today} defaultValue={values.neededBy} className={field} /></label>
-        <label className="block">Deliver to<textarea name="shipTo" rows={3} maxLength={500} defaultValue={values.shipTo} className={field} /></label>
+        {addresses.length > 0 && <label className="block">Deliver to<select value={addresses.find((a) => a.text === shipTo)?.text ?? ""} onChange={(e) => setShipTo(e.target.value)} className={field}><option value="">Another address</option>{addresses.map((a) => <option key={a.name} value={a.text}>{a.name}</option>)}</select></label>}
+        <label className="block">{addresses.length > 0 ? "Address" : "Deliver to"}<textarea name="shipTo" rows={3} maxLength={500} value={shipTo} onChange={(e) => setShipTo(e.target.value)} className={field} /></label>
         <p className="rounded-xl bg-blue-50 p-3 font-normal leading-relaxed text-blue-900">
           {direct ? <>This is a small request (up to {money(limit, currency)}), so it goes <b>straight to the buyer</b>. No approval is needed.</>
             : approver.admin ? <>You have no manager in the app yet, so it goes to <b>{approver.name}</b>. After the approval, the buyer orders it.</>

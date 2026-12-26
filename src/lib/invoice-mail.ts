@@ -1,4 +1,5 @@
 import "server-only";
+import { taxWord } from "@/lib/tax";
 import { db } from "@/lib/db";
 import { activeDeciders } from "@/lib/approvals";
 import { APP_URL, nameCase, sendMail } from "@/lib/email";
@@ -55,7 +56,7 @@ export async function emailInvoiceApprovers(id: string) {
   const why = i.withoutPo ? "It has no purchase order, so please confirm that it is right." : "The buyer accepted a difference that is larger than a buyer may accept alone.";
   await Promise.all(users.map((u) => sendMail({
     to: u.email, subject: `Approval needed: ${i.supplier?.name}, invoice ${i.number}, ${formatMoney(i.total, i.currencyCode)}`,
-    lines: [`Hello ${nameCase(u.name)},`, `The ${name(i)} waits for your approval: ${formatMoney(i.total, i.currencyCode)} with VAT${i.dueOn ? `, pay by ${formatDate(i.dueOn)}` : ""}.`, why],
+    lines: [`Hello ${nameCase(u.name)},`, `The ${name(i)} waits for your approval: ${formatMoney(i.total, i.currencyCode)} with ${taxWord(i.company.countryCode)}${i.dueOn ? `, pay by ${formatDate(i.dueOn)}` : ""}.`, why],
     button: { label: "Open the invoice", url: link(id) }, closing: closing(i),
   })));
 }
@@ -93,7 +94,7 @@ export async function emailCreditRequest(id: string, by: { name: string; email: 
     lines: [
       `Dear ${contact ? nameCase(contact) : "Sir or Madam"},`, `We checked your invoice ${i.number}${i.invoiceDate ? ` of ${formatDate(i.invoiceDate)}` : ""} for our order ${poNumbers(i).join(", ")}. These lines do not match:`,
       rejected.map(({ g, c }) => `${g.first.description}: ${whyText(c, i.currencyCode) || "we cannot accept this line"}. Too much: ${formatMoney(creditWanted(c), i.currencyCode)}`).join("\n"),
-      ...(message ? [message] : []), `Please send us a credit note for ${formatMoney(total, i.currencyCode)} without VAT. We pay the invoice when we have it.`, "If you see this differently, please reply to this email.",
+      ...(message ? [message] : []), `Please send us a credit note for ${formatMoney(total, i.currencyCode)} without ${taxWord(i.company.countryCode)}. We pay the invoice when we have it.`, "If you see this differently, please reply to this email.",
     ],
     replyTo: by.email, fromName: `${nameCase(by.name)} (${i.company.name})`, closing: `${nameCase(by.name)}\n${i.company.name}`,
   });

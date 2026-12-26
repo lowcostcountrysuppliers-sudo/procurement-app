@@ -16,7 +16,10 @@ export const MODULES = [
 export const INTEGRATIONS = [
   { key: "microsoft", name: "Microsoft 365", text: "Sign in with the work account, notices in Teams" },
   { key: "xero", name: "Xero", text: "Checked invoices go to Xero, paid ones come back. Needs Goods receipt and invoices" },
+  { key: "quickbooks", name: "QuickBooks", text: "For companies in the USA: checked invoices go to QuickBooks, paid ones come back. Needs Goods receipt and invoices" },
 ] as const;
+// Off for a new customer until the owner switches them on: Xero has few free places, and Intuit must first allow QuickBooks for real customers.
+export const STARTS_OFF: string[] = ["xero", "quickbooks"];
 export const SWITCHES = [...MODULES, ...INTEGRATIONS];
 export type ModuleKey = (typeof SWITCHES)[number]["key"];
 

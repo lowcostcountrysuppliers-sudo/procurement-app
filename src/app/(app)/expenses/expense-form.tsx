@@ -16,7 +16,7 @@ const input = "mt-1 block w-full rounded-md border bg-white px-3 py-2 text-sm";
 const num = (v: string) => Number(v.replace(",", ".")) || 0;
 
 export function ExpenseForm({ action, value, types, currencies, currency, taxCodes, costCentres, trips, cards, rate, unit, hasReceipt, hasNext, children }: {
-  action: (prev: FormState, fd: FormData) => Promise<FormState>; value: ExpenseValue; types: Type[]; currencies: Opt[]; currency: string; taxCodes: { id: string; label: string; rate: number }[];
+  action: (prev: FormState, fd: FormData) => Promise<FormState>; value: ExpenseValue; types: Type[]; currencies: Opt[]; currency: string; taxCodes: { id: string; label: string; rate: number }[] | null;
   costCentres: Opt[]; trips: Opt[]; cards: boolean; rate: number; unit: string; hasReceipt: boolean; hasNext: boolean; children?: React.ReactNode;
 }) {
   const { state, onSubmit, pending } = useFormAction(action, {} as FormState);
@@ -28,7 +28,7 @@ export function ExpenseForm({ action, value, types, currencies, currency, taxCod
   const look = (k: string) => `${input} ${unsure.has(k) ? "border-amber-400 bg-amber-50" : "border-slate-300"}`;
   const hint = (k: string) => unsure.has(k) && <span className="mt-1 block text-xs text-amber-800">Not sure, please check</span>;
   const setVat = (i: number, p: Partial<{ code: string; amount: string }>) => { setV((x) => ({ ...x, vat: x.vat.map((l, j) => (j === i ? { ...l, ...p } : l)) })); setUnsure((u) => { const n = new Set(u); n.delete("vat"); return n; }); };
-  const rateOf = (code: string) => (code.startsWith("r:") ? Number(code.slice(2)) : taxCodes.find((t) => t.id === code)?.rate ?? 0);
+  const rateOf = (code: string) => (code.startsWith("r:") ? Number(code.slice(2)) : (taxCodes ?? []).find((t) => t.id === code)?.rate ?? 0);
   const vat = v.vat.filter((l) => l.code && num(l.amount)).map((l) => ({ rate: rateOf(l.code), amount: num(l.amount), taxCodeId: l.code.startsWith("r:") ? null : l.code }));
   const vatSum = cents(vat.reduce((s, l) => s + l.amount, 0)), own = num(v.amount) - num(v.privateAmount);
   // The limit is in company currency, so the live hint only appears for receipts in that currency.
@@ -72,7 +72,7 @@ export function ExpenseForm({ action, value, types, currencies, currency, taxCod
         )}
       </div>
 
-      {!car && (
+      {!car && taxCodes && (
         <fieldset className={`rounded-lg border p-3 ${unsure.has("vat") ? "border-amber-400 bg-amber-50" : "border-slate-200"}`}>
           <legend className="px-1 font-medium text-slate-700">VAT on the receipt</legend>
           {v.vat.map((l, i) => (

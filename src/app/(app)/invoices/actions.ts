@@ -14,25 +14,26 @@ import { emailCreditRequest, emailDifference, emailInvoiceApprovers, emailInvoic
 import { amountAt, APPROVAL_CHOICES, cents, creditWanted, numberKey, type Decision } from "@/lib/invoice-match";
 import { approvalSteps, canDecideLine, checkOf, doubleOf, groupsOf, INVOICE_INCLUDE, invoiceAccess, invoiceSettings, invoicesOn, invoiceWhere, log, markPaid, openInvoicesOf, recheck, rulesFor, type InvoiceRow } from "@/lib/invoices";
 import { formatMoney, round2 } from "@/lib/po";
+import { taxWord } from "@/lib/tax";
 import { receiptFile } from "@/lib/receipt-file";
 import { closeIfDone, reopenIfAuto } from "@/lib/receipts";
-import { syncXero, xeroBlocksChange } from "@/lib/xero-sync";
+import { booksBlockChange, shownLink, syncBooks } from "@/lib/books-sync";
 import { Prisma } from "@/generated/prisma/client";
 
 const refresh = () => { for (const p of ["/invoices", "/purchase-orders", "/dashboard", "/approvals", "/goods-receipt"]) revalidatePath(p, "layout"); };
 const go = (path: string, q: { msg?: string; error?: string } = {}): never => { refresh(); redirect(`${path}${Object.keys(q).length ? `${path.includes("?") ? "&" : "?"}${new URLSearchParams(q as Record<string, string>)}` : ""}`); };
 
-async function start(xero = true) {
+async function start(books = true) {
   const user = await requireUser();
   if (!invoicesOn(user)) redirect("/dashboard");
   const access = await invoiceAccess(user);
-  if (xero) after(() => syncXero(access.companyId)); // whatever this action changes, Xero follows
+  if (books) after(() => syncBooks(access.companyId)); // whatever this action changes, the accounting program follows
   return { user, access };
 }
 async function load(id: string) {
   const s = await start(), inv = await db.invoice.findFirst({ where: { AND: [{ id }, await invoiceWhere(s.user, s.access)] }, include: INVOICE_INCLUDE });
   if (!inv) return go("/invoices", { error: "Invoice not found." });
-  if (inv.companyId !== s.access.companyId) after(() => syncXero(inv.companyId));
+  if (inv.companyId !== s.access.companyId) after(() => syncBooks(inv.companyId));
   return { ...s, inv };
 }
 const poIdsOf = (i: InvoiceRow) => [...new Set(i.lines.flatMap((l) => l.poId ?? []))];
@@ -103,16 +104,17 @@ export async function saveInvoice(_: DraftState, fd: FormData): Promise<DraftSta
 
   // Everything that must be right before the app compares.
   const s = await invoiceSettings(companyId), rules = await rulesFor(s, inv.company.currencyCode, d.currencyCode), m = (v: number) => formatMoney(v, d.currencyCode);
+  const tax = taxWord(inv.company.countryCode);
   if (!supplier) return { error: "Choose the supplier." };
   if (!data.numberKey) return { error: `Enter the ${credit ? "credit note" : "invoice"} number.` };
   if (!d.invoiceDate) return { error: "Enter the date of the invoice." };
   if (d.invoiceDate.getTime() > Date.now() + 2 * 86_400_000) return { error: "The invoice date is in the future. Please check it." };
   if (!credit && !d.dueOn) return { error: "Enter the day to pay by." };
-  if (net === null || vat === null || total === null || total <= 0) return { error: "Enter the amount without VAT, the VAT and the total." };
-  if (Math.abs(net + vat - total) > Math.max(rules.rounding, 0.02) + 1e-6) return { error: `${m(net)} and ${m(vat)} VAT are ${m(cents(net + vat))}, but the total says ${m(total)}. Please check the amounts.` };
+  if (net === null || vat === null || total === null || total <= 0) return { error: `Enter the amount without ${tax}, the ${tax} and the total.` };
+  if (Math.abs(net + vat - total) > Math.max(rules.rounding, 0.02) + 1e-6) return { error: `${m(net)} and ${m(vat)} ${tax} are ${m(cents(net + vat))}, but the total says ${m(total)}. Please check the amounts.` };
   if (!lines.length && !credit) return { error: "Enter at least one line." };
   const sum = cents(lines.reduce((a, l) => a + l.lineTotal, 0));
-  if (lines.length && Math.abs(sum - net) > Math.max(rules.rounding, 0.02) + 1e-6) return { error: `The lines add up to ${m(sum)}, but the invoice says ${m(net)} without VAT. Is a line missing, or is an amount wrong?` };
+  if (lines.length && Math.abs(sum - net) > Math.max(rules.rounding, 0.02) + 1e-6) return { error: `The lines add up to ${m(sum)}, but the invoice says ${m(net)} without ${tax}. Is a line missing, or is an amount wrong?` };
   const empty = lines.find((l) => !l.quantity);
   if (empty) return { error: `${empty.description}: enter the quantity.` };
   const double = await doubleOf({ ...inv, ...data });
@@ -163,7 +165,7 @@ export async function decideLines(fd: FormData) {
     changes.push({ ids: g.lines.map((l) => l.id), decision, diff: decision === "REJECT" ? creditWanted(check) : amountAt(check), wasReject: g.first.decision === "REJECT" });
   }
   if (!changes.length) return go(path, { error: "Choose Accept, Reject or Hold for a line first." });
-  const blocked = await xeroBlocksChange(inv);
+  const blocked = await booksBlockChange(inv);
   if (blocked) return go(path, { error: blocked });
   if (needsReason && !reason) return go(path, { error: "Please write why you accept the difference. Finance sees it." });
   for (const c of changes) await db.invoiceLine.updateMany({ where: { id: { in: c.ids } }, data: { decision: c.decision, decidedDiff: c.decision ? c.diff : null, reason: c.decision ? reason : null, decidedById: c.decision ? user.id : null, decidedAt: c.decision ? new Date() : null } });
@@ -233,13 +235,13 @@ export async function invoiceAction(fd: FormData) {
       if (inv.status === "PAID" || inv.status === "CANCELLED" || (op === "correct" && inv.status === "DRAFT")) return fail("This is not possible any more.");
       if (op === "cancel" && !comment) return fail("Please write why the invoice is cancelled.");
       if (inv.kind === "INVOICE" && op === "cancel" && (await db.invoice.count({ where: { creditForId: inv.id, status: "PAID" } }))) return fail("A credit note for this invoice was already used, so it cannot be cancelled.");
-      const blocked = await xeroBlocksChange(inv);
+      const blocked = await booksBlockChange(inv);
       if (blocked) return fail(blocked);
       await cancelOpenTasks("INVOICE", inv.id);
       await db.$transaction([
         db.poPriceTask.deleteMany({ where: { invoiceId: inv.id, doneAt: null } }),
         db.invoiceLine.updateMany({ where: { invoiceId: inv.id }, data: { check: Prisma.DbNull, decision: null, decidedDiff: null, reason: null, decidedById: null, decidedAt: null, creditedQty: 0 } }),
-        db.invoice.update({ where: { id: inv.id }, data: { status: op === "cancel" ? "CANCELLED" : "DRAFT", difference: 0, approvedDiff: 0, readyAt: null, xeroError: null } }),
+        db.invoice.update({ where: { id: inv.id }, data: { status: op === "cancel" ? "CANCELLED" : "DRAFT", difference: 0, approvedDiff: 0, readyAt: null, booksError: null } }),
       ]);
       if (comment) await db.invoiceComment.create({ data: { invoiceId: inv.id, userId: user.id, text: comment } });
       await log(user, inv, op === "cancel" ? "cancelled" : "opened_again");
@@ -332,23 +334,24 @@ export async function payInvoices(fd: FormData) {
   go("/invoices/pay", n ? { msg: `${n === 1 ? "1 is" : `${n} are`} marked as paid.${n < ids.length ? ` ${ids.length - n} had changed in the meantime and were left out.` : ""}` } : { error: "These invoices had changed in the meantime. Please look again." });
 }
 
-// Send to Xero, try again, or look now what is paid.
-export async function xeroAction(fd: FormData) {
-  const id = String(fd.get("xeroId") ?? ""), back = fd.get("from") === "invoice" ? `/invoices/${id}` : "/invoices/pay";
+// Send to the accounting program, try again, or look now what is paid.
+export async function booksAction(fd: FormData) {
+  const id = String(fd.get("booksId") ?? ""), back = fd.get("from") === "invoice" ? `/invoices/${id}` : "/invoices/pay";
   const { access } = await start(false);
   if (!access.finance) return go("/invoices", { error: "Only Finance can do this." });
+  const name = (await shownLink(access.companyId))?.program ?? "the accounting program";
   if (id) {
     const inv = await db.invoice.findFirst({ where: { id, companyId: access.companyId, status: { in: ["READY", "PAID"] } } });
-    if (!inv) return go(back, { error: "Only an invoice that is ready to pay can go to Xero." });
-    // With an error on a bill that is already there, the app looks at it again; a bill that was deleted in Xero is sent again.
-    await db.invoice.update({ where: { id }, data: { xeroAsked: true, xeroError: null } });
+    if (!inv) return go(back, { error: `Only an invoice that is ready to pay can go to ${name}.` });
+    // With an error on a bill that is already there, the app looks at it again; a bill that was deleted there is sent again.
+    await db.invoice.update({ where: { id }, data: { booksAsked: true, booksError: null } });
   }
-  const r = await syncXero(access.companyId, { look: true, again: id || undefined });
-  const inv = id ? await db.invoice.findUnique({ where: { id }, select: { xeroId: true, xeroError: true } }) : null;
+  const r = await syncBooks(access.companyId, { look: true, again: id || undefined });
+  const inv = id ? await db.invoice.findUnique({ where: { id }, select: { booksId: true, booksError: true } }) : null;
   if (r.problem) return go(back, { error: r.problem });
-  if (inv?.xeroError) return go(back, { error: `Not sent to Xero: ${inv.xeroError}` });
-  if (id) return go(back, { msg: inv?.xeroId ? "The invoice is in Xero." : "The app sends it to Xero in a few minutes." });
-  go(back, { msg: r.paid ? `${r.paid === 1 ? "1 invoice is" : `${r.paid} invoices are`} paid in Xero and marked as paid here.` : "Looked in Xero. Nothing new is paid." });
+  if (inv?.booksError) return go(back, { error: `Not sent to ${name}: ${inv.booksError}` });
+  if (id) return go(back, { msg: inv?.booksId ? `The invoice is in ${name}.` : `The app sends it to ${name} in a few minutes.` });
+  go(back, { msg: r.paid ? `${r.paid === 1 ? "1 invoice is" : `${r.paid} invoices are`} paid in ${name} and marked as paid here.` : `Looked in ${name}. Nothing new is paid.` });
 }
 
 export async function saveInvoiceSettings(fd: FormData) {

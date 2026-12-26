@@ -26,8 +26,13 @@ function describe(action: string, details: unknown) {
   if (action === "platform.trial_extended") return `Free trial extended to ${plain(d.until)}`;
   if (action === "platform.suspended") return "Paused";
   if (action === "platform.reactivated") return "Opened again";
-  const show = (field: string, v: unknown) => (v === null ? "empty" : field === "modulesOff" ? moduleNames(String(v)) : plain(v));
-  return (d.changes ?? []).map((c) => (c.field === "platformNotes" ? "Notes changed" : `${FIELD[c.field] ?? c.field}: ${show(c.field, c.from)} → ${show(c.field, c.to)}`)).join("; ");
+  const show = (v: unknown) => (v === null ? "empty" : plain(v));
+  // Both lists hold what is switched off, so the difference says what was switched on or off.
+  const switched = (from: unknown, to: unknown) => {
+    const list = (v: unknown) => String(v ?? "").split(", ").filter(Boolean), a = list(from), b = list(to);
+    return [...a.filter((k) => !b.includes(k)).map((k) => `${moduleNames(k)} switched on`), ...b.filter((k) => !a.includes(k)).map((k) => `${moduleNames(k)} switched off`)].join("; ");
+  };
+  return (d.changes ?? []).map((c) => (c.field === "modulesOff" ? switched(c.from, c.to) : c.field === "platformNotes" ? "Notes changed" : `${FIELD[c.field] ?? c.field}: ${show(c.from)} → ${show(c.to)}`)).join("; ");
 }
 
 export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; msg?: string }> }) {
@@ -41,6 +46,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
       users: { orderBy: { name: "asc" }, select: { id: true, msObjectId: true, name: true, email: true, isActive: true, lastLoginAt: true, memberships: { select: { role: { select: { name: true } } } } } },
       invitation: { select: { createdAt: true } },
       teamsChannels: { select: { failedAt: true } }, xeroLinks: { where: { refreshToken: { not: null } }, select: { orgName: true, brokenAt: true } },
+      quickbooksLinks: { where: { refreshToken: { not: null } }, select: { orgName: true, brokenAt: true } },
       _count: { select: { purchaseOrders: true, contracts: true, suppliers: true } },
     },
   });
@@ -56,6 +62,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const linked = {
     microsoft: { on: !!t.msTenantId || t.teamsChannels.length > 0, text: [t.msTenantId && (t.msDomain ?? "Directory connected"), t.msTenantId && `${t.users.filter((u) => u.isActive && u.msObjectId).length} of ${active} people have signed in with Microsoft`, t.teamsChannels.length > 0 && `${t.teamsChannels.length} Teams channel${t.teamsChannels.length === 1 ? "" : "s"}`, t.teamsChannels.some((c) => c.failedAt) && "a channel does not answer"], off: "Off: nobody signs in with Microsoft and Teams gets no messages. People without a password need a new one from their company admin." },
     xero: { on: t.xeroLinks.length > 0, text: [...t.xeroLinks.map((l) => l.orgName), t.xeroLinks.some((l) => l.brokenAt) && "must be connected again"], off: `Off: the connection ends and its place is free again. ${await xeroPlacesUsed()} of ${xeroPlaces()} places are used.` },
+    quickbooks: { on: t.quickbooksLinks.length > 0, text: [...t.quickbooksLinks.map((l) => l.orgName), t.quickbooksLinks.some((l) => l.brokenAt) && "must be connected again"], off: "Off: the connection ends." },
   };
 
   return (
@@ -113,7 +120,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
         </fieldset>
         <fieldset>
           <legend className="font-semibold text-slate-900">Integrations</legend>
-          <p className="mt-1 text-xs text-slate-500">Off hides the link in their Settings and stops it. The choices they made are kept.</p>
+          <p className="mt-1 text-xs text-slate-500">Off hides the link in their Settings and stops it. The choices they made are kept. A company uses one accounting program at a time, so no invoice is booked twice.</p>
           <div className="mt-2 grid gap-2 sm:grid-cols-2">
             {INTEGRATIONS.map((m) => { const l = linked[m.key]; return (
               <label key={m.key} className="flex items-start gap-3 rounded-lg border border-slate-200 p-3">

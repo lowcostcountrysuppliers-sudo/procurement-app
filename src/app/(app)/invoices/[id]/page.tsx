@@ -10,12 +10,13 @@ import { db } from "@/lib/db";
 import { invoiceReader } from "@/lib/invoice-ai";
 import { whyText } from "@/lib/invoice-mail";
 import { canDecideLine, checkOf, decidersOf, doubleOf, forMeWhere, groupsOf, INVOICE_INCLUDE, invoiceSettings, invoiceWhere, otherAccount, requireInvoices, signed, statusText, withWhom } from "@/lib/invoices";
-import { formatDate, formatMoney } from "@/lib/po";
+import { formatDate, formatMoney, round2 } from "@/lib/po";
+import { taxWord, usesSalesTax } from "@/lib/tax";
 import { canReceivePo } from "@/lib/receipts";
 import { getCategoryOptions } from "@/lib/suppliers";
-import { shownLink, xeroState } from "@/lib/xero-sync";
+import { booksState, seenIn, shownLink } from "@/lib/books-sync";
 import { invoiceAction } from "../actions";
-import { XeroCell } from "../xero-cell";
+import { BooksCell } from "../books-cell";
 import { Badge, card, Notice, Paper, primary, secondary } from "../ui";
 import { DraftForm } from "./draft-form";
 import { ReadingRefresh } from "./reading-refresh";
@@ -55,7 +56,13 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
   const deciders = undecided.length ? (await decidersOf(inv)).map((d) => d.name).join(", ") : "";
   const orders = poIds.map((p) => inv.lines.find((l) => l.poId === p)!.po!), openTasks = priceTasks.filter((t) => !t.doneAt);
 
-  const link = access.finance || access.viewAll ? await shownLink(inv.companyId) : null, inXero = link && xeroState(link, inv);
+  const link = access.finance || access.viewAll ? await shownLink(inv.companyId) : null, inBooks = link && booksState(link, inv);
+  // USA: the tax on the invoice counts, but Finance sees when it is more than the delivery address explains.
+  const tax = taxWord(inv.company.countryCode), usa = usesSalesTax(inv.company.countryCode), slack = 0.01 * (inv.lines.length + 2) + 1e-6;
+  const ordered = usa && !draft && poIds.length ? await db.purchaseOrderLine.findMany({ where: { poId: { in: poIds } }, select: { poId: true, lineNo: true, taxRate: true } }) : [];
+  const rates = inv.lines.map((l) => ordered.find((o) => o.poId === l.poId && o.lineNo === l.poLineNo)?.taxRate);
+  const expectedTax = ordered.length && rates.every((r) => r !== undefined) ? round2(inv.lines.reduce((a, l, i) => a + (Number(l.lineTotal) * Number(rates[i])) / 100, 0)) : null;
+  const moreTax = access.viewAll && expectedTax !== null && Number(inv.vat) - expectedTax > slack;
   const account = access.viewAll && !["PAID", "CANCELLED"].includes(inv.status) ? otherAccount(inv) : null;
 
   return (
@@ -88,8 +95,8 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
           {undecided.length > 0 && inv.status === "DIFFERENCE" && <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-slate-800"><b>{undecided.length} line{undecided.length === 1 ? " does" : "s do"} not match.</b> {undecided.some((r) => r.may) ? "You ordered this, so please decide." : `${deciders} decides.`}</p>}
           {["WAITING_GOODS", "ON_HOLD", "WAITING_CREDIT"].includes(inv.status) && <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-slate-800">{inv.status === "WAITING_GOODS" ? "Not all goods are here yet. The app compares again by itself when they arrive. Nothing is paid before that." : inv.status === "ON_HOLD" ? "This invoice is on hold and is not paid until the buyer accepts or rejects the line." : "The supplier was asked for a credit note. When Finance adds it and connects it with this invoice, both go to the payment list."}</p>}
           {inv.status === "REJECTED" && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">Not approved: {tasks.find((t) => t.status === "REJECTED")?.comment}. Finance corrects or cancels the invoice.</p>}
-          {inv.status === "PAID" && <p className="rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800">{credit ? "Used" : "Paid"} on {formatDate(inv.paidOn)}{payer ? `, marked by ${payer.name}` : inv.xeroId ? ", seen in Xero" : ""}.</p>}
-          {inXero && <form className="flex flex-wrap items-start gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm"><b className="text-slate-900">Xero</b><XeroCell id={id} x={inXero} from="invoice" /></form>}
+          {inv.status === "PAID" && <p className="rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800">{credit ? "Used" : "Paid"} on {formatDate(inv.paidOn)}{payer ? `, marked by ${payer.name}` : seenIn(inv)}.</p>}
+          {inBooks && <form className="flex flex-wrap items-start gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm"><b className="text-slate-900">{inBooks.program}</b><BooksCell id={id} x={inBooks} from="invoice" may={access.finance} /></form>}
 
           {openTasks.map((t) => {
             const may = t.po.buyerId === user.id || access.admin, line = t.po.lines.find((l) => l.lineNo === t.poLineNo);
@@ -104,12 +111,13 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
           {rows.length > 0 && <LinesForm key={`${inv.updatedAt.getTime()}`} invoiceId={id} rows={rows} edit={mayDecide} supplier={inv.supplier?.name ?? "The supplier"} />}
           {!draft && plain && inv.lines.length > 0 && (
             <section className={`${card} overflow-x-auto`}><table className="w-full text-left text-sm">
-              <thead className="text-xs text-slate-500"><tr>{["Item", "Quantity", "Without VAT"].map((h, i) => <th key={h} className={`border-b border-slate-200 pb-2 pr-4 font-medium ${i === 2 ? "text-right" : ""}`}>{h}</th>)}</tr></thead>
+              <thead className="text-xs text-slate-500"><tr>{["Item", "Quantity", `Without ${tax}`].map((h, i) => <th key={h} className={`border-b border-slate-200 pb-2 pr-4 font-medium ${i === 2 ? "text-right" : ""}`}>{h}</th>)}</tr></thead>
               <tbody className="divide-y divide-slate-100">{inv.lines.map((l) => <tr key={l.id}><td className="py-2.5 pr-4 font-medium text-slate-900">{l.description}</td><td className="py-2.5 pr-4">{Number(l.quantity).toLocaleString("en-GB")} {l.uom}</td><td className="py-2.5 pr-4 text-right tabular-nums">{m(l.lineTotal)}</td></tr>)}</tbody>
             </table></section>
           )}
-          {!draft && <div className="grid gap-4 sm:grid-cols-3">{([["Without VAT", inv.net], [Number(inv.net) ? `VAT ${(Math.round((Number(inv.vat) / Number(inv.net)) * 1000) / 10).toLocaleString("en-GB")}%` : "VAT", inv.vat], ["Total", inv.total]] as const).map(([l, v]) => <div key={l} className="rounded-2xl border border-slate-200 bg-white p-4"><p className="text-sm text-slate-500">{l}</p><p className="font-semibold tabular-nums text-slate-900">{m(v)}</p></div>)}</div>}
-          {inv.credits.length > 0 && <p className="text-sm text-slate-600">Credit notes: {inv.credits.map((c, i) => <span key={c.id}>{i > 0 && ", "}<Link href={`/invoices/${c.id}`} className="text-blue-700 hover:underline">{c.number ?? "not checked yet"}</Link>{c.net !== null && ` (${formatMoney(c.net, inv.currencyCode)} without VAT)`}</span>)}</p>}
+          {!draft && <div className="grid gap-4 sm:grid-cols-3">{([[`Without ${tax}`, inv.net], [usa ? "Sales tax" : Number(inv.net) ? `VAT ${(Math.round((Number(inv.vat) / Number(inv.net)) * 1000) / 10).toLocaleString("en-GB")}%` : "VAT", inv.vat], ["Total", inv.total]] as const).map(([l, v]) => <div key={l} className="rounded-2xl border border-slate-200 bg-white p-4"><p className="text-sm text-slate-500">{l}</p><p className="font-semibold tabular-nums text-slate-900">{m(v)}</p>{l === "Sales tax" && expectedTax !== null && <p className="text-xs text-slate-500">{moreTax || Math.abs(Number(inv.vat) - expectedTax) > slack ? `The order expects ${m(expectedTax)}` : "Matches the order"}</p>}</div>)}</div>}
+          {moreTax && <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-slate-800"><b>More sales tax than expected.</b> The supplier charges {m(inv.vat)}, the order expects {m(expectedTax)}. This does not stop the invoice. Please check the rate of the delivery address, or ask the supplier.</p>}
+          {inv.credits.length > 0 && <p className="text-sm text-slate-600">Credit notes: {inv.credits.map((c, i) => <span key={c.id}>{i > 0 && ", "}<Link href={`/invoices/${c.id}`} className="text-blue-700 hover:underline">{c.number ?? "not checked yet"}</Link>{c.net !== null && ` (${formatMoney(c.net, inv.currencyCode)} without ${tax})`}</span>)}</p>}
 
           {tasks.length > 0 && !draft && (
             <section className={card}>
@@ -155,6 +163,7 @@ const HISTORY: Record<string, string> = {
   "invoice.uploaded": "Uploaded", "invoice.checked": "Checked by Finance", "invoice.decided": "Lines decided", "invoice.credit_requested": "Supplier asked for a credit note", "invoice.approved": "Approved", "invoice.rejected": "Not approved",
   "invoice.opened_again": "Opened again to correct it", "invoice.cancelled": "Cancelled", "invoice.paid": "Marked as paid", "invoice.payment_undone": "Payment mark taken back",
   "invoice.xero_sent": "Sent to Xero", "invoice.xero_found": "Already in Xero, now connected", "invoice.xero_removed": "Removed from Xero", "invoice.xero_paid": "Paid in Xero", "invoice.xero_no_file": "The file could not be added in Xero",
+  "invoice.quickbooks_sent": "Sent to QuickBooks", "invoice.quickbooks_found": "Already in QuickBooks, now connected", "invoice.quickbooks_removed": "Removed from QuickBooks", "invoice.quickbooks_paid": "Paid in QuickBooks", "invoice.quickbooks_no_file": "The file could not be added in QuickBooks",
 };
 
 type Inv = Awaited<ReturnType<typeof db.invoice.findFirstOrThrow<{ include: typeof INVOICE_INCLUDE }>>>;
@@ -168,7 +177,7 @@ async function Draft({ inv, main }: { inv: Inv; main: boolean }) {
   return (
     <>
       {!main && <form action={invoiceAction} className={`${card} flex flex-wrap items-center gap-3 text-sm`}><input type="hidden" name="id" value={inv.id} /><span className="font-medium text-slate-700">PDF or photo of the invoice</span><input type="file" name="file" required accept="image/jpeg,image/png,image/webp,application/pdf" className="text-sm file:mr-3 file:rounded-md file:border file:border-slate-300 file:bg-white file:px-3 file:py-1.5 file:text-sm file:font-medium" /><SubmitButton name="op" value="attach" className={secondary}>Add the file</SubmitButton><span className="text-slate-500">Add it first: the form below is not saved by this button.</span></form>}
-      <DraftForm key={inv.reading} id={inv.id} deletable={!inv.checkedAt} canRead={main && invoiceReader()} read={inv.reading === "DONE"} printedOrders={inv.unsure.includes("po_numbers") ? ((inv.readValue as { po_numbers?: string[] } | null)?.po_numbers ?? []).join(", ") : ""} unsure={inv.unsure} needsApprover={s.withoutPo !== "FINANCE"} thenFinance={s.withoutPo !== "MANAGER"}
+      <DraftForm key={inv.reading} id={inv.id} deletable={!inv.checkedAt} canRead={main && invoiceReader()} read={inv.reading === "DONE"} printedOrders={inv.unsure.includes("po_numbers") ? ((inv.readValue as { po_numbers?: string[] } | null)?.po_numbers ?? []).join(", ") : ""} unsure={inv.unsure} needsApprover={s.withoutPo !== "FINANCE"} thenFinance={s.withoutPo !== "MANAGER"} tax={taxWord(inv.company.countryCode)}
         options={{ currencies: currencies.map((c) => c.code), categories: cats.map(opt), glAccounts: gls.map(opt), costCentres: ccs.map(opt), departments: deps.map((d) => ({ value: d.id, label: d.name })), approvers: people.map((p) => ({ value: p.userId, label: `${p.user.name} (${p.role.name})` })) }}
         value={{
           kind: inv.kind, supplierId: inv.supplierId ?? "", supplierText: inv.supplier?.name ?? "", printedSupplier: inv.supplierName ?? "", number: inv.number ?? "", invoiceDate: isoDate(inv.invoiceDate), dueOn: isoDate(inv.dueOn), currencyCode: inv.currencyCode, net: n(inv.net), vat: n(inv.vat), total: n(inv.total),
