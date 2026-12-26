@@ -1,5 +1,6 @@
 import { requireUser } from "@/lib/auth";
 import { microsoftReady, passwordsOff } from "@/lib/microsoft";
+import { moduleOn } from "@/lib/modules";
 import { changeName, changePassword } from "./actions";
 
 const MS: Record<string, string> = {
@@ -24,7 +25,7 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
         <label className="block">Full name (shown on POs, contracts and emails)<input name="name" defaultValue={user.name} required minLength={2} maxLength={100} className={ic} /></label>
         <button className="rounded-md bg-blue-700 px-4 py-2 font-medium text-white hover:bg-blue-800">Save name</button>
       </form>
-      {microsoftReady() && user.tenant.msTenantId && user.tenant.msSignIn && (
+      {microsoftReady() && moduleOn(user.tenant, "microsoft") && user.tenant.msTenantId && user.tenant.msSignIn && (
         <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 text-sm">
           <h2 className="font-semibold text-slate-900">Microsoft account</h2>
           <p className="text-slate-600">{user.msObjectId ? "Linked. You can sign in with Microsoft." : "Not linked yet. It is linked by itself when your Microsoft email address is the same as here. If it is different, link it now."}</p>

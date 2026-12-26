@@ -13,7 +13,9 @@ import { canDecideLine, checkOf, decidersOf, doubleOf, forMeWhere, groupsOf, INV
 import { formatDate, formatMoney } from "@/lib/po";
 import { canReceivePo } from "@/lib/receipts";
 import { getCategoryOptions } from "@/lib/suppliers";
+import { shownLink, xeroState } from "@/lib/xero-sync";
 import { invoiceAction } from "../actions";
+import { XeroCell } from "../xero-cell";
 import { Badge, card, Notice, Paper, primary, secondary } from "../ui";
 import { DraftForm } from "./draft-form";
 import { ReadingRefresh } from "./reading-refresh";
@@ -53,6 +55,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
   const deciders = undecided.length ? (await decidersOf(inv)).map((d) => d.name).join(", ") : "";
   const orders = poIds.map((p) => inv.lines.find((l) => l.poId === p)!.po!), openTasks = priceTasks.filter((t) => !t.doneAt);
 
+  const link = access.finance || access.viewAll ? await shownLink(inv.companyId) : null, inXero = link && xeroState(link, inv);
   const account = access.viewAll && !["PAID", "CANCELLED"].includes(inv.status) ? otherAccount(inv) : null;
 
   return (
@@ -85,7 +88,8 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
           {undecided.length > 0 && inv.status === "DIFFERENCE" && <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-slate-800"><b>{undecided.length} line{undecided.length === 1 ? " does" : "s do"} not match.</b> {undecided.some((r) => r.may) ? "You ordered this, so please decide." : `${deciders} decides.`}</p>}
           {["WAITING_GOODS", "ON_HOLD", "WAITING_CREDIT"].includes(inv.status) && <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-slate-800">{inv.status === "WAITING_GOODS" ? "Not all goods are here yet. The app compares again by itself when they arrive. Nothing is paid before that." : inv.status === "ON_HOLD" ? "This invoice is on hold and is not paid until the buyer accepts or rejects the line." : "The supplier was asked for a credit note. When Finance adds it and connects it with this invoice, both go to the payment list."}</p>}
           {inv.status === "REJECTED" && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">Not approved: {tasks.find((t) => t.status === "REJECTED")?.comment}. Finance corrects or cancels the invoice.</p>}
-          {inv.status === "PAID" && <p className="rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800">{credit ? "Used" : "Paid"} on {formatDate(inv.paidOn)}{payer && `, marked by ${payer.name}`}.</p>}
+          {inv.status === "PAID" && <p className="rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800">{credit ? "Used" : "Paid"} on {formatDate(inv.paidOn)}{payer ? `, marked by ${payer.name}` : inv.xeroId ? ", seen in Xero" : ""}.</p>}
+          {inXero && <form className="flex flex-wrap items-start gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm"><b className="text-slate-900">Xero</b><XeroCell id={id} x={inXero} from="invoice" /></form>}
 
           {openTasks.map((t) => {
             const may = t.po.buyerId === user.id || access.admin, line = t.po.lines.find((l) => l.lineNo === t.poLineNo);
@@ -150,6 +154,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
 const HISTORY: Record<string, string> = {
   "invoice.uploaded": "Uploaded", "invoice.checked": "Checked by Finance", "invoice.decided": "Lines decided", "invoice.credit_requested": "Supplier asked for a credit note", "invoice.approved": "Approved", "invoice.rejected": "Not approved",
   "invoice.opened_again": "Opened again to correct it", "invoice.cancelled": "Cancelled", "invoice.paid": "Marked as paid", "invoice.payment_undone": "Payment mark taken back",
+  "invoice.xero_sent": "Sent to Xero", "invoice.xero_found": "Already in Xero, now connected", "invoice.xero_removed": "Removed from Xero", "invoice.xero_paid": "Paid in Xero", "invoice.xero_no_file": "The file could not be added in Xero",
 };
 
 type Inv = Awaited<ReturnType<typeof db.invoice.findFirstOrThrow<{ include: typeof INVOICE_INCLUDE }>>>;

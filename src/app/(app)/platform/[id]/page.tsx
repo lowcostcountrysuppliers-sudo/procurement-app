@@ -3,20 +3,21 @@ import { notFound } from "next/navigation";
 import { DateInput } from "@/components/date-input";
 import { SubmitButton } from "@/components/submit-button";
 import { db } from "@/lib/db";
-import { MODULES, moduleOn } from "@/lib/modules";
+import { INTEGRATIONS, MODULES, moduleOn, SWITCHES } from "@/lib/modules";
 import { isPlatformAdmin, requirePlatformAdmin } from "@/lib/platform";
 import { formatDate, isoDate } from "@/lib/po";
 import { CURRENCIES } from "@/lib/reference-data";
 import { LOCK_AFTER_DAYS, lockDate, subscriptionState } from "@/lib/subscription";
 import { formatMb, recentUserIds, storageByTenant } from "@/lib/usage";
+import { xeroPlaces, xeroPlacesUsed } from "@/lib/xero";
 import { customerAction, saveCustomer } from "../actions";
 import { UsageTable } from "../usage-table";
 import { StateBadge } from "../state-badge";
 
 const input = "mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 text-sm";
 const plainBtn = "rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm hover:bg-slate-50";
-const FIELD: Record<string, string> = { trialEndsAt: "Trial end", paidFrom: "Paid from", paidUntil: "Paid until", seats: "Seats", pricePerUser: "Price per user", priceCurrency: "Currency", platformNotes: "Notes", modulesOff: "Modules off" };
-const moduleNames = (v: string) => v.split(", ").map((k) => MODULES.find((m) => m.key === k)?.name ?? k).join(", ");
+const FIELD: Record<string, string> = { trialEndsAt: "Trial end", paidFrom: "Paid from", paidUntil: "Paid until", seats: "Seats", pricePerUser: "Price per user", priceCurrency: "Currency", platformNotes: "Notes", modulesOff: "Switched off" };
+const moduleNames = (v: string) => v.split(", ").map((k) => SWITCHES.find((m) => m.key === k)?.name ?? k).join(", ");
 
 // Saved dates look like 2026-12-25.
 const plain = (v: unknown) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v)) ? formatDate(new Date(String(v))) : String(v));
@@ -37,8 +38,9 @@ export default async function CustomerPage({ params, searchParams }: { params: P
     where: { id },
     include: {
       companies: { orderBy: { createdAt: "asc" }, select: { id: true, name: true, countryCode: true, currencyCode: true } },
-      users: { orderBy: { name: "asc" }, select: { id: true, name: true, email: true, isActive: true, lastLoginAt: true, memberships: { select: { role: { select: { name: true } } } } } },
+      users: { orderBy: { name: "asc" }, select: { id: true, msObjectId: true, name: true, email: true, isActive: true, lastLoginAt: true, memberships: { select: { role: { select: { name: true } } } } } },
       invitation: { select: { createdAt: true } },
+      teamsChannels: { select: { failedAt: true } }, xeroLinks: { where: { refreshToken: { not: null } }, select: { orgName: true, brokenAt: true } },
       _count: { select: { purchaseOrders: true, contracts: true, suppliers: true } },
     },
   });
@@ -50,6 +52,11 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const active = t.users.filter((u) => u.isActive).length;
   const byRole = new Map<string, number>();
   for (const u of t.users.filter((x) => x.isActive)) for (const r of new Set(u.memberships.map((m) => m.role.name))) byRole.set(r, (byRole.get(r) ?? 0) + 1);
+
+  const linked = {
+    microsoft: { on: !!t.msTenantId || t.teamsChannels.length > 0, text: [t.msTenantId && (t.msDomain ?? "Directory connected"), t.msTenantId && `${t.users.filter((u) => u.isActive && u.msObjectId).length} of ${active} people have signed in with Microsoft`, t.teamsChannels.length > 0 && `${t.teamsChannels.length} Teams channel${t.teamsChannels.length === 1 ? "" : "s"}`, t.teamsChannels.some((c) => c.failedAt) && "a channel does not answer"], off: "Off: nobody signs in with Microsoft and Teams gets no messages. People without a password need a new one from their company admin." },
+    xero: { on: t.xeroLinks.length > 0, text: [...t.xeroLinks.map((l) => l.orgName), t.xeroLinks.some((l) => l.brokenAt) && "must be connected again"], off: `Off: the connection ends and its place is free again. ${await xeroPlacesUsed()} of ${xeroPlaces()} places are used.` },
+  };
 
   return (
     <div className="max-w-5xl space-y-5">
@@ -102,6 +109,18 @@ export default async function CustomerPage({ params, searchParams }: { params: P
                 <span><span className="font-medium text-slate-900">{m.name}</span><span className="block text-xs text-slate-500">{m.text}</span></span>
               </label>
             ))}
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend className="font-semibold text-slate-900">Integrations</legend>
+          <p className="mt-1 text-xs text-slate-500">Off hides the link in their Settings and stops it. The choices they made are kept.</p>
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            {INTEGRATIONS.map((m) => { const l = linked[m.key]; return (
+              <label key={m.key} className="flex items-start gap-3 rounded-lg border border-slate-200 p-3">
+                <input type="checkbox" name={`module_${m.key}`} defaultChecked={moduleOn(t, m.key)} className="mt-0.5 h-4 w-4" />
+                <span className="flex-1"><span className="font-medium text-slate-900">{m.name}</span> <span className={`ml-1 rounded-full px-2 py-0.5 text-xs font-medium ${l.on ? "bg-green-50 text-green-700" : "bg-slate-100 text-slate-600"}`}>{l.on ? "Connected" : "Not connected"}</span><span className="block text-xs text-slate-500">{l.text.filter(Boolean).join(" · ") || m.text}</span><span className="mt-1 block text-xs text-slate-500">{l.off}</span></span>
+              </label>
+            ); })}
           </div>
         </fieldset>
         <label className="block">Your notes (only you see them)<textarea name="platformNotes" rows={2} maxLength={2000} defaultValue={t.platformNotes ?? ""} className={input} /></label>

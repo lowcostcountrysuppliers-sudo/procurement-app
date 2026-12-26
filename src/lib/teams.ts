@@ -48,7 +48,7 @@ export async function postToTeams(url: string, m: TeamsMessage, showAmounts: boo
 // Sends a notice to every channel of the company that asked for it. Never throws: a Teams problem must not stop anything.
 export async function tellTeams(companyId: string, event: TeamsEvent, m: TeamsMessage) {
   try {
-    const channels = await db.teamsChannel.findMany({ where: { companyId, events: { has: event } } });
+    const channels = await db.teamsChannel.findMany({ where: { companyId, events: { has: event }, tenant: { NOT: { modulesOff: { has: "microsoft" } } } } });
     await Promise.all(channels.map(async (c) => {
       const ok = await postToTeams(c.url, m, c.showAmounts);
       if (ok === !!c.failedAt) await db.teamsChannel.updateMany({ where: { id: c.id }, data: { failedAt: ok ? null : new Date() } });

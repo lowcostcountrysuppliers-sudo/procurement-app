@@ -53,7 +53,7 @@ export async function signup(_prev: FormState, formData: FormData): Promise<Form
   const user = await db.$transaction(async (tx) => {
     const tenant = await tx.tenant.create({
       data: {
-        name: companyName, modulesOff: invitation?.modulesOff ?? [],
+        name: companyName, ...(invitation ? { modulesOff: invitation.modulesOff } : {}),
         trialEndsAt: invitation ? new Date(today().getTime() + invitation.trialDays * 86_400_000) : addMonths(new Date(), 1),
       },
     });

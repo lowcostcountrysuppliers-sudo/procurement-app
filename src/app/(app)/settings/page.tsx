@@ -5,9 +5,10 @@ import { moduleOn, type ModuleKey } from "@/lib/modules";
 import { emailEnabled } from "@/lib/email";
 import { sendTestEmail } from "./actions";
 
-const ITEMS: { href: string; title: string; text: string; module?: ModuleKey | ModuleKey[] }[] = [
+const ITEMS: { href: string; title: string; text: string; module?: ModuleKey | ModuleKey[]; needs?: ModuleKey }[] = [
   { href: "/settings/users", title: "Users", text: "Add colleagues and give them roles: buyer, manager, director, legal, finance, admin. Set who their own manager is." },
-  { href: "/settings/microsoft", title: "Microsoft 365", text: "Sign in with the work account, and notices in Teams channels." },
+  { href: "/settings/microsoft", title: "Microsoft 365", text: "Sign in with the work account, and notices in Teams channels.", module: "microsoft" },
+  { href: "/settings/xero", title: "Xero", text: "Checked invoices go to your accounts, and paid ones come back.", module: "xero", needs: "invoices" },
   { href: "/settings/approvals", title: "Approval workflows", text: "Who approves purchase orders, contracts, expenses and trips, by amount, category and department." },
   { href: "/settings/company", title: "Company details", text: "Legal details, logo and address printed on POs, PO numbering and the no-approval limit." },
   { href: "/settings/terms", title: "Terms & Conditions", text: "T&C templates printed on purchase orders." },
@@ -32,7 +33,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
     <div className="max-w-3xl space-y-4">
       <h1 className="text-2xl font-semibold text-slate-900">Settings</h1>
       <div className="grid gap-4 sm:grid-cols-2">
-        {ITEMS.filter((i) => !i.module || [i.module].flat().some((m) => moduleOn(user.tenant, m))).map((i) => (
+        {ITEMS.filter((i) => (!i.module || [i.module].flat().some((m) => moduleOn(user.tenant, m))) && (!i.needs || moduleOn(user.tenant, i.needs))).map((i) => (
           <Link key={i.href} href={i.href} className="rounded-xl border border-slate-200 bg-white p-5 hover:border-blue-300">
             <p className="font-semibold text-blue-700">{i.title}</p>
             <p className="mt-1 text-sm text-slate-600">{i.text}</p>

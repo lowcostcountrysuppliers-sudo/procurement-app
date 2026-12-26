@@ -7,7 +7,7 @@ import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { APP_URL, nameCase, sendMail } from "@/lib/email";
 import { findInvitation, INVITE_VALID_DAYS, TRIAL_LENGTHS } from "@/lib/invitations";
-import { MODULES, moduleOn } from "@/lib/modules";
+import { MODULES, moduleOn, SWITCHES } from "@/lib/modules";
 import { requirePlatformAdmin } from "@/lib/platform";
 import { platformNotifyEmails } from "@/lib/subscription";
 import { formatDate } from "@/lib/po";
@@ -17,7 +17,7 @@ const back = (q: Record<string, string>) => redirect(`/platform/invite?${new URL
 const validUntil = () => new Date(Date.now() + INVITE_VALID_DAYS * 86_400_000);
 
 async function emailInvitation(i: CustomerInvitation, from: { name: string; email: string }) {
-  const modules = ["Supplier Master", ...MODULES.filter((m) => moduleOn(i, m.key)).map((m) => m.name)];
+  const modules = ["Supplier Master", ...SWITCHES.filter((m) => moduleOn(i, m.key)).map((m) => m.name)];
   return sendMail({
     to: i.email, subject: `${nameCase(from.name)} invites ${i.companyName} to a free trial`,
     lines: [
@@ -44,11 +44,11 @@ export type InviteState = { error?: string; values?: { companyName: string; emai
 export async function inviteCustomer(_prev: InviteState, fd: FormData): Promise<InviteState> {
   const admin = await requirePlatformAdmin();
   const raw = { companyName: String(fd.get("companyName") ?? ""), email: String(fd.get("email") ?? "").trim(), trialDays: String(fd.get("trialDays") ?? "") };
-  const modulesOff = MODULES.map((m) => m.key as string).filter((k) => fd.get(`module_${k}`) !== "on");
+  const modulesOff = SWITCHES.map((m) => m.key as string).filter((k) => fd.get(`module_${k}`) !== "on");
   const values = { ...raw, off: modulesOff };
   const parsed = schema.safeParse(raw);
   if (!parsed.success) return { error: parsed.error.issues[0].message, values };
-  if (modulesOff.length === MODULES.length) return { error: "Choose at least one module.", values };
+  if (MODULES.every((m) => modulesOff.includes(m.key))) return { error: "Choose at least one module.", values };
   const d = parsed.data;
   if (await db.user.count({ where: { email: d.email } })) return { error: `${d.email} already has an account.`, values };
   if (await findInvitation({ email: d.email })) return { error: `${d.email} already has an open invitation. Send it again or cancel it in the list below.`, values };

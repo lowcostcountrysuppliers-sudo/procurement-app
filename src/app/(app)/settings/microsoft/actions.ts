@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { audit } from "@/lib/audit";
 import { hasPermission, requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { moduleOn } from "@/lib/modules";
 import { postToTeams, teamsUrl } from "@/lib/teams";
 import { TEAMS_EVENTS } from "@/lib/teams-events";
 
@@ -11,7 +12,7 @@ const PATH = "/settings/microsoft";
 const back = (p: Record<string, string>): never => redirect(`${PATH}?${new URLSearchParams(p)}`);
 async function requireAdmin() {
   const user = await requireUser();
-  if (!hasPermission(user, "admin.settings")) redirect("/dashboard");
+  if (!hasPermission(user, "admin.settings") || !moduleOn(user.tenant, "microsoft")) redirect("/dashboard");
   return user;
 }
 
