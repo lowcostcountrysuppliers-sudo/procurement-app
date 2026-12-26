@@ -15,7 +15,7 @@ export default async function NewPoPage({ searchParams }: { searchParams: Promis
   const s = data.suppliers.find((x) => x.id === supplier);
   const header: Record<string, string> = {
     companyId: company.id, currencyCode: s?.currencyCode || company.currencyCode, orderDate: new Date().toISOString().slice(0, 10),
-    shipTo: company.defaultShipTo, supplierId: s?.id ?? "", paymentTermId: s?.paymentTermId ?? "", incoterm: s?.incoterm ?? "",
+    shipTo: company.defaultShipTo, deliveryAddressId: company.addresses?.find((a) => a.text === company.defaultShipTo)?.id ?? "", supplierId: s?.id ?? "", paymentTermId: s?.paymentTermId ?? "", incoterm: s?.incoterm ?? "",
     incotermPlace: s?.incotermPlace ?? "", termsTemplateId: s?.termsTemplateId || (data.termsTemplates.find((t) => t.companyId === company.id && t.isDefault)?.id ?? ""),
     departmentId: user.memberships.find((m) => m.companyId === company.id && m.departmentId)?.departmentId ?? "", termsText: "", freightBy: "", quoteNo: "", quoteDate: "", ackDueDate: "", projectNo: "", buyerPhone: "", notes: "", internalNotes: "",
   };

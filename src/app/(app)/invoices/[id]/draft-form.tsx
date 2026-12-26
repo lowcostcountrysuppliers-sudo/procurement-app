@@ -19,8 +19,8 @@ const cents = (v: number) => Math.round((v + Math.sign(v) * 1e-9) * 100) / 100;
 const card = "rounded-2xl border border-slate-200 bg-white p-5";
 
 // Finance checks what the app read, with the invoice beside it. Yellow fields need a second look.
-export function DraftForm({ id, value, options, unsure, read, printedOrders, canRead, deletable, needsApprover, thenFinance }: {
-  id: string; value: Value; unsure: string[]; read: boolean; printedOrders: string; canRead: boolean; deletable: boolean; needsApprover: boolean; thenFinance: boolean;
+export function DraftForm({ id, value, options, unsure, read, printedOrders, canRead, deletable, needsApprover, thenFinance, tax }: {
+  id: string; value: Value; unsure: string[]; read: boolean; printedOrders: string; canRead: boolean; deletable: boolean; needsApprover: boolean; thenFinance: boolean; tax: string; // "VAT" or "sales tax"
   options: { currencies: string[]; categories: Opt[]; glAccounts: Opt[]; costCentres: Opt[]; departments: Opt[]; approvers: Opt[] };
 }) {
   const [v, setV] = useState(value), [orders, setOrders] = useState<Orders | null>(null), [seen, setSeen] = useState<Set<string>>(new Set());
@@ -76,7 +76,7 @@ export function DraftForm({ id, value, options, unsure, read, printedOrders, can
                   <label className="col-span-2 block text-xs text-slate-500 sm:col-span-1">Text on the invoice<input value={l.description} onChange={(e) => line(i, { description: e.target.value })} maxLength={500} className="mt-0.5 block w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm text-slate-900" /></label>
                   <label className="block text-xs text-slate-500">Quantity<input type="number" step="any" min="0" value={l.quantity} onChange={(e) => line(i, { quantity: e.target.value })} className="mt-0.5 block w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm tabular-nums text-slate-900" /></label>
                   <label className="block text-xs text-slate-500">Unit<input value={l.uom} onChange={(e) => line(i, { uom: e.target.value })} maxLength={10} className="mt-0.5 block w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm text-slate-900" /></label>
-                  <label className="block text-xs text-slate-500">Without VAT<input type="number" step="any" value={l.lineTotal} onChange={(e) => line(i, { lineTotal: e.target.value })} className="mt-0.5 block w-full rounded-md border border-slate-300 px-2 py-1.5 text-right text-sm tabular-nums text-slate-900" />{q > 0 && t !== 0 && <span className="mt-0.5 block text-right">{Number((t / q).toFixed(4))} each</span>}</label>
+                  <label className="block text-xs text-slate-500">Without {tax}<input type="number" step="any" value={l.lineTotal} onChange={(e) => line(i, { lineTotal: e.target.value })} className="mt-0.5 block w-full rounded-md border border-slate-300 px-2 py-1.5 text-right text-sm tabular-nums text-slate-900" />{q > 0 && t !== 0 && <span className="mt-0.5 block text-right">{Number((t / q).toFixed(4))} each</span>}</label>
                   <button type="button" aria-label={`Remove line ${i + 1}`} title="Remove this line" onClick={() => setV({ ...v, lines: v.lines.filter((_, j) => j !== i) })} className="mt-4 h-8 rounded-md text-slate-400 hover:bg-red-50 hover:text-red-700">✕</button>
                 </div>
                 {!credit && !v.withoutPo && <label className="mt-2 block text-xs text-slate-500">Line of the order<select value={l.order} onChange={(e) => connect(i, e.target.value)} className={`mt-0.5 block w-full rounded-md border px-2 py-1.5 text-sm text-slate-900 ${missing ? "border-amber-500 bg-amber-50" : "border-slate-300 bg-white"}`}><option value="">Not on an order (for example freight or rounding)</option>{l.order && !list?.pos.some((p) => l.order.startsWith(`${p.id}|`)) && <option value={l.order}>…</option>}{list?.pos.map((p) => <optgroup key={p.id} label={`${p.number}${p.closed ? " (closed)" : ""}`}>{p.lines.map((x) => <option key={x.no} value={`${p.id}|${x.no}`}>{p.number} · {x.label}</option>)}</optgroup>)}</select></label>}
@@ -90,12 +90,12 @@ export function DraftForm({ id, value, options, unsure, read, printedOrders, can
       <section className={`${card} space-y-3`}>
         <div className="grid gap-4 sm:grid-cols-4">
           <label className={label}>Currency<select value={v.currencyCode} onChange={(e) => set("currencyCode", e.target.value)} className={f(check("currency", "currencyCode"))}>{options.currencies.map((c) => <option key={c}>{c}</option>)}</select></label>
-          <label className={label}>Without VAT<input type="number" step="0.01" value={v.net} placeholder={v.lines.length ? sum.toFixed(2) : ""} onChange={(e) => set("net", e.target.value)} className={`${f(check("net", "net"))} tabular-nums`} /></label>
-          <label className={label}>VAT<input type="number" step="0.01" value={v.vat} onChange={(e) => set("vat", e.target.value)} className={`${f(check("vat", "vat"))} tabular-nums`} /></label>
+          <label className={label}>Without {tax}<input type="number" step="0.01" value={v.net} placeholder={v.lines.length ? sum.toFixed(2) : ""} onChange={(e) => set("net", e.target.value)} className={`${f(check("net", "net"))} tabular-nums`} /></label>
+          <label className={label}>{tax === "VAT" ? tax : "Sales tax"}<input type="number" step="0.01" value={v.vat} onChange={(e) => set("vat", e.target.value)} className={`${f(check("vat", "vat"))} tabular-nums`} /></label>
           <label className={label}>Total<input type="number" step="0.01" value={v.total} placeholder={vat !== null ? cents((net ?? sum) + vat).toFixed(2) : ""} onChange={(e) => set("total", e.target.value)} className={`${f(check("total", "total"))} font-semibold tabular-nums`} /></label>
         </div>
         {!linesOk && <p className="text-sm text-amber-800">The lines add up to {money(sum)}, the invoice says {money(net!)}. {money(cents(net! - sum))} is missing.</p>}
-        {!sumOk && <p className="text-sm text-amber-800">Without VAT and VAT are {money(cents(net! + vat!))} together, the total says {money(total!)}.</p>}
+        {!sumOk && <p className="text-sm text-amber-800">The amount without {tax} and the {tax} are {money(cents(net! + vat!))} together, the total says {money(total!)}.</p>}
         {linesOk && sumOk && net !== null && total !== null && vat !== null && <p className="text-sm text-green-700">✓ The amounts add up.</p>}
         <label className={label}>Note (optional)<input value={v.note} onChange={(e) => set("note", e.target.value)} maxLength={1000} className={f(false)} /></label>
         {(v.notDouble || state.error?.startsWith("Possible double")) && <label className="flex items-center gap-2 text-sm font-medium text-slate-800"><input type="checkbox" checked={v.notDouble} onChange={(e) => set("notDouble", e.target.checked)} className="h-4 w-4" />This is not a double</label>}

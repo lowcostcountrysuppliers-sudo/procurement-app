@@ -74,14 +74,16 @@ export const formatMb = (bytes: number) => (bytes ? `${Math.max(0.1, bytes / 1_0
 
 // The links to other programs: how many customers use them, and what does not work.
 export async function integrationUse() {
-  const [microsoft, teams, silent, xero, broken, notSent] = await Promise.all([
+  const [microsoft, teams, silent, xero, broken, notSent, quickbooks, qbBroken, qbNotSent] = await Promise.all([
     db.tenant.count({ where: { msTenantId: { not: null }, NOT: { modulesOff: { has: "microsoft" } } } }),
     db.teamsChannel.groupBy({ by: ["tenantId"], where: { tenant: { NOT: { modulesOff: { has: "microsoft" } } } } }),
     db.teamsChannel.count({ where: { failedAt: { not: null }, tenant: { NOT: { modulesOff: { has: "microsoft" } } } } }),
     xeroPlacesUsed(), db.xeroLink.count({ where: { brokenAt: { not: null }, refreshToken: { not: null } } }),
-    db.invoice.count({ where: { xeroError: { not: null }, company: { xeroLink: { is: { refreshToken: { not: null } } } } } }),
+    db.invoice.count({ where: { booksError: { not: null }, company: { xeroLink: { is: { refreshToken: { not: null } } } } } }),
+    db.quickbooksLink.count({ where: { refreshToken: { not: null } } }), db.quickbooksLink.count({ where: { brokenAt: { not: null }, refreshToken: { not: null } } }),
+    db.invoice.count({ where: { booksError: { not: null }, company: { quickbooksLink: { is: { refreshToken: { not: null } } } } } }),
   ]);
-  return { microsoft, teams: teams.length, silent, xero, broken, notSent };
+  return { microsoft, teams: teams.length, silent, xero, broken, notSent, quickbooks, qbBroken, qbNotSent };
 }
 
 // How many customers used each module in the last 30 days.

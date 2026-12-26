@@ -75,7 +75,7 @@ export async function rulesFor(s: InvoiceSettings, company: string, currency: st
 // ---------- The comparison ----------
 
 export const INVOICE_INCLUDE = {
-  supplier: { select: { id: true, name: true, number: true, email: true, iban: true } }, company: { select: { id: true, name: true, currencyCode: true } },
+  supplier: { select: { id: true, name: true, number: true, email: true, iban: true } }, company: { select: { id: true, name: true, currencyCode: true, countryCode: true } },
   lines: { orderBy: { lineNo: "asc" }, include: { po: { select: { id: true, number: true, buyerId: true, supplierId: true, currencyCode: true, buyer: { select: { id: true, name: true, email: true, isActive: true, managerId: true } } } } } },
 } satisfies Prisma.InvoiceInclude;
 export type InvoiceRow = Prisma.InvoiceGetPayload<{ include: typeof INVOICE_INCLUDE }>;
@@ -226,12 +226,12 @@ export async function log(user: { id: string; tenantId: string }, inv: { id: str
   await audit({ tenantId: user.tenantId, userId: user.id, action: `invoice.${action}`, entityType: "Invoice", entityId: inv.id, details: { number: inv.number ?? "", ...details } as never });
 }
 
-// Marks one ready invoice as paid. by: null when Xero says so. False when it was not ready any more.
-export async function markPaid(id: string, companyId: string, on: Date, by: string | null) {
+// Marks one ready invoice as paid. by: null when the accounting program says so. False when it was not ready any more.
+export async function markPaid(id: string, companyId: string, on: Date, by: string | null, program = "") {
   const { count } = await db.invoice.updateMany({ where: { id, companyId, status: "READY" }, data: { status: "PAID", paidOn: on, paidById: by } });
   if (!count) return false;
   const inv = await db.invoice.findUniqueOrThrow({ where: { id }, include: { lines: true, creditFor: { include: { lines: true } } } });
-  await audit({ tenantId: inv.tenantId, userId: by, action: by ? "invoice.paid" : "invoice.xero_paid", entityType: "Invoice", entityId: id, details: { number: inv.number ?? "", on: on.toISOString().slice(0, 10) } });
+  await audit({ tenantId: inv.tenantId, userId: by, action: by ? "invoice.paid" : `invoice.${program}_paid`, entityType: "Invoice", entityId: id, details: { number: inv.number ?? "", on: on.toISOString().slice(0, 10) } });
   for (const p of new Set([...inv.lines, ...(inv.creditFor?.lines ?? [])].flatMap((l) => l.poId ?? []))) await closeIfDone(p);
   return true;
 }

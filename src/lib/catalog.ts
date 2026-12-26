@@ -1,5 +1,6 @@
 import "server-only";
 import { db } from "@/lib/db";
+import { shipToOf, usesSalesTax } from "@/lib/tax";
 import { hasPermission, type CurrentUser } from "@/lib/auth";
 import { moduleOn } from "@/lib/modules";
 import { isoDate, today } from "@/lib/dates";
@@ -131,18 +132,20 @@ type Draft = { supplier: Supplier; currency: string; buyerId: string; department
 
 // Makes draft POs from catalog items, with the same defaults as a PO made by hand.
 export async function draftPoMaker(tenantId: string, companyId: string) {
-  const company = await db.company.findFirstOrThrow({ where: { id: companyId, tenantId }, include: { termsTemplates: { where: { isActive: true } }, glAccounts: { where: { isActive: true } } } });
+  const company = await db.company.findFirstOrThrow({ where: { id: companyId, tenantId }, include: { termsTemplates: { where: { isActive: true } }, glAccounts: { where: { isActive: true } }, deliveryAddresses: { where: { isActive: true } } } });
   const categories = new Map((await db.category.findMany({ where: { tenantId, isActive: true } })).map((c) => [c.id, c]));
   const terms = new Set((await db.paymentTerm.findMany({ where: { tenantId }, select: { id: true } })).map((x) => x.id));
   return async (tx: Prisma.TransactionClient, d: Draft) => {
-    const s = d.supplier;
+    const s = d.supplier, shipTo = d.shipTo ?? company.defaultShipTo;
+    // USA: a saved address gives the sales tax. The buyer changes it on the draft for goods that are free of tax.
+    const place = usesSalesTax(company.countryCode) ? company.deliveryAddresses.find((a) => shipToOf(a).trim() === shipTo?.replace(/\r\n/g, "\n").trim()) : undefined;
     const { lines, net, tax, gross } = lineTotals(d.lines.map((l) => {
       const cat = l.categoryId ? categories.get(l.categoryId) : undefined;
-      return { ...l, categoryId: cat?.id ?? null, taxRate: 0, glAccountId: (cat?.glCode && company.glAccounts.find((x) => x.code === cat.glCode)?.id) || null };
+      return { ...l, categoryId: cat?.id ?? null, taxRate: Number(place?.taxRate ?? 0), glAccountId: (cat?.glCode && company.glAccounts.find((x) => x.code === cat.glCode)?.id) || null };
     }));
     const po = await tx.purchaseOrder.create({
       data: {
-        tenantId, companyId, supplierId: s.id, number: await nextPoNumber(tx, companyId), buyerId: d.buyerId, createdById: d.buyerId, currencyCode: d.currency, orderDate: today(), shipTo: d.shipTo ?? company.defaultShipTo,
+        tenantId, companyId, supplierId: s.id, number: await nextPoNumber(tx, companyId), buyerId: d.buyerId, createdById: d.buyerId, currencyCode: d.currency, orderDate: today(), shipTo, deliveryAddressId: place?.id ?? null,
         paymentTermId: s.paymentTermId && terms.has(s.paymentTermId) ? s.paymentTermId : null, incoterm: s.incoterm, incotermPlace: s.incotermPlace,
         termsTemplateId: (company.termsTemplates.find((x) => x.id === s.termsTemplateId) ?? company.termsTemplates.find((x) => x.isDefault))?.id ?? null,
         departmentId: d.departmentId, requestId: d.requestId, internalNotes: d.internalNotes, netTotal: net, taxTotal: tax, grossTotal: gross,

@@ -1,9 +1,9 @@
 import { cookies } from "next/headers";
 import { audit } from "@/lib/audit";
+import { mayConnect } from "@/lib/books-access";
 import { APP_URL, sendMail } from "@/lib/email";
 import { platformNotifyEmails } from "@/lib/subscription";
 import { connectXero, XERO_COOKIE, xeroPlaces, xeroPlacesUsed } from "@/lib/xero";
-import { mayConnectXero } from "@/lib/xero-access";
 
 export async function GET(req: Request) {
   const q = new URL(req.url).searchParams, store = await cookies();
@@ -12,7 +12,7 @@ export async function GET(req: Request) {
   store.delete({ name: XERO_COOKIE, path: "/auth/xero" });
   const go = (xero: string) => new Response(null, { status: 303, headers: { Location: `${APP_URL}/settings/xero?${new URLSearchParams({ xero, ...(flow ? { company: flow.companyId } : {}) })}`, "Cache-Control": "no-store" } });
   if (!flow?.state || q.get("state") !== flow.state) return go("failed");
-  const who = await mayConnectXero(flow.companyId);
+  const who = await mayConnect(flow.companyId, "xero");
   if (!who) return go("failed");
   const code = q.get("code");
   if (!code) return go(q.get("error") === "access_denied" ? "cancelled" : "failed");

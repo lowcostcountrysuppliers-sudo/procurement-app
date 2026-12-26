@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { SubmitButton } from "@/components/submit-button";
+import { taxWord } from "@/lib/tax";
 import { formatDate, formatMoney } from "@/lib/po";
 import type { poProgress } from "@/lib/receipts";
 import { INVOICE_STATUS } from "@/lib/invoice-match";
@@ -14,7 +15,7 @@ export function ProgressCards({ p }: { p: Progress }) {
   const box = (label: string, value: number, note: React.ReactNode) => <div className={card}><p className="text-sm font-semibold text-slate-900">{label}</p><p className="mt-1 text-xl font-semibold tabular-nums text-slate-900">{formatMoney(value, po.currencyCode)}</p><p className="text-sm text-slate-500">{note}</p></div>;
   return (
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-      {box("Ordered", Number(po.netTotal), `${po.lines.length} line${po.lines.length === 1 ? "" : "s"}, without VAT`)}
+      {box("Ordered", Number(po.netTotal), `${po.lines.length} line${po.lines.length === 1 ? "" : "s"}, without ${taxWord(po.company.countryCode)}`)}
       {box("Arrived in good order", p.arrivedValue, last ? `${last.number}, ${formatDate(last.receivedOn)}${live.length > 1 ? ` and ${live.length - 1} more` : ""}` : p.any ? "" : "Nothing yet")}
       {box("On invoices", p.invoicedValue, `${invoices.length || "No"} invoice${invoices.length === 1 ? "" : "s"}`)}
       {box("Paid", p.paidValue, !invoices.length ? "" : waiting ? `${waiting.number}: ${INVOICE_STATUS[waiting.status].label.toLowerCase()}` : "Everything is paid")}

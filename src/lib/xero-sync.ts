@@ -1,23 +1,12 @@
 import "server-only";
-import { audit } from "@/lib/audit";
+import { BooksError, no } from "@/lib/books";
+import type { BooksInvoice as Inv, Driver, Sent } from "@/lib/books-sync";
 import { db } from "@/lib/db";
-import { markPaid } from "@/lib/invoices";
 import { round2 } from "@/lib/po";
-import { blockedTenantIds } from "@/lib/subscription";
-import { listsOf, quoted, readLists, xero, xeroDate, XeroError, xeroReady, type XeroLists, type XeroTax } from "@/lib/xero";
-import type { Prisma, XeroLink } from "@/generated/prisma/client";
+import { listsOf, quoted, readLists, xero, xeroDate, xeroReady, type XeroLists, type XeroTax } from "@/lib/xero";
+import type { XeroLink } from "@/generated/prisma/client";
 
-// Keeps Xero in step with the invoices of a company:
-// - ready invoices and credit notes are sent, once each;
-// - one that is opened again, rejected or cancelled here is removed there, and sent again when it is ready again;
-// - one that is paid there becomes paid here.
-// Every run starts from what is saved, so a run that was cut off is simply finished by the next one.
-
-const PER_RUN = 12; // new invoices per run: Xero allows 60 calls a minute, and one invoice needs about 5
-const DONE = ["READY", "PAID"] as const;
-
-const INCLUDE = { supplier: true, lines: { orderBy: { lineNo: "asc" }, include: { glAccount: true, po: { select: { number: true, lines: { select: { lineNo: true, taxRate: true, taxCode: { select: { kind: true } } } } } } } } } satisfies Prisma.InvoiceInclude;
-type Inv = Prisma.InvoiceGetPayload<{ include: typeof INCLUDE }>;
+// What Xero needs: accounts, VAT, contacts and documents. When something is sent is decided in books-sync.ts.
 
 // ---------- Which account and which VAT in Xero ----------
 
@@ -37,8 +26,8 @@ export const taxFor = (link: { taxes: unknown; lists: unknown }, key: string) =>
 };
 // The rates to choose for under Settings: the tax codes of the company and 0%.
 export async function rateKeys(companyId: string) {
-  const codes = await db.taxCode.findMany({ where: { companyId, isActive: true } });
-  const rates = [...new Set([0, ...codes.filter((c) => c.kind !== "REVERSE_CHARGE").map((c) => Number(c.ratePercent))])].sort((a, b) => b - a).map(String);
+  const [codes, addresses] = await Promise.all([db.taxCode.findMany({ where: { companyId, isActive: true } }), db.deliveryAddress.findMany({ where: { companyId, isActive: true } })]);
+  const rates = [...new Set([0, ...addresses.map((a) => Number(a.taxRate)), ...codes.filter((c) => c.kind !== "REVERSE_CHARGE").map((c) => Number(c.ratePercent))])].sort((a, b) => b - a).map(String);
   return codes.some((c) => c.kind === "REVERSE_CHARGE") ? [...rates, "RC"] : rates;
 }
 
@@ -53,8 +42,6 @@ export function lineRates(inv: { net: unknown; vat: unknown; lines: { lineTotal:
   const each = ordered.map((o) => Number(o!.taxRate));
   return Math.abs(inv.lines.reduce((a, l, i) => a + (Number(l.lineTotal) * each[i]) / 100, 0) - vat) <= slack ? each.map(String) : null;
 }
-
-const no = (text: string): never => { throw new XeroError("refused", text); };
 
 export function lineItems(inv: Inv, link: XeroLink) {
   const lists = listsOf(link), rates = [...new Set((lists.taxes ?? []).map((t) => t.rate))];
@@ -84,7 +71,6 @@ export function lineItems(inv: Inv, link: XeroLink) {
 type Doc = { InvoiceID?: string; CreditNoteID?: string; Status: string; Total: number; CurrencyCode: string; AmountPaid?: number; AmountCredited?: number; RemainingCredit?: number; FullyPaidOnDate?: string };
 const place = (i: { kind: string }) => (i.kind === "CREDIT_NOTE" ? { path: "CreditNotes", id: "CreditNoteID", no: "CreditNoteNumber", type: "ACCPAYCREDIT" } as const : { path: "Invoices", id: "InvoiceID", no: "InvoiceNumber", type: "ACCPAY" } as const);
 const gone = (d: Doc) => ["DELETED", "VOIDED"].includes(d.Status);
-const note = (inv: { id: string; tenantId: string; number: string | null }, action: string, details: Record<string, string> = {}) => audit({ tenantId: inv.tenantId, action: `invoice.${action}`, entityType: "Invoice", entityId: inv.id, details: { number: inv.number ?? "", ...details } });
 
 type Contact = { ContactID: string; Name: string; ContactStatus: string };
 async function findContact(companyId: string, s: NonNullable<Inv["supplier"]>) {
@@ -112,21 +98,15 @@ async function addContact(companyId: string, s: NonNullable<Inv["supplier"]>) {
   return keepContact(companyId, s.id, Contacts[0].ContactID);
 }
 
-async function sendOne(link: XeroLink, inv: Inv) {
-  const { companyId } = link, at = place(inv), day = (d: Date) => d.toISOString().slice(0, 10);
-  const sent = (id: string, found: boolean) => db.invoice.update({ where: { id: inv.id }, data: { xeroId: id, xeroOrg: link.orgId, xeroFor: inv.checkedAt, xeroFound: found, xeroError: null } });
+async function sendDocument(companyId: string, inv: Inv) {
+  const link = await db.xeroLink.findUniqueOrThrow({ where: { companyId } }), at = place(inv), day = (d: Date) => d.toISOString().slice(0, 10);
   let contact = await findContact(companyId, inv.supplier!);
   if (contact) {
     // Already typed in Xero, or sent just before the answer got lost? Then it must not be there twice.
     const where = `Type=="${at.type}" AND ${at.no}==${quoted(inv.number!)} AND Contact.ContactID==guid("${contact}")`;
     const there = ((await xero<Record<string, Doc[]>>(companyId, `${at.path}?${new URLSearchParams({ where, page: "1" })}`))[at.path] ?? []).filter((d) => !gone(d));
     const same = there.find((d) => Math.abs(d.Total - Number(inv.total)) < 0.005 && d.CurrencyCode === inv.currencyCode);
-    if (same) {
-      const id = same[at.id]!;
-      if (await db.invoice.count({ where: { companyId, xeroId: id, id: { not: inv.id } } })) return no("Xero has only one bill with this number, and it belongs to another invoice here.");
-      await sent(id, true);
-      return note(inv, "xero_found");
-    }
+    if (same) return { id: same[at.id]!, found: true };
     if (there.length) return no(`Xero already has ${inv.kind === "CREDIT_NOTE" ? "credit note" : "bill"} ${inv.number} of this supplier with another amount (${there[0].Total.toLocaleString("en-GB", { minimumFractionDigits: 2 })} ${there[0].CurrencyCode}). Please check it in Xero.`);
   }
   const lines = lineItems(inv, link);
@@ -141,163 +121,64 @@ async function sendOne(link: XeroLink, inv: Inv) {
     id = made[at.path][0][at.id]!;
   } catch (e) {
     // The contact may have been archived or merged in Xero: look for it again next time.
-    if (e instanceof XeroError && e.kind === "refused" && /contact/i.test(e.message)) await db.xeroContact.deleteMany({ where: { companyId, supplierId: inv.supplierId! } });
+    if (e instanceof BooksError && e.kind === "refused" && /contact/i.test(e.message)) await db.xeroContact.deleteMany({ where: { companyId, supplierId: inv.supplierId! } });
     throw e;
   }
-  await sent(id, false);
-  await note(inv, "xero_sent", { as: link.asDraft ? "draft" : "ready to pay" });
-  const file = await db.invoiceFile.findFirst({ where: { invoiceId: inv.id, isMain: true } });
-  if (!file) return;
-  try {
-    const name = `${inv.number!.replace(/[^\w.-]+/g, "-")}.${file.mime === "application/pdf" ? "pdf" : file.mime.split("/")[1]}`;
-    await xero(companyId, `${at.path}/${id}/Attachments/${encodeURIComponent(name)}`, { method: "PUT", file: { data: file.data, mime: file.mime }, idempotencyKey: `file-${file.id}-${id}` });
-  } catch (e) {
-    if (!(e instanceof XeroError)) throw e;
-    await note(inv, "xero_no_file", { why: e.message });
-  }
+  return {
+    id, found: false, as: link.asDraft ? "draft" : "ready to pay",
+    file: async () => {
+      const file = await db.invoiceFile.findFirst({ where: { invoiceId: inv.id, isMain: true } });
+      if (file) await xero(companyId, `${at.path}/${id}/Attachments/${encodeURIComponent(fileName(inv.number!, file.mime))}`, { method: "PUT", file: { data: file.data, mime: file.mime }, idempotencyKey: `file-${file.id}-${id}` });
+    },
+  };
 }
+export const fileName = (number: string, mime: string) => `${number.replace(/[^\w.-]+/g, "-")}.${mime === "application/pdf" ? "pdf" : mime.split("/")[1]}`;
 
-const read = async (companyId: string, i: { kind: string; xeroId: string | null }) => {
+const read = async (companyId: string, i: { kind: string; booksId: string | null }) => {
   const at = place(i);
-  try { return (await xero<Record<string, Doc[]>>(companyId, `${at.path}/${i.xeroId}`))[at.path][0]; }
-  catch (e) { if (e instanceof XeroError && e.status === 404) return null; throw e; }
+  try { return (await xero<Record<string, Doc[]>>(companyId, `${at.path}/${i.booksId}`))[at.path][0]; }
+  catch (e) { if (e instanceof BooksError && e.status === 404) return null; throw e; }
 };
 const partlyPaid = (d: Doc) => d.Status === "PAID" || !!d.AmountPaid || !!d.AmountCredited || (d.RemainingCredit !== undefined && d.Status === "AUTHORISED" && d.RemainingCredit < d.Total - 0.004);
 
-async function removeOne(companyId: string, inv: { id: string; tenantId: string; number: string | null; kind: string; xeroId: string | null; xeroFound: boolean }) {
-  if (!inv.xeroFound) {
-    const at = place(inv), doc = await read(companyId, inv);
-    if (doc && !gone(doc)) {
-      if (partlyPaid(doc)) return no("It was changed here, but it is already paid in Xero. Please correct it in Xero.");
-      await xero(companyId, `${at.path}/${inv.xeroId}`, { method: "POST", body: { [at.path]: [{ [at.id]: inv.xeroId, Status: doc.Status === "AUTHORISED" ? "VOIDED" : "DELETED" }] } });
-      await note(inv, "xero_removed");
-    }
-  }
-  await db.invoice.update({ where: { id: inv.id }, data: { xeroId: null, xeroOrg: null, xeroFor: null, xeroFound: false, xeroAsked: true } });
+async function removeDocument(companyId: string, inv: Sent) {
+  const at = place(inv), doc = await read(companyId, inv);
+  if (doc) await xero(companyId, `${at.path}/${inv.booksId}`, { method: "POST", body: { [at.path]: [{ [at.id]: inv.booksId, Status: doc.Status === "AUTHORISED" ? "VOIDED" : "DELETED" }] } });
 }
 
-// ---------- A run for one company ----------
-
-const active = (companyId: string) => (xeroReady() ? db.xeroLink.findFirst({ where: { companyId, refreshToken: { not: null }, brokenAt: null, tenant: { NOT: { modulesOff: { hasSome: ["xero", "invoices"] } } } } }) : null);
-
-type Result = { sent: number; paid: number; problem?: string };
-type Options = { look?: boolean; again?: string };
-
-async function run(companyId: string, o: Options): Promise<Result> {
-  const out: Result = { sent: 0, paid: 0 };
-  let link = await active(companyId);
-  if (!link) return { ...out, problem: "Xero is not connected. A company admin connects it under Settings, Xero." };
-  const mine = { companyId, xeroOrg: link.orgId, xeroId: { not: null } };
-  // A problem that only somebody can solve is written on the invoice; anything else ends this run and is tried again later.
-  const each = async (id: string, work: () => Promise<unknown>) => {
-    try { await work(); return true; } catch (e) {
-      if (!(e instanceof XeroError) || e.kind !== "refused") throw e;
-      await db.invoice.update({ where: { id }, data: { xeroError: e.message } });
-      return false;
-    }
-  };
-  try {
-    if (!link.listsAt || (o.look && Date.now() - link.listsAt.getTime() > 86_400_000)) { await readLists(companyId); link = (await active(companyId))!; }
-    if (o.again) {
-      const inv = await db.invoice.findFirst({ where: { ...mine, id: o.again } });
-      if (inv) { const doc = await read(companyId, inv); if (!doc || gone(doc)) await db.invoice.update({ where: { id: inv.id }, data: { xeroId: null, xeroOrg: null, xeroFor: null, xeroFound: false } }); }
-    }
-    const changed = await db.invoice.findMany({ where: { ...mine, xeroError: null, OR: [{ status: { notIn: [...DONE] } }, { NOT: { xeroFor: { equals: db.invoice.fields.checkedAt } } }] }, take: 30 });
-    for (const inv of changed) await each(inv.id, () => removeOne(companyId, inv));
-
-    const waiting = await db.invoice.findMany({
-      where: { companyId, status: { in: [...DONE] }, xeroId: null, xeroError: null, supplierId: { not: null }, ...waitingFor(link) },
-      include: INCLUDE, orderBy: { readyAt: "asc" }, take: PER_RUN,
-    });
-    for (const inv of waiting) if (await each(inv.id, () => sendOne(link!, inv))) out.sent++;
-
-    if (o.look) {
-      if (link.readPaid) out.paid = await lookPaid(link, mine);
-      await db.xeroLink.update({ where: { companyId }, data: { lookedAt: new Date() } });
-    }
-  } catch (e) {
-    if (!(e instanceof XeroError)) throw e;
-    console.error("Xero:", e.message);
-    out.problem = e.kind === "broken" ? "Xero no longer accepts the connection. A company admin connects it again under Settings, Xero." : "Xero does not answer right now. The app tries again by itself.";
-  }
-  return out;
-}
-export const waitingFor = (link: { sendOn: boolean; connectedAt: Date }) => (link.sendOn ? { OR: [{ xeroAsked: true }, { readyAt: { gte: link.connectedAt } }] } : { xeroAsked: true });
-
-async function lookPaid(link: XeroLink, mine: Prisma.InvoiceWhereInput) {
-  const { companyId } = link, open = await db.invoice.findMany({ where: { ...mine, status: "READY", xeroError: null }, select: { id: true, kind: true, xeroId: true } });
-  let paid = 0;
-  const take = async (docs: Doc[], id: "InvoiceID" | "CreditNoteID") => {
+const paid: Driver["paid"] = async ({ companyId, lookedAt }, open) => {
+  const out: Awaited<ReturnType<Driver["paid"]>> = [];
+  const take = (docs: Doc[], id: "InvoiceID" | "CreditNoteID") => {
     for (const d of docs) {
-      const inv = open.find((i) => i.xeroId === d[id]);
-      if (!inv) continue;
-      if (d.Status === "PAID") { if (await markPaid(inv.id, companyId, xeroDate(d.FullyPaidOnDate) ?? new Date(new Date().toISOString().slice(0, 10)), null)) paid++; }
-      else if (gone(d)) await db.invoice.update({ where: { id: inv.id }, data: { xeroError: "It was deleted in Xero. Try again sends it once more." } });
+      if (d.Status === "PAID") out.push({ booksId: d[id]!, on: xeroDate(d.FullyPaidOnDate) ?? new Date(new Date().toISOString().slice(0, 10)) });
+      else if (gone(d)) out.push({ booksId: d[id]!, on: "gone" });
     }
   };
-  const bills = open.filter((i) => i.kind === "INVOICE").map((i) => i.xeroId!);
-  for (let i = 0; i < bills.length; i += 40) await take((await xero<{ Invoices: Doc[] }>(companyId, `Invoices?${new URLSearchParams({ IDs: bills.slice(i, i + 40).join(","), page: "1" })}`)).Invoices, "InvoiceID");
+  const bills = open.filter((i) => i.kind === "INVOICE").map((i) => i.booksId);
+  for (let i = 0; i < bills.length; i += 40) take((await xero<{ Invoices: Doc[] }>(companyId, `Invoices?${new URLSearchParams({ IDs: bills.slice(i, i + 40).join(","), page: "1" })}`)).Invoices, "InvoiceID");
   // Credit notes cannot be asked for by a list of ids, so the app reads those that changed since the last look.
   if (open.some((i) => i.kind === "CREDIT_NOTE")) {
-    const since = link.lookedAt && new Date(link.lookedAt.getTime() - 3_600_000);
+    const since = lookedAt && new Date(lookedAt.getTime() - 3_600_000);
     for (let page = 1; page <= 10; page++) {
       const { CreditNotes } = await xero<{ CreditNotes: Doc[] }>(companyId, `CreditNotes?${new URLSearchParams({ where: 'Type=="ACCPAYCREDIT"', page: String(page) })}`, { since });
-      await take(CreditNotes, "CreditNoteID");
+      take(CreditNotes, "CreditNoteID");
       if (CreditNotes.length < 100) break;
     }
   }
-  return paid;
-}
+  return out;
+};
 
-// One run at a time per company. The page code and the timer are separate bundles, so the list lives on globalThis.
-const running = ((globalThis as { xeroRuns?: Map<string, Promise<unknown>> }).xeroRuns ??= new Map());
-export async function syncXero(companyId: string, o: Options = {}): Promise<Result> {
-  if (!xeroReady() || !companyId) return { sent: 0, paid: 0 };
-  const before = running.get(companyId) ?? Promise.resolve();
-  const mine = before.catch(() => {}).then(() => run(companyId, o));
-  running.set(companyId, mine);
-  try { return await mine; }
-  catch (e) { console.error("Xero run failed:", e instanceof Error ? e.message : e); return { sent: 0, paid: 0, problem: "Something went wrong with Xero. The app tries again by itself." }; }
-  finally { if (running.get(companyId) === mine) running.delete(companyId); }
-}
-
-// Timer: sends what is waiting every few minutes, and looks once an hour what is paid.
-export async function runXero() {
-  if (!xeroReady()) return { sent: 0, paid: 0 };
-  const links = await db.xeroLink.findMany({ where: { refreshToken: { not: null }, brokenAt: null, tenantId: { notIn: await blockedTenantIds() }, tenant: { NOT: { modulesOff: { hasSome: ["xero", "invoices"] } } } }, select: { companyId: true, lookedAt: true } });
-  const sum = { sent: 0, paid: 0 };
-  for (const l of links) {
-    const r = await syncXero(l.companyId, { look: !l.lookedAt || Date.now() - l.lookedAt.getTime() > 55 * 60_000 });
-    sum.sent += r.sent; sum.paid += r.paid;
-  }
-  return sum;
-}
-
-// Before an invoice is corrected, cancelled or decided again: null, or why that is not possible.
-export async function xeroBlocksChange(inv: { companyId: string; kind: string; xeroId: string | null; xeroOrg: string | null }) {
-  if (!inv.xeroId) return null;
-  const link = await active(inv.companyId);
-  if (!link || link.orgId !== inv.xeroOrg) return null;
-  try {
-    const doc = await read(inv.companyId, inv);
-    return doc && partlyPaid(doc) ? "This is already paid in Xero, completely or in part, so it cannot be changed here any more." : null;
-  } catch (e) {
-    if (!(e instanceof XeroError)) throw e;
-    return e.kind === "broken" ? null : "Xero does not answer right now, so the app cannot see if it is already paid. Please try again in a few minutes.";
-  }
-}
-
-// ---------- What people see ----------
-
-export type XeroState = { state: "in" | "sending" | "error" | "old"; text: string; url?: string };
-export function xeroState(link: XeroLink, i: { status: string; kind: string; xeroId: string | null; xeroOrg: string | null; xeroError: string | null; xeroAsked: boolean; readyAt: Date | null }): XeroState | null {
-  const url = i.xeroId && i.xeroOrg === link.orgId ? `https://go.xero.com/organisationlogin/default.aspx?${link.shortCode ? `shortcode=${encodeURIComponent(link.shortCode)}&` : ""}redirecturl=/AccountsPayable/${i.kind === "CREDIT_NOTE" ? "ViewCreditNote.aspx?creditNoteID" : "Edit.aspx?InvoiceID"}=${i.xeroId}` : undefined;
-  if (i.xeroError) return { state: "error", text: i.xeroError, url };
-  if (url) return { state: "in", text: "In Xero", url };
-  if (!["READY", "PAID"].includes(i.status)) return null;
-  return i.xeroAsked || (link.sendOn && i.readyAt && i.readyAt >= link.connectedAt) ? { state: "sending", text: "Being sent" } : { state: "old", text: link.sendOn ? "From before Xero was connected" : "Not sent" };
-}
-// For the invoice pages; null when this company does not use Xero.
-export async function shownLink(companyId: string) {
-  return xeroReady() ? db.xeroLink.findFirst({ where: { companyId, refreshToken: { not: null }, tenant: { NOT: { modulesOff: { hasSome: ["xero", "invoices"] } } } } }) : null;
-}
+const USED = { refreshToken: { not: null }, tenant: { NOT: { modulesOff: { hasSome: ["xero", "invoices"] } } } };
+export const xeroProgram: Driver = {
+  program: "Xero", readLists, send: sendDocument, remove: removeDocument, paid,
+  async link(companyId) {
+    const l = xeroReady() ? await db.xeroLink.findFirst({ where: { companyId, ...USED } }) : null;
+    return l && {
+      program: "Xero", companyId, org: l.orgId, sendOn: l.sendOn, readPaid: l.readPaid, connectedAt: l.connectedAt, listsAt: l.listsAt, lookedAt: l.lookedAt, broken: !!l.brokenAt,
+      page: (i) => `https://go.xero.com/organisationlogin/default.aspx?${l.shortCode ? `shortcode=${encodeURIComponent(l.shortCode)}&` : ""}redirecturl=/AccountsPayable/${i.kind === "CREDIT_NOTE" ? "ViewCreditNote.aspx?creditNoteID" : "Edit.aspx?InvoiceID"}=${i.booksId}`,
+    };
+  },
+  companies: async () => (xeroReady() ? (await db.xeroLink.findMany({ where: { brokenAt: null, ...USED }, select: { companyId: true } })).map((l) => l.companyId) : []),
+  looked: (companyId) => db.xeroLink.update({ where: { companyId }, data: { lookedAt: new Date() } }),
+  async state(companyId, inv) { const d = await read(companyId, inv); return !d || gone(d) ? "gone" : partlyPaid(d) ? "paid" : "open"; },
+};

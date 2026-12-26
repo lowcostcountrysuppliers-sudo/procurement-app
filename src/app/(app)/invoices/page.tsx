@@ -3,6 +3,7 @@ import { SubmitButton } from "@/components/submit-button";
 import { today } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { invoiceReader, stuck } from "@/lib/invoice-ai";
+import { taxWord } from "@/lib/tax";
 import { addDays, doubleOf, forMeWhere, INVOICE_INCLUDE, invoiceSettings, invoiceWhere, paidPeriod, paidTotals, poNumbers, requireInvoices, signed, statusText, withWhom } from "@/lib/invoices";
 import { formatDate, formatMoney, toCompanyCurrency } from "@/lib/po";
 import type { InvoiceStatus, Prisma } from "@/generated/prisma/client";
@@ -61,10 +62,10 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
           </Link>
         ))}
       </div>
-      {paid.length > 0 && <PaidOverview totals={paid} year={period?.year ?? paid[0].year} month={period?.month ?? null} currency={company.currencyCode} />}
+      {paid.length > 0 && <PaidOverview totals={paid} year={period?.year ?? paid[0].year} month={period?.month ?? null} currency={company.currencyCode} tax={taxWord(company.countryCode)} />}
       <section className={`${card} overflow-x-auto`}>
         <table className="w-full text-left text-sm">
-          <thead className="text-xs text-slate-500"><tr>{["Supplier", "Invoice", "Order", active?.key === "done" ? "Paid on" : "Pay by", "Status", "Total with VAT"].map((h, i) => <th key={h} className={`whitespace-nowrap border-b border-slate-200 pb-2 pr-4 font-medium ${i === 5 ? "text-right" : ""}`}>{h}</th>)}</tr></thead>
+          <thead className="text-xs text-slate-500"><tr>{["Supplier", "Invoice", "Order", active?.key === "done" ? "Paid on" : "Pay by", "Status", `Total with ${taxWord(company.countryCode)}`].map((h, i) => <th key={h} className={`whitespace-nowrap border-b border-slate-200 pb-2 pr-4 font-medium ${i === 5 ? "text-right" : ""}`}>{h}</th>)}</tr></thead>
           <tbody className="divide-y divide-slate-100">
             {rows.map((r, i) => (
               <tr key={r.id} className="align-top">

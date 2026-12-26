@@ -7,7 +7,7 @@ const monthName = (m: number, style: "short" | "long") => new Date(Date.UTC(2000
 const count = (n: number) => `${n} invoice${n === 1 ? "" : "s"}`;
 
 // Only for Finance: what was paid per year and per month. A click on a month shows its invoices in the list below.
-export function PaidOverview({ totals, year, month, currency }: { totals: Awaited<ReturnType<typeof paidTotals>>; year: number; month: number | null; currency: string }) {
+export function PaidOverview({ totals, year, month, currency, tax }: { totals: Awaited<ReturnType<typeof paidTotals>>; year: number; month: number | null; currency: string; tax: string }) {
   const y = totals.find((t) => t.year === year) ?? { year, n: 0, net: 0, total: 0, missing: false, months: [] };
   const period = month === null ? String(year) : `${year}-${String(month + 1).padStart(2, "0")}`, title = month === null ? String(year) : `${monthName(month, "long")} ${year}`;
   return (
@@ -20,7 +20,7 @@ export function PaidOverview({ totals, year, month, currency }: { totals: Awaite
         {totals.map((t) => (
           <Link key={t.year} href={`/invoices?show=done&paid=${t.year}`} aria-current={t.year === year ? "true" : undefined} className={`rounded-xl border px-4 py-2 hover:border-blue-300 ${t.year === year ? "border-blue-600 bg-blue-50" : "border-slate-200"}`}>
             <span className="block text-sm font-semibold text-slate-900">{t.year}</span><span className="block text-xl font-bold tabular-nums text-slate-900">{formatMoney(t.total, currency)}</span>
-            <span className="block text-xs text-slate-500">{count(t.n)}, {formatMoney(t.net, currency)} without VAT</span>
+            <span className="block text-xs text-slate-500">{count(t.n)}, {formatMoney(t.net, currency)} without {tax}</span>
           </Link>
         ))}
       </nav>
@@ -32,7 +32,7 @@ export function PaidOverview({ totals, year, month, currency }: { totals: Awaite
             : <div key={m} className="rounded-lg border border-slate-100 px-3 py-2 text-slate-400">{label}</div>;
         })}
       </div>
-      <p className="text-sm text-slate-500">Totals with VAT, by the day of payment. Credit notes are taken off. Other currencies are converted with the rate of that day. Click a month to see its invoices. Only Finance sees this.{y.missing && " Some invoices have no exchange rate and are not in the totals."}</p>
+      <p className="text-sm text-slate-500">Totals with {tax}, by the day of payment. Credit notes are taken off. Other currencies are converted with the rate of that day. Click a month to see its invoices. Only Finance sees this.{y.missing && " Some invoices have no exchange rate and are not in the totals."}</p>
     </section>
   );
 }

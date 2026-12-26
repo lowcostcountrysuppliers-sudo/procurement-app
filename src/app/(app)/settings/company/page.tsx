@@ -2,6 +2,7 @@ import { CURRENCIES } from "@/lib/reference-data";
 import { redirect } from "next/navigation";
 import { requireUser, hasPermission } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { usesSalesTax } from "@/lib/tax";
 import { saveCompany } from "../actions";
 import { SettingsHeader, cell, saveBtn } from "../ui";
 
@@ -39,7 +40,7 @@ export default async function CompanySettingsPage({ searchParams }: { searchPara
           <label className="block text-sm"><span className="font-medium text-slate-700">Main currency</span>
             <select name="currencyCode" defaultValue={c.currencyCode} className={`${cell} mt-1 block w-full`}>{CURRENCIES.map((x) => <option key={x.code} value={x.code}>{x.code} – {x.name}</option>)}</select>
             <span className="mt-1 block text-xs text-slate-500">Used for reports, the PO no-approval limit and approval rule amounts. Each PO or contract can still use its own currency.</span></label>
-          {field("vatNumber", "VAT / tax number")}
+          {field("vatNumber", usesSalesTax(c.countryCode) ? "Tax ID (EIN)" : "VAT / tax number")}
           {field("companyRegNo", "Company registration no.")}
           {field("addressLine1", "Address line 1")}
           {field("addressLine2", "Address line 2")}

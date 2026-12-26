@@ -57,7 +57,7 @@ export function Upload({ tripId, reading, ai }: { tripId?: string; reading: bool
         className={`flex flex-wrap items-center justify-center gap-x-5 gap-y-3 rounded-2xl border-2 border-dashed px-5 py-7 text-center ${over ? "border-blue-600 bg-blue-50" : "border-slate-300 bg-white"}`}>
         <div>
           <p className="font-semibold text-slate-900">{busy ? `Uploading receipt ${Math.min(done + 1, total)} of ${total}…` : "Drop your receipts here"}</p>
-          <p className="text-sm text-slate-500">Photos, scans or PDF, up to {MAX_FILES} files at once.{ai ? " We read the shop, date, amount and VAT for you." : ""}</p>
+          <p className="text-sm text-slate-500">Photos, scans or PDF, up to {MAX_FILES} files at once.{ai ? " We read the shop, date, amount and tax for you." : ""}</p>
         </div>
         <input ref={pick} type="file" multiple accept={TYPES} onChange={chosen} className="sr-only" aria-label="Choose receipts" tabIndex={-1} />
         <input ref={camera} type="file" accept="image/jpeg,image/png" capture="environment" onChange={chosen} className="sr-only" aria-label="Take a photo of a receipt" tabIndex={-1} />

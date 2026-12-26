@@ -14,10 +14,10 @@ export default async function EditPoPage({ params }: { params: Promise<{ id: str
   if (!po) notFound();
   if (!hasPermission(user, "po.manage", po.companyId)) return <p className="text-slate-600">You do not have permission to edit this PO.</p>;
   if (po.status !== "DRAFT" && po.status !== "REJECTED") redirect(`/purchase-orders/${id}`);
-  const data = await poFormData(user, { paymentTermId: po.paymentTermId, glAccountIds: po.lines.flatMap((l) => l.glAccountId ?? []), costCentreIds: po.lines.flatMap((l) => l.costCentreId ?? []) });
+  const data = await poFormData(user, { deliveryAddressId: po.deliveryAddressId, paymentTermId: po.paymentTermId, glAccountIds: po.lines.flatMap((l) => l.glAccountId ?? []), costCentreIds: po.lines.flatMap((l) => l.costCentreId ?? []) });
   const str = (v: unknown) => (v == null ? "" : v instanceof Date ? isoDate(v) : String(v));
   const header = Object.fromEntries(
-    ["id", "companyId", "supplierId", "currencyCode", "orderDate", "quoteNo", "quoteDate", "ackDueDate", "shipTo", "incoterm", "incotermPlace",
+    ["id", "companyId", "supplierId", "currencyCode", "orderDate", "quoteNo", "quoteDate", "ackDueDate", "shipTo", "deliveryAddressId", "incoterm", "incotermPlace",
       "freightBy", "paymentTermId", "termsTemplateId", "termsText", "buyerPhone", "projectNo", "departmentId", "notes", "internalNotes"].map((k) => [k, str(po[k as keyof typeof po])]),
   );
   if (!data.suppliers.some((s) => s.id === po.supplierId)) header.supplierId = "";

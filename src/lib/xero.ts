@@ -1,5 +1,5 @@
 import "server-only";
-import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
+import { BooksError, forgetSent, send as sendTo, tokenBox } from "@/lib/books";
 import { db } from "@/lib/db";
 import { APP_URL, sendMail } from "@/lib/email";
 import type { XeroLink } from "@/generated/prisma/client";
@@ -22,37 +22,15 @@ export const connected = (l: XeroLink | null): l is XeroLink => !!l?.refreshToke
 
 export const authorizeUrl = (state: string) => `${AUTHORIZE}?${new URLSearchParams({ response_type: "code", client_id: process.env.XERO_CLIENT_ID!, redirect_uri: XERO_REDIRECT, scope: SCOPES, state })}`;
 
-// temporary: try again later. refused: Xero says why, somebody has to change something. broken: connect again.
-export class XeroError extends Error {
-  constructor(public kind: "temporary" | "refused" | "broken", message: string, public status = 0) { super(message); }
-}
-
-// ---------- Tokens, encrypted in the database ----------
-
-const key = () => Buffer.from(hkdfSync("sha256", process.env.XERO_CLIENT_SECRET!, "", "xero-tokens", 32));
-function seal(text: string) {
-  const iv = randomBytes(12), c = createCipheriv("aes-256-gcm", key(), iv), body = Buffer.concat([c.update(text, "utf8"), c.final()]);
-  return Buffer.concat([iv, c.getAuthTag(), body]).toString("base64");
-}
-function open(sealed: string) {
-  try {
-    const b = Buffer.from(sealed, "base64"), d = createDecipheriv("aes-256-gcm", key(), b.subarray(0, 12));
-    d.setAuthTag(b.subarray(12, 28));
-    return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString("utf8");
-  } catch { throw new XeroError("broken", "The saved connection cannot be read."); }
-}
+const { seal, open } = tokenBox(() => process.env.XERO_CLIENT_SECRET!, "xero-tokens"), send = (url: string, init: RequestInit) => sendTo("Xero", url, init);
 
 type Tokens = { access_token: string; refresh_token: string; expires_in: number };
-async function send(url: string, init: RequestInit) {
-  try { return await fetch(url, { ...init, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(25_000) }); }
-  catch (e) { throw new XeroError("temporary", `Xero did not answer (${e instanceof Error ? e.name : "unknown"}).`); }
-}
 async function tokenCall(body: Record<string, string>): Promise<Tokens> {
   const res = await send(`${IDENTITY}/token`, { method: "POST", headers: { Authorization: `Basic ${Buffer.from(`${process.env.XERO_CLIENT_ID}:${process.env.XERO_CLIENT_SECRET}`).toString("base64")}` }, body: new URLSearchParams(body) });
   const b = (await res.json().catch(() => ({}))) as Partial<Tokens> & { error?: string };
   if (res.ok && b.access_token && b.refresh_token) return b as Tokens;
   // Only "invalid_grant" means that the connection has ended. A wrong secret on our side must not disconnect every customer.
-  throw new XeroError(b.error === "invalid_grant" ? "broken" : "temporary", `Xero refused the connection (${b.error ?? res.status}).`);
+  throw new BooksError(b.error === "invalid_grant" ? "broken" : "temporary", `Xero refused the connection (${b.error ?? res.status}).`);
 }
 const stored = (t: Tokens) => ({ accessToken: seal(t.access_token), refreshToken: seal(t.refresh_token), accessUntil: new Date(Date.now() + (t.expires_in - 120) * 1000) });
 
@@ -61,7 +39,7 @@ async function accessToken(companyId: string, old?: string): Promise<{ token: st
   return db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT 1 AS ok FROM "XeroLink" WHERE "companyId" = ${companyId} FOR UPDATE`;
     const l = await tx.xeroLink.findUnique({ where: { companyId } });
-    if (!connected(l) || !l.accessToken) throw new XeroError("broken", "Xero is not connected.");
+    if (!connected(l) || !l.accessToken) throw new BooksError("broken", "Xero is not connected.");
     const token = open(l.accessToken);
     if (token !== old && l.accessUntil && l.accessUntil > new Date()) return { token, orgId: l.orgId };
     const t = await tokenCall({ grant_type: "refresh_token", refresh_token: open(l.refreshToken!) });
@@ -99,14 +77,14 @@ export async function xero<T>(companyId: string, path: string, o: Call = {}): Pr
       });
       if (res.ok) return (await res.json()) as T;
       if (res.status === 401 && attempt === 1) { used = token; continue; }
-      if (res.status === 401 || res.status === 403) throw new XeroError("broken", "Xero no longer accepts the connection.", res.status);
-      if (res.status === 429 || res.status >= 500) throw new XeroError("temporary", `Xero is busy (${res.status}).`, res.status);
+      if (res.status === 401 || res.status === 403) throw new BooksError("broken", "Xero no longer accepts the connection.", res.status);
+      if (res.status === 429 || res.status >= 500) throw new BooksError("temporary", `Xero is busy (${res.status}).`, res.status);
       const b = (await res.json().catch(() => ({}))) as Problem;
       const why = [...new Set((b.Elements ?? []).flatMap((e) => e.ValidationErrors ?? []).map((v) => v.Message).filter(Boolean))].join(" ");
-      throw new XeroError("refused", (why || b.Detail || b.Message || `Error ${res.status}`).slice(0, 400), res.status);
+      throw new BooksError("refused", (why || b.Detail || b.Message || `Error ${res.status}`).slice(0, 400), res.status);
     }
   } catch (e) {
-    if (e instanceof XeroError && e.kind === "broken") await markBroken(companyId);
+    if (e instanceof BooksError && e.kind === "broken") await markBroken(companyId);
     throw e;
   }
 }
@@ -147,14 +125,14 @@ export async function disconnectXero(companyId: string) {
     try {
       const { token } = await accessToken(companyId);
       await dropConnection(token, l.connectionId);
-    } catch (e) { if (!(e instanceof XeroError)) throw e; console.error("Xero disconnect:", e.message); }
+    } catch (e) { if (!(e instanceof BooksError)) throw e; console.error("Xero disconnect:", e.message); }
   }
   await db.xeroLink.update({ where: { companyId }, data: { accessToken: null, refreshToken: null, accessUntil: null, connectionId: null, brokenAt: null } });
 }
 const dropConnection = (token: string, id: string) => send(`${CONNECTIONS}/${id}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } });
 
-// Finishes connecting. "taken": this organisation already belongs to another company here. "full": no place left.
-export async function connectXero(company: { id: string; tenantId: string }, code: string): Promise<"connected" | "failed" | "taken" | "full"> {
+// Finishes connecting. "taken": this organisation already belongs to another company here. "full": no place left. "other": QuickBooks is connected.
+export async function connectXero(company: { id: string; tenantId: string }, code: string): Promise<"connected" | "failed" | "taken" | "full" | "other"> {
   let t: Tokens, found: { id: string; authEventId?: string; tenantId: string; tenantType: string; tenantName: string }[];
   try {
     t = await tokenCall({ grant_type: "authorization_code", code, redirect_uri: XERO_REDIRECT });
@@ -167,6 +145,7 @@ export async function connectXero(company: { id: string; tenantId: string }, cod
   try { event = JSON.parse(Buffer.from(t.access_token.split(".")[1], "base64url").toString()).authentication_event_id; } catch { /* not readable: fall back below */ }
   const orgs = found.filter((c) => c.tenantType === "ORGANISATION"), org = orgs.find((c) => event && c.authEventId === event) ?? (orgs.length === 1 ? orgs[0] : undefined);
   if (!org) return "failed";
+  if (await db.quickbooksLink.count({ where: { companyId: company.id, refreshToken: { not: null } } })) { await dropConnection(t.access_token, org.id).catch(() => {}); return "other"; }
   if (await db.xeroLink.count({ where: { orgId: org.tenantId, companyId: { not: company.id }, connectionId: { not: null } } })) return "taken";
   const old = await db.xeroLink.findUnique({ where: { companyId: company.id } }), same = old?.orgId === org.tenantId;
   if (!old?.connectionId && (await xeroPlacesUsed()) >= xeroPlaces()) { await dropConnection(t.access_token, org.id).catch(() => {}); return "full"; }
@@ -180,8 +159,8 @@ export async function connectXero(company: { id: string; tenantId: string }, cod
     }),
     ...(same ? [] : [
       db.xeroContact.deleteMany({ where: { companyId: company.id } }),
-      db.invoice.updateMany({ where: { companyId: company.id, OR: [{ xeroOrg: null }, { xeroOrg: { not: org.tenantId } }] }, data: { xeroId: null, xeroOrg: null, xeroFor: null, xeroFound: false, xeroAsked: false, xeroError: null } }),
     ]),
+    forgetSent(company.id, org.tenantId),
   ]);
   try {
     const { Organisations } = await xero<{ Organisations: { Name: string; ShortCode?: string }[] }>(company.id, "Organisation");

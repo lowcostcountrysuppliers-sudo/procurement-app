@@ -1,5 +1,6 @@
 import "server-only";
 import { db } from "@/lib/db";
+import { taxIdName } from "@/lib/tax";
 import { ALLOWED_CONTRACT_FILES, textFromFile } from "@/lib/contract-files";
 import { formatDate } from "@/lib/dates";
 
@@ -73,14 +74,14 @@ export async function contractPdfDetails(contractId: string, versionNo: number, 
   return {
     company: {
       name: buyerName,
-      lines: clean([[co.addressLine1, co.addressLine2, cityLine(co), co.countryCode].filter(Boolean).join(", "), [co.phone && `Tel ${co.phone}`, co.email, co.website].filter(Boolean).join(" · "), [co.vatNumber && `VAT ${co.vatNumber}`, co.companyRegNo && `Reg. no. ${co.companyRegNo}`].filter(Boolean).join(" · ")]),
+      lines: clean([[co.addressLine1, co.addressLine2, cityLine(co), co.countryCode].filter(Boolean).join(", "), [co.phone && `Tel ${co.phone}`, co.email, co.website].filter(Boolean).join(" · "), [co.vatNumber && `${taxIdName(co.countryCode)} ${co.vatNumber}`, co.companyRegNo && `Reg. no. ${co.companyRegNo}`].filter(Boolean).join(" · ")]),
       logo: co.logo && co.logoMime ? { data: co.logo, mime: co.logoMime } : null,
     },
     ref: { number: c.number, version: versionNo, date: formatDate(date ?? new Date()) },
     typeLabel: c.type?.name,
     parties: [
-      { label: "Buyer:", lines: clean([buyerName, co.addressLine1, co.addressLine2, cityLine(co), co.countryCode, co.vatNumber && `VAT ${co.vatNumber}`, `Contact: ${c.owner.name}${c.owner.email ? `, ${c.owner.email}` : ""}`, `(hereinafter "Buyer")`]) },
-      { label: "and Supplier:", lines: clean([su.name, su.addressLine1, su.addressLine2, cityLine(su), su.countryCode, su.vatNumber && `VAT ${su.vatNumber}`, contact && `Contact: ${contact.name}${contact.email ? `, ${contact.email}` : ""}`, `(hereinafter "Supplier")`]) },
+      { label: "Buyer:", lines: clean([buyerName, co.addressLine1, co.addressLine2, cityLine(co), co.countryCode, co.vatNumber && `${taxIdName(co.countryCode)} ${co.vatNumber}`, `Contact: ${c.owner.name}${c.owner.email ? `, ${c.owner.email}` : ""}`, `(hereinafter "Buyer")`]) },
+      { label: "and Supplier:", lines: clean([su.name, su.addressLine1, su.addressLine2, cityLine(su), su.countryCode, su.vatNumber && `${taxIdName(su.countryCode ?? "")} ${su.vatNumber}`, contact && `Contact: ${contact.name}${contact.email ? `, ${contact.email}` : ""}`, `(hereinafter "Supplier")`]) },
     ],
     details: details.filter(([, v]) => v),
     signSides: [{ label: "Buyer", name: buyerName }, { label: "Supplier", name: su.name }],

@@ -4,6 +4,7 @@ import { after } from "next/server";
 import { randomBytes } from "node:crypto";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
+import { shipToOf, usesSalesTax } from "@/lib/tax";
 import { requireUser, hasPermission, type CurrentUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
@@ -90,8 +91,13 @@ export async function savePo(_prev: PoFormState, formData: FormData): Promise<Po
     if (l.glAccountId && !glIds.has(l.glAccountId)) return { error: "A line has an unknown GL account." };
     if (l.costCentreId && !ccIds.has(l.costCentreId)) return { error: "A line has an unknown cost centre." };
   }
+  // USA: the address gives the text on the order and the sales tax of its lines.
+  const company = await db.company.findUniqueOrThrow({ where: { id: h.companyId }, select: { countryCode: true } });
+  const place = h.deliveryAddressId && usesSalesTax(company.countryCode) ? await db.deliveryAddress.findFirst({ where: { id: h.deliveryAddressId, companyId: h.companyId } }) : null;
+  h.deliveryAddressId = place?.id ?? null;
+  if (place) h.shipTo = shipToOf(place);
   const linked = await catalogOnLines(t, h.companyId, h.supplierId, h.currencyCode, parsedLines);
-  const totals = lineTotals(linked.map((l) => ({ ...l, taxRate: l.taxCodeId && taxById.get(l.taxCodeId)!.kind !== "REVERSE_CHARGE" ? Number(taxById.get(l.taxCodeId)!.ratePercent) : 0 })));
+  const totals = lineTotals(linked.map((l) => ({ ...l, taxRate: l.taxCodeId && taxById.get(l.taxCodeId)!.kind !== "REVERSE_CHARGE" ? Number(taxById.get(l.taxCodeId)!.ratePercent) : l.taxCodeId ? 0 : Number(place?.taxRate ?? 0) })));
   const data = { ...h, netTotal: totals.net, taxTotal: totals.tax, grossTotal: totals.gross };
   const id = raw.id;
 

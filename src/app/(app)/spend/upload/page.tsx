@@ -25,7 +25,7 @@ export default async function UploadPage({ searchParams }: { searchParams: Promi
       <form action={uploadPurchases} className={`${card} space-y-4 text-sm`}>
         <ol className="list-decimal space-y-1 pl-5 text-slate-700">
           <li>Export your purchases or supplier invoices to Excel, or fill in the template. One row is one purchase.</li>
-          <li>The file needs a <b>supplier</b>, a <b>date</b>, an <b>amount without VAT</b> and a <b>currency</b>. All other columns are optional, and their order does not matter.</li>
+          <li>The file needs a <b>supplier</b>, a <b>date</b>, an <b>amount without tax (VAT or sales tax)</b> and a <b>currency</b>. All other columns are optional, and their order does not matter.</li>
           <li>From Apple Numbers, choose File → Export To → Excel. If the file has several sheets, the app finds the one with the purchases.</li>
           <li>Upload it here. You check everything on the next page before it is saved.</li>
         </ol>

@@ -6,9 +6,10 @@ import { offerWarnings, priceAt, unitPrice, type Offer } from "@/lib/catalog-sha
 import { savePo, type PoFormState } from "./actions";
 import { CatalogPicker } from "./catalog-picker";
 
+type ShipAddress = { id: string; name: string; text: string; rate: number }; // null: this company pays VAT, not sales tax
 type Opt = { value: string; label: string };
 export type PoFormData = {
-  companies: { id: string; name: string; currencyCode: string; defaultShipTo: string; glRequired: boolean; costCentreRequired: boolean; taxCodes: { id: string; label: string; rate: number }[] }[];
+  companies: { id: string; name: string; currencyCode: string; defaultShipTo: string; addresses: ShipAddress[] | null; glRequired: boolean; costCentreRequired: boolean; taxCodes: { id: string; label: string; rate: number }[] }[];
   suppliers: { id: string; label: string; currencyCode: string; paymentTermId: string; incoterm: string; incotermPlace: string; termsTemplateId: string; warning?: string }[];
   currencies: Opt[];
   paymentTerms: Opt[];
@@ -53,7 +54,9 @@ export function PoForm(p: PoFormData) {
   const set = (k: string, v: string) => setH((x) => ({ ...x, [k]: v }));
   const company = p.companies.find((c) => c.id === h.companyId) ?? p.companies[0];
   const supplierWarning = p.suppliers.find((s) => s.id === h.supplierId)?.warning;
-  const taxRate = (id: string) => company?.taxCodes.find((t) => t.id === id)?.rate ?? 0;
+  // USA: a line follows the delivery address, unless it has a tax of its own, such as "No sales tax".
+  const addresses = company?.addresses ?? null, place = addresses?.find((a) => a.id === h.deliveryAddressId);
+  const taxRate = (id: string) => (id ? company?.taxCodes.find((t) => t.id === id)?.rate ?? 0 : place?.rate ?? 0);
   const templates = p.termsTemplates.filter((t) => t.companyId === company?.id);
 
   const glAccounts = p.glAccounts.filter((x) => x.companyId === company?.id);
@@ -78,7 +81,7 @@ export function PoForm(p: PoFormData) {
     }
     return { net, tax, gross: net + tax, weight };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lines, company]);
+  }, [lines, company, place]);
 
   function pickSupplier(id: string) {
     const s = p.suppliers.find((x) => x.id === id);
@@ -98,7 +101,7 @@ export function PoForm(p: PoFormData) {
   function pickCompany(id: string) {
     const c = p.companies.find((x) => x.id === id);
     setH((x) => ({
-      ...x, companyId: id, currencyCode: c?.currencyCode ?? x.currencyCode, shipTo: c?.defaultShipTo ?? "",
+      ...x, companyId: id, currencyCode: c?.currencyCode ?? x.currencyCode, shipTo: c?.defaultShipTo ?? "", deliveryAddressId: c?.addresses?.find((a) => a.text === c.defaultShipTo)?.id ?? "",
     }));
     setTermsMode(p.termsTemplates.find((t) => t.companyId === id && t.isDefault)?.id ?? "none");
     setLines((ls) => ls.map((l) => ({ ...l, taxCodeId: "", glAccountId: "", costCentreId: "" })));
@@ -178,8 +181,14 @@ export function PoForm(p: PoFormData) {
 
       <section className="grid gap-4 rounded-xl border border-slate-200 bg-white p-5 sm:grid-cols-3">
         <h2 className="font-semibold text-slate-900 sm:col-span-3">Delivery and terms</h2>
-        <label className="block text-sm sm:row-span-2"><span className="font-medium text-slate-700">Ship to</span>
-          <textarea name="shipTo" value={h.shipTo ?? ""} onChange={(e) => set("shipTo", e.target.value)} rows={4} className={ic} /></label>
+        <div className="text-sm sm:row-span-2">
+          {addresses && <label className="mb-2 block"><span className="font-medium text-slate-700">Deliver to</span>
+            <select name="deliveryAddressId" value={place?.id ?? ""} onChange={(e) => { const a = addresses.find((x) => x.id === e.target.value); setH((x) => ({ ...x, deliveryAddressId: a?.id ?? "", shipTo: a?.text ?? "" })); }} className={ic}>
+              <option value="">Another address</option>{addresses.map((a) => <option key={a.id} value={a.id}>{a.name} (sales tax {a.rate}%)</option>)}
+            </select>
+            {!place && <span className="text-xs text-amber-700">The sales tax of another address is not known, so none is added.{!addresses.length && " Your admin adds addresses in Settings."}</span>}</label>}
+          <label className="block"><span className="font-medium text-slate-700">{addresses ? "Address on the order" : "Ship to"}</span>
+            <textarea name="shipTo" value={h.shipTo ?? ""} onChange={(e) => set("shipTo", e.target.value)} readOnly={!!place} rows={4} className={`${ic} ${place ? "bg-slate-50" : ""}`} /></label></div>
         {sel("incoterm", "Incoterms 2020", p.incoterms.map((i) => ({ value: i, label: i })))}
         {inp("incotermPlace", "Incoterms place")}
         {sel("freightBy", "Freight handled by", [{ value: "SUPPLIER", label: "Supplier" }, { value: "BUYER", label: "Buyer" }])}
@@ -247,9 +256,9 @@ export function PoForm(p: PoFormData) {
                   {li("quantity", "Quantity *", "", { type: "number", step: "any", min: "0" })}
                   {li("uom", "Unit")}
                   {li("unitPrice", `Unit price (${h.currencyCode})`, "", { type: "number", step: "any", min: "0" })}
-                  <label className="block text-xs text-slate-500">Tax
+                  <label className="block text-xs text-slate-500">{addresses ? "Sales tax" : "Tax"}
                     <select value={l.taxCodeId} onChange={(e) => setLine(i, "taxCodeId", e.target.value)} className={ic}>
-                      <option value="">None</option>{company?.taxCodes.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+                      <option value="">{addresses ? `${place?.rate ?? 0}%${place ? `, ${place.name}` : ""}` : "None"}</option>{company?.taxCodes.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
                     </select></label>
                   <label className="block text-xs text-slate-500">Delivery date
                     <DateInput value={l.dueDate} onValue={(d) => setLine(i, "dueDate", d)} aria-label={`Line ${(i + 1) * 10} Delivery date`} className={ic} /></label>
@@ -274,8 +283,8 @@ export function PoForm(p: PoFormData) {
         {p.useCatalog && <button type="button" onClick={() => setPicking((x) => !x)} aria-expanded={picking} className="ml-5 mt-3 text-sm font-medium text-blue-700 hover:underline">{picking ? "Close the catalog" : "+ Add from catalog"}</button>}
         {p.useCatalog && picking && <CatalogPicker key={`${company?.id}|${h.supplierId}`} companyId={company?.id ?? ""} supplierId={h.supplierId ?? ""} currency={h.currencyCode} onPick={pickItem} />}
         <dl className="ml-auto mt-4 w-72 space-y-1 text-sm">
-          <div className="flex justify-between"><dt className="text-slate-600">Net</dt><dd>{money(totals.net, h.currencyCode)}</dd></div>
-          <div className="flex justify-between"><dt className="text-slate-600">Tax</dt><dd>{money(totals.tax, h.currencyCode)}</dd></div>
+          <div className="flex justify-between"><dt className="text-slate-600">{addresses ? "Without tax" : "Net"}</dt><dd>{money(totals.net, h.currencyCode)}</dd></div>
+          <div className="flex justify-between"><dt className="text-slate-600">{addresses ? "Estimated sales tax" : "Tax"}</dt><dd>{money(totals.tax, h.currencyCode)}</dd></div>
           <div className="flex justify-between border-t border-slate-200 pt-1 font-semibold"><dt>Total</dt><dd>{money(totals.gross, h.currencyCode)}</dd></div>
           {totals.weight > 0 && <div className="flex justify-between text-xs text-slate-500"><dt>Total weight</dt><dd>{totals.weight.toLocaleString("en-GB")} kg</dd></div>}
         </dl>
