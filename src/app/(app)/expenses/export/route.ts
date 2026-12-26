@@ -1,7 +1,7 @@
 import { getCurrentUser } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { db } from "@/lib/db";
-import { accountsZip, claimFilter, claimsXlsx, claimWhere, NEW_FOR_ACCOUNTS } from "@/lib/expense-export";
+import { accountsZip, claimFilter, claimsXlsx, claimWhere, newForAccounts } from "@/lib/expense-export";
 import { expenseAccess, expensesOn } from "@/lib/expenses";
 import { fileResponse } from "@/lib/files";
 import { XLSX_MIME } from "@/lib/xlsx-write";
@@ -34,7 +34,7 @@ export async function POST(req: Request) {
   const site = req.headers.get("sec-fetch-site"), a = await allowed(true);
   if (!a || (site && site !== "same-origin")) return new Response("Not allowed", { status: 403 });
   const { companyId } = a.access, at = new Date();
-  const { count } = await db.expenseClaim.updateMany({ where: { companyId, ...NEW_FOR_ACCOUNTS }, data: { exportedAt: at } });
+  const { count } = await db.expenseClaim.updateMany({ where: await newForAccounts(companyId), data: { exportedAt: at } });
   if (!count) return new Response(null, { status: 303, headers: { Location: `/expenses/claims?error=${encodeURIComponent("There are no new claims to export.")}` } });
   const name = `expenses-${day(at)}`;
   try {

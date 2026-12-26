@@ -119,8 +119,8 @@ export default async function PlatformPage({ searchParams }: { searchParams: Pro
             {([
               ["Microsoft 365 sign-in", links.microsoft, null, []],
               ["Teams messages", links.teams, null, [links.silent && `${links.silent} channel${links.silent === 1 ? " does" : "s do"} not answer`]],
-              ["Xero", links.xero, places, [links.broken && `${links.broken} must connect again`, links.notSent && `${links.notSent} invoice${links.notSent === 1 ? "" : "s"} not sent`]],
-              ["QuickBooks", links.quickbooks, null, [links.qbBroken && `${links.qbBroken} must connect again`, links.qbNotSent && `${links.qbNotSent} invoice${links.qbNotSent === 1 ? "" : "s"} not sent`]],
+              ["Xero", links.xero, places, [links.broken && `${links.broken} must connect again`, links.notSent && `${links.notSent} invoice${links.notSent === 1 ? "" : "s"} not sent`, links.claims && `${links.claims} expense claim${links.claims === 1 ? "" : "s"} not sent`]],
+              ["QuickBooks", links.quickbooks, null, [links.qbBroken && `${links.qbBroken} must connect again`, links.qbNotSent && `${links.qbNotSent} invoice${links.qbNotSent === 1 ? "" : "s"} not sent`, links.qbClaims && `${links.qbClaims} expense claim${links.qbClaims === 1 ? "" : "s"} not sent`]],
             ] as [string, number, number | null, (string | 0)[]][]).map(([name, n, all, bad]) => (
               <tr key={name}><td className="px-4 py-2 font-medium text-slate-900">{name}</td><td className="px-4 py-2 tabular-nums">{n}</td><td className="px-4 py-2">{all === null ? <span className="text-slate-500">{name === "QuickBooks" ? "No limit found" : "No limit"}</span> : <span className={n >= all - 1 ? "font-medium text-amber-700" : ""}>{n} of {all} used</span>}</td><td className="px-4 py-2 text-red-700">{bad.filter(Boolean).join(", ") || <span className="text-slate-400">–</span>}</td></tr>
             ))}

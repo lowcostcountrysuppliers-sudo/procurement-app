@@ -6,6 +6,8 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
+import { BooksError } from "@/lib/books";
+import { booksBlockChange, shownLink, syncBooks, takeClaimBack } from "@/lib/books-sync";
 import { activeStep, buildChain, cancelOpenTasks, decide, latestRound, startApproval } from "@/lib/approvals";
 import { today } from "@/lib/dates";
 import { canSeeDoc, canSend, checkExpenses, EXPENSE_INCLUDE, finishApproval, needsTripApproval, nextNumber, openAdvances, requireExpenses, sendClaim, toPay } from "@/lib/expenses";
@@ -13,8 +15,10 @@ import { emailAdvancePaid, emailExpenseApprovers, emailExpenseDecision, emailPai
 import { cents, longDate, plural, readVat, sum } from "@/lib/expense-rules";
 import { formatMoney } from "@/lib/po";
 import { CURRENCIES } from "@/lib/reference-data";
+import { qbListsOf, readQbLists } from "@/lib/quickbooks";
 import { readReceipt, startReading } from "@/lib/receipt-ai";
 import { receiptFile, turnReceipt } from "@/lib/receipt-file";
+import { listsOf, readLists } from "@/lib/xero";
 
 const text = (fd: FormData, k: string, max = 500) => String(fd.get(k) ?? "").trim().slice(0, max) || null;
 const number = (fd: FormData, k: string) => { const v = String(fd.get(k) ?? "").trim().replace(",", "."); return v === "" ? null : Number(v); };
@@ -138,6 +142,7 @@ export async function sendExpenses(fd: FormData) {
   const r = await sendClaim(user, access, { ids: fd.getAll("ids").map(String), claimId, title: text(fd, "title", 120) ?? undefined });
   if ("error" in r) return go(claimId ? `/expenses/claims/${claimId}` : "/expenses", { error: r.error });
   if (!r.approved) after(() => emailExpenseApprovers("EXPENSE", r.claimId));
+  else after(() => syncBooks(access.companyId));
   refresh();
   return go(`/expenses/claims/${r.claimId}`, { msg: r.msg });
 }
@@ -178,6 +183,7 @@ export async function claimAction(fd: FormData) {
         return done("Your approval is recorded. The claim moves on to the next approver.");
       }
       const paid = await finishApproval(id);
+      after(() => syncBooks(c.companyId));
       after(() => emailExpenseDecision("EXPENSE", id, "approved", user.name, comment));
       return done(paid.dueOn ? `Approved. ${formatMoney(toPay(paid), paid.currencyCode)} will be paid on ${longDate(paid.dueOn)}.` : "Approved. There is nothing to pay back.");
     }
@@ -210,13 +216,20 @@ export async function claimAction(fd: FormData) {
       if (mine) return fail("This is your own claim.");
       if (c.exportedAt) return fail("This claim was already exported for the accounts, so it cannot be changed. Correct it in your accounts.");
       if (!comment) return fail("Please write what has to be corrected.");
-      await db.expenseClaim.update({ where: { id }, data: { status: "DRAFT", comment, approvedAt: null, dueOn: null, advance: 0, advances: [] } });
+      const wrong = await takeClaimBack(c.companyId, id, async (forget) => {
+        const { count } = await db.expenseClaim.updateMany({ where: { id, status: "APPROVED", exportedAt: null }, data: { status: "DRAFT", comment, approvedAt: null, dueOn: null, advance: 0, advances: [], ...forget } });
+        return count ? null : "This claim has changed in the meantime. Please look again.";
+      });
+      if (wrong) return fail(wrong);
       await log("sent_back", { comment, by: "finance" });
       after(() => emailExpenseDecision("EXPENSE", id, "sent back", user.name, comment));
-      return done("Sent back to the employee.");
+      const left = c.booksId && (await shownLink(c.companyId))?.org !== c.booksOrg;
+      return done(left ? "Sent back to the employee. Its bill is still in the accounting program that was connected before. Please delete it there." : "Sent back to the employee.");
     }
     case "undo_paid": {
       if (!finance || c.status !== "PAID" || !c.paidOn) return fail("Only Finance can undo a payment.");
+      const wrong = await booksBlockChange({ companyId: c.companyId, kind: "INVOICE", booksId: c.booksId, booksOrg: c.booksOrg });
+      if (wrong) return fail(wrong);
       await db.expenseClaim.update({ where: { id }, data: { status: "APPROVED", paidOn: null, paidById: null } });
       await log("payment_undone");
       return done("The payment is undone. The claim is back on the list To pay.");
@@ -279,6 +292,52 @@ export async function saveSettings(_prev: FormState, fd: FormData): Promise<Form
   return go("/expenses/settings", { msg: "Settings saved." });
 }
 
+// What happens with expenses in Xero or QuickBooks.
+export async function saveBooks(fd: FormData) {
+  const { user, access, settings } = await requireExpenses("finance"), path = "/expenses/settings", { companyId } = access;
+  const link = await shownLink(companyId);
+  if (!link) return go(path, { error: "No accounting program is connected. A company admin connects it under Settings." });
+  if (fd.get("op") === "read") {
+    try { await (link.program === "Xero" ? readLists : readQbLists)(companyId); } catch (e) {
+      if (!(e instanceof BooksError)) throw e;
+      return go(path, { error: e.kind === "broken" ? `${link.program} no longer accepts the connection. A company admin connects it again under Settings, ${link.program}.` : `${link.program} does not answer right now. Please try again in a few minutes.` });
+    }
+    return go(path, { msg: "The accounts are up to date." });
+  }
+  const lists = link.program === "Xero" ? listsOf(await db.xeroLink.findUniqueOrThrow({ where: { companyId } })) : qbListsOf(await db.quickbooksLink.findUniqueOrThrow({ where: { companyId } }));
+  const pick = (k: string, ids: string[]) => { const v = text(fd, k); return v && ids.includes(v) ? v : null; };
+  const booksCards = fd.get("cards") === "yes", booksCardAccount = pick("cardAccount", (lists.banks ?? []).map((b) => b.id));
+  const booksAdvanceAccount = pick("advanceAccount", (lists.accounts ?? []).map((a) => ("id" in a ? a.id : a.code)));
+  if (booksCards && !booksCardAccount) return go(path, { error: "Choose the account of the company card. If it is missing in the list, read the accounts again." });
+  const send = fd.get("send") === "on";
+  await db.expenseSettings.update({ where: { companyId }, data: { booksFrom: send ? settings.booksFrom ?? new Date() : null, booksReadPaid: fd.get("readPaid") === "on", booksCards, booksCardAccount, booksAdvanceAccount } });
+  await audit({ tenantId: user.tenantId, userId: user.id, action: "expense.settings_changed", entityType: "ExpenseSettings", entityId: companyId, details: { accountingProgram: link.program, send, cards: booksCards } });
+  await retryClaims(companyId);
+  refresh();
+  return go(path, { msg: "Saved." });
+}
+// A missing account may have been the reason why a claim was not sent.
+async function retryClaims(companyId: string) {
+  await db.expenseClaim.updateMany({ where: { companyId, booksDoneAt: null, booksError: { not: null } }, data: { booksError: null, booksAsked: true } });
+  after(() => syncBooks(companyId));
+}
+
+// Send a claim to the accounting program, try again, or look now what is paid.
+export async function claimBooksAction(fd: FormData) {
+  const { access } = await requireExpenses("finance"), { companyId } = access, id = String(fd.get("booksId") ?? ""), path = fd.get("from") === "page" ? `/expenses/claims/${id}` : "/expenses/pay";
+  const name = (await shownLink(companyId))?.program ?? "the accounting program";
+  if (id) {
+    const { count } = await db.expenseClaim.updateMany({ where: { id, companyId, status: { in: ["APPROVED", "PAID"] } }, data: { booksAsked: true, booksError: null } });
+    if (!count) return go(path, { error: `Only an approved claim can go to ${name}.` });
+  }
+  const r = await syncBooks(companyId, { look: true, claim: id || undefined }), c = id ? await db.expenseClaim.findUnique({ where: { id }, select: { booksDoneAt: true, booksError: true } }) : null;
+  refresh();
+  if (r.problem) return go(path, { error: r.problem });
+  if (c?.booksError) return go(path, { error: `Not sent to ${name}: ${c.booksError}` });
+  if (id) return go(path, { msg: c?.booksDoneAt ? `The claim is in ${name}.` : `The app sends it to ${name} in a few minutes.` });
+  return go(path, { msg: r.claims ? `${r.claims === 1 ? "1 claim is" : `${r.claims} claims are`} paid in ${name} and marked as paid here. Each person gets an email.` : `Looked in ${name}. Nothing new is paid.` });
+}
+
 const typeSchema = z.object({
   name: z.string().trim().min(2, "Enter a name for the type").max(60),
   limitAmount: z.union([z.literal("").transform(() => null), amountRule("Limit")]),
@@ -299,6 +358,7 @@ export async function saveType(fd: FormData) {
   if (old) await db.expenseType.update({ where: { id: old.id }, data: { ...data, isActive: fd.get("isActive") === "on" } });
   else await db.expenseType.create({ data: { ...data, companyId, sortOrder: await db.expenseType.count({ where: { companyId } }) } });
   await audit({ tenantId: user.tenantId, userId: user.id, action: "expense.settings_changed", entityType: "ExpenseType", details: { type: data.name, limit: data.limitAmount } });
+  if (glAccountId && glAccountId !== old?.glAccountId) await retryClaims(companyId);
   refresh();
   return go(path, { msg: `"${data.name}" saved.` });
 }

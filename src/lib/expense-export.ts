@@ -1,4 +1,6 @@
 import "server-only";
+import { shownLink } from "@/lib/books-sync";
+import { sendsFrom } from "@/lib/claims-sync";
 import { db } from "@/lib/db";
 import { describe, toPay } from "@/lib/expenses";
 import { bookingLines, CLAIM_STATUS, PAID_WITH, readVat, unitLabel } from "@/lib/expense-rules";
@@ -22,8 +24,19 @@ export function claimWhere(companyId: string, f: ClaimFilter): Prisma.ExpenseCla
   };
 }
 
-// Approved and not in an earlier export.
-export const NEW_FOR_ACCOUNTS = { status: { in: ["APPROVED", "PAID"] }, exportedAt: null } satisfies Prisma.ExpenseClaimWhereInput;
+// Approved and not in an earlier export. What went to the accounting program, or is on its way there, is left out: it must not be booked twice.
+export async function newForAccounts(companyId: string): Promise<Prisma.ExpenseClaimWhereInput> {
+  const [link, s] = await Promise.all([shownLink(companyId), db.expenseSettings.findUnique({ where: { companyId } })]), from = link && s && sendsFrom(link, s);
+  return {
+    companyId, status: { in: ["APPROVED", "PAID"] }, exportedAt: null,
+    OR: [
+      { booksDoneAt: { not: null }, expenses: { some: { paidWith: { not: "OWN" }, booksId: null } } },
+      { booksDoneAt: null, booksId: null, expenses: { none: { booksId: { not: null } } }, ...(link ? { NOT: { booksError: null, OR: [{ booksAsked: true }, ...(from ? [{ approvedAt: { gte: from } }] : [])] } } : {}) },
+    ],
+  };
+}
+// Already in the accounting program when the file was made.
+const sent = (c: { booksDoneAt: Date | null; exportedAt: Date | null }) => !!c.booksDoneAt && !!c.exportedAt && c.booksDoneAt <= c.exportedAt;
 
 export async function exportBatches(companyId: string) {
   const rows = await db.expenseClaim.groupBy({ by: ["exportedAt"], where: { companyId, exportedAt: { not: null } }, _count: true, orderBy: { exportedAt: "desc" }, take: 5 });
@@ -54,7 +67,9 @@ export async function claimsXlsx(where: Prisma.ExpenseClaimWhereInput, withFiles
   const codes = new Map((await db.taxCode.findMany({ where: { companyId: { in: [...new Set(claims.map((c) => c.companyId))] } }, select: { id: true, code: true } })).map((t) => [t.id, t.code]));
   const rows: Cell[][] = [HEAD];
   for (const c of claims) {
+    const inBooks = withFiles && sent(c);
     c.expenses.forEach((e, i) => {
+      if (inBooks && (e.booksId || e.paidWith === "OWN")) return;
       const total = Number(e.companyAmount ?? 0), amount = Number(e.amount ?? 0), name = e.file ? `${c.number}-${String(i + 1).padStart(2, "0")} ${clean(e.merchant ?? "receipt")}.${EXT[e.file.mime] ?? "bin"}` : null;
       if (name) files.push({ expenseId: e.id, name });
       bookingLines(total, amount ? total / amount : 0, readVat(e.vat)).forEach((l, n) => rows.push([
@@ -65,7 +80,7 @@ export async function claimsXlsx(where: Prisma.ExpenseClaimWhereInput, withFiles
         c.approvedAt, c.dueOn, c.paidOn, withFiles ? name : e.file ? "yes" : null,
       ]));
     });
-    if (Number(c.advance) > 0) rows.push([c.number, CLAIM_STATUS[c.status], c.user.employeeNumber, c.user.name, c.department?.name ?? null, null, "Money paid in advance, deducted", ...Array(9).fill(null), null, c.currencyCode, null, null, null, "Advance", -Number(c.advance), `To pay back in total: ${toPay(c)}`, ...Array(3).fill(null), c.approvedAt, c.dueOn, c.paidOn, null]);
+    if (Number(c.advance) > 0 && !inBooks) rows.push([c.number, CLAIM_STATUS[c.status], c.user.employeeNumber, c.user.name, c.department?.name ?? null, null, "Money paid in advance, deducted", ...Array(9).fill(null), null, c.currencyCode, null, null, null, "Advance", -Number(c.advance), `To pay back in total: ${toPay(c)}`, ...Array(3).fill(null), c.approvedAt, c.dueOn, c.paidOn, null]);
   }
   return { claims, files, xlsx: await toXlsx("Expenses", rows, WIDTHS) };
 }

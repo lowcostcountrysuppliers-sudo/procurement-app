@@ -1,7 +1,8 @@
 import Link from "next/link";
+import { shownLink } from "@/lib/books-sync";
 import { db } from "@/lib/db";
 import { SubmitButton } from "@/components/submit-button";
-import { claimFilter, claimWhere, exportBatches, FILTERS, NEW_FOR_ACCOUNTS } from "@/lib/expense-export";
+import { claimFilter, claimWhere, exportBatches, FILTERS, newForAccounts } from "@/lib/expense-export";
 import { countText, requireExpenses, toPay } from "@/lib/expenses";
 import { CLAIM_STATUS, fullDate, plural, sum } from "@/lib/expense-rules";
 import { formatMoney } from "@/lib/po";
@@ -10,15 +11,16 @@ import { card, ExpenseHeader, Notice, primary, secondary, Status } from "../ui";
 const PAGE = 100;
 export default async function AllClaimsPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams, f = claimFilter(sp);
-  const { access, company } = await requireExpenses("viewAll");
+  const { access, company, settings } = await requireExpenses("viewAll");
   const companyId = access.companyId, where = claimWhere(companyId, f);
   const [claims, count, people, departments, fresh, batches] = await Promise.all([
     db.expenseClaim.findMany({ where, include: { user: { select: { name: true } }, department: true, _count: { select: { expenses: true } }, expenses: { select: { warnings: true } } }, orderBy: { submittedAt: "desc" }, take: PAGE }),
     db.expenseClaim.count({ where }),
     db.user.findMany({ where: { expenseClaims: { some: { companyId, status: { not: "DRAFT" } } } }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
     db.department.findMany({ where: { companyId, expenseClaims: { some: {} } }, orderBy: { name: "asc" } }),
-    db.expenseClaim.count({ where: { companyId, ...NEW_FOR_ACCOUNTS } }), exportBatches(companyId),
+    db.expenseClaim.count({ where: await newForAccounts(companyId) }), exportBatches(companyId),
   ]);
+  const link = await shownLink(companyId);
   const query = new URLSearchParams(FILTERS.flatMap((k) => (f[k] ? [[k, f[k]!]] : []))).toString();
   const select = "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm";
   return (
@@ -29,7 +31,7 @@ export default async function AllClaimsPage({ searchParams }: { searchParams: Pr
         <section className={`${card} flex flex-wrap items-center justify-between gap-4 text-sm`}>
           <div className="max-w-xl">
             <h2 className="font-semibold text-slate-900">For your accounts</h2>
-            <p className="mt-1 text-slate-600">One file with an Excel list and all receipts, named by claim number. Approved claims are included once, so nothing is booked twice.</p>
+            <p className="mt-1 text-slate-600">One file with an Excel list and all receipts, named by claim number. Approved claims are included once, so nothing is booked twice.{link && settings.booksFrom ? ` What is in ${link.program} is left out.` : ""}</p>
             {batches.length > 0 && <p className="mt-2 text-slate-500">Download again: {batches.map((b, i) => <span key={b.at}>{i > 0 && ", "}<a href={`/expenses/export?batch=${encodeURIComponent(b.at)}`} className="text-blue-700 hover:underline">{fullDate(new Date(b.at))} ({plural(b.claims, "claim")})</a></span>)}</p>}
           </div>
           {fresh ? <form action="/expenses/export" method="post"><button className={primary}>Export {plural(fresh, "new claim")}</button></form> : <span className="text-slate-500">No new claims to export.</span>}

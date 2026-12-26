@@ -1,7 +1,10 @@
 import "server-only";
-import { BooksError, no } from "@/lib/books";
+import { BooksError, forgetPerson, no, personIn, type Person } from "@/lib/books";
 import type { BooksInvoice as Inv, Driver, Sent } from "@/lib/books-sync";
+import type { ClaimDriver, ClaimLine } from "@/lib/claims-sync";
 import { db } from "@/lib/db";
+import { claimPdf } from "@/lib/expense-pdf";
+import { moduleOn } from "@/lib/modules";
 import { round2 } from "@/lib/po";
 import { listsOf, quoted, readLists, xero, xeroDate, xeroReady, type XeroLists, type XeroTax } from "@/lib/xero";
 import type { XeroLink } from "@/generated/prisma/client";
@@ -98,16 +101,21 @@ async function addContact(companyId: string, s: NonNullable<Inv["supplier"]>) {
   return keepContact(companyId, s.id, Contacts[0].ContactID);
 }
 
+async function findDoc(companyId: string, at: ReturnType<typeof place>, contact: string, number: string, total: number, currency: string, whose: string) {
+  const where = `Type=="${at.type}" AND ${at.no}==${quoted(number)} AND Contact.ContactID==guid("${contact}")`;
+  const there = ((await xero<Record<string, Doc[]>>(companyId, `${at.path}?${new URLSearchParams({ where, page: "1" })}`))[at.path] ?? []).filter((d) => !gone(d));
+  const same = there.find((d) => Math.abs(d.Total - total) < 0.005 && d.CurrencyCode === currency);
+  if (!same && there.length) return no(`Xero already has ${at.path === "CreditNotes" ? "credit note" : "bill"} ${number} of ${whose} with another amount (${there[0].Total.toLocaleString("en-GB", { minimumFractionDigits: 2 })} ${there[0].CurrencyCode}). Please check it in Xero.`);
+  return same?.[at.id] ?? null;
+}
+
 async function sendDocument(companyId: string, inv: Inv) {
   const link = await db.xeroLink.findUniqueOrThrow({ where: { companyId } }), at = place(inv), day = (d: Date) => d.toISOString().slice(0, 10);
   let contact = await findContact(companyId, inv.supplier!);
   if (contact) {
     // Already typed in Xero, or sent just before the answer got lost? Then it must not be there twice.
-    const where = `Type=="${at.type}" AND ${at.no}==${quoted(inv.number!)} AND Contact.ContactID==guid("${contact}")`;
-    const there = ((await xero<Record<string, Doc[]>>(companyId, `${at.path}?${new URLSearchParams({ where, page: "1" })}`))[at.path] ?? []).filter((d) => !gone(d));
-    const same = there.find((d) => Math.abs(d.Total - Number(inv.total)) < 0.005 && d.CurrencyCode === inv.currencyCode);
-    if (same) return { id: same[at.id]!, found: true };
-    if (there.length) return no(`Xero already has ${inv.kind === "CREDIT_NOTE" ? "credit note" : "bill"} ${inv.number} of this supplier with another amount (${there[0].Total.toLocaleString("en-GB", { minimumFractionDigits: 2 })} ${there[0].CurrencyCode}). Please check it in Xero.`);
+    const same = await findDoc(companyId, at, contact, inv.number!, Number(inv.total), inv.currencyCode, "this supplier");
+    if (same) return { id: same, found: true };
   }
   const lines = lineItems(inv, link);
   contact ??= await addContact(companyId, inv.supplier!);
@@ -168,14 +176,84 @@ const paid: Driver["paid"] = async ({ companyId, lookedAt }, open) => {
   return out;
 };
 
-const USED = { refreshToken: { not: null }, tenant: { NOT: { modulesOff: { hasSome: ["xero", "invoices"] } } } };
+// ---------- Expense claims ----------
+
+const iso = (d: Date) => d.toISOString().slice(0, 10);
+const claimItems = (link: XeroLink, lines: ClaimLine[]) => lines.map((l) => ({
+  Description: l.text.slice(0, 4000), Quantity: 1, UnitAmount: l.net, LineAmount: l.net, TaxAmount: l.vat,
+  AccountCode: accountFor(link, l.gl)?.code ?? no(`GL account ${l.gl.code} has no account in Xero. A company admin chooses it under Settings, Xero.`),
+  TaxType: taxFor(link, String(l.rate))?.type ?? no(`The VAT for ${l.rate}% is missing. A company admin chooses it under Settings, Xero.`),
+}));
+const personContact = (companyId: string, org: string, p: Person) => personIn(companyId, org, "XXX", p, "",
+  async (name) => (await xero<{ Contacts: Contact[] }>(companyId, `Contacts?${new URLSearchParams({ where: `Name==${quoted(name)}`, summaryOnly: "true" })}`)).Contacts.find((c) => c.ContactStatus === "ACTIVE")?.ContactID ?? null,
+  async (name) => {
+    try { return (await xero<{ Contacts: Contact[] }>(companyId, "Contacts", { method: "PUT", body: { Contacts: [{ Name: name, EmailAddress: p.email }] } })).Contacts[0].ContactID; }
+    catch (e) { if (e instanceof BooksError && e.kind === "refused" && /already|unique/i.test(e.message)) return null; throw e; } // an archived contact keeps its name
+  });
+
+type Payment = { BankTransactionID: string; Status: string; Total: number; IsReconciled?: boolean };
+const RIGHTS = "Xero must allow card payments once. A company admin clicks \"Connect again\" under Settings, Xero.";
+const claims: ClaimDriver = {
+  async bill(companyId, c, lines, advanceAccount) {
+    const link = await db.xeroLink.findUniqueOrThrow({ where: { companyId } }), lists = listsOf(link), at = place({ kind: "INVOICE" }), advance = Number(c.advance);
+    const items = claimItems(link, lines);
+    if (advance > 0) items.push({
+      Description: "Money paid in advance, taken off", Quantity: 1, UnitAmount: -advance, LineAmount: -advance, TaxAmount: 0,
+      AccountCode: lists.accounts?.find((a) => a.code === advanceAccount)?.code ?? no("Choose the account for money paid in advance under Settings."),
+      TaxType: lists.taxes?.find((t) => t.type === "NONE")?.type ?? taxFor(link, "0")?.type ?? no("The VAT for 0% is missing. A company admin chooses it under Settings, Xero."),
+    });
+    const contact = await personContact(companyId, link.orgId, c.user), total = round2(Number(c.payable) - advance);
+    const file = async (id: string) => { await xero(companyId, `Invoices/${id}/Attachments/${c.number}.pdf`, { method: "PUT", file: { data: await claimPdf(c.id), mime: "application/pdf" }, idempotencyKey: `claim-${c.id}-${id}` }); };
+    const same = await findDoc(companyId, at, contact, c.number, total, c.currencyCode, c.user.name);
+    if (same) return { id: same, file: () => file(same) };
+    try {
+      const made = await xero<{ Invoices: Doc[] }>(companyId, "Invoices", { method: "PUT", idempotencyKey: `${c.id}-${c.updatedAt.getTime()}`, body: { Invoices: [{
+        Type: at.type, Contact: { ContactID: contact }, InvoiceNumber: c.number, Reference: c.title.slice(0, 255), Date: iso(c.approvedAt!), DueDate: iso(c.dueOn ?? c.approvedAt!),
+        CurrencyCode: c.currencyCode, LineAmountTypes: "Exclusive", Status: link.asDraft ? "DRAFT" : "AUTHORISED", LineItems: items,
+      }] } });
+      const id = made.Invoices[0].InvoiceID!;
+      return { id, as: link.asDraft ? "draft" : "ready to pay", file: () => file(id) };
+    } catch (e) {
+      if (e instanceof BooksError && e.kind === "refused" && /contact/i.test(e.message)) await forgetPerson(companyId, c.userId, link.orgId);
+      throw e;
+    }
+  },
+  async card(companyId, c, e, lines, number, account) {
+    const link = await db.xeroLink.findUniqueOrThrow({ where: { companyId } }), bank = listsOf(link).banks?.find((b) => b.id === account) ?? no("The account of the company card is no longer in Xero. Choose it again under Settings.");
+    if (!link.cardRights) return no(RIGHTS);
+    if (bank.currency && bank.currency !== c.currencyCode) return no(`The card account "${bank.name}" is in ${bank.currency}, but this claim is in ${c.currencyCode}. Please type this card payment in Xero.`);
+    const items = claimItems(link, lines), total = Number(e.companyAmount);
+    const file = async (id: string) => {
+      const f = await db.expenseFile.findUnique({ where: { expenseId: e.id } });
+      if (f) await xero(companyId, `BankTransactions/${id}/Attachments/${encodeURIComponent(fileName(number, f.mime))}`, { method: "PUT", file: { data: f.data, mime: f.mime }, idempotencyKey: `card-${e.id}-${id}` });
+    };
+    // Sent just before the answer got lost? Then it must not be there twice.
+    const where = `Type=="SPEND" AND Reference==${quoted(number)} AND BankAccount.AccountID==guid("${account}")`;
+    const same = (await xero<{ BankTransactions: Payment[] }>(companyId, `BankTransactions?${new URLSearchParams({ where, page: "1" })}`)).BankTransactions.find((p) => p.Status !== "DELETED" && Math.abs(p.Total - total) < 0.005);
+    const id = same?.BankTransactionID ?? (await xero<{ BankTransactions: Payment[] }>(companyId, "BankTransactions", { method: "PUT", idempotencyKey: `${e.id}-${c.updatedAt.getTime()}`, body: { BankTransactions: [{
+      Type: "SPEND", Contact: { Name: (e.merchant ?? c.user.name).trim().slice(0, 255) }, BankAccount: { AccountID: account }, Reference: number, Date: iso(e.spentOn ?? c.approvedAt!), LineAmountTypes: "Exclusive", Status: "AUTHORISED",
+      LineItems: items.map((i) => ({ ...i, Description: `${i.Description}, card of ${c.user.name}` })),
+    }] } })).BankTransactions[0].BankTransactionID;
+    return { id, file: () => file(id) };
+  },
+  async cardState(companyId, id) {
+    if (!(await db.xeroLink.count({ where: { companyId, cardRights: true } }))) return no(RIGHTS);
+    try {
+      const p = (await xero<{ BankTransactions: Payment[] }>(companyId, `BankTransactions/${id}`)).BankTransactions[0];
+      return p.Status === "DELETED" ? "gone" : p.IsReconciled ? "fixed" : "open";
+    } catch (e) { if (e instanceof BooksError && e.status === 404) return "gone"; throw e; }
+  },
+  removeCard: (companyId, id) => xero(companyId, `BankTransactions/${id}`, { method: "POST", body: { BankTransactions: [{ BankTransactionID: id, Status: "DELETED" }] } }),
+};
+
+const USED = { refreshToken: { not: null }, tenant: { NOT: { OR: [{ modulesOff: { has: "xero" } }, { modulesOff: { hasEvery: ["invoices", "expenses"] } }] } } };
 export const xeroProgram: Driver = {
-  program: "Xero", readLists, send: sendDocument, remove: removeDocument, paid,
+  program: "Xero", readLists, send: sendDocument, remove: removeDocument, paid, claims,
   async link(companyId) {
-    const l = xeroReady() ? await db.xeroLink.findFirst({ where: { companyId, ...USED } }) : null;
+    const l = xeroReady() ? await db.xeroLink.findFirst({ where: { companyId, ...USED }, include: { tenant: { select: { modulesOff: true } } } }) : null;
     return l && {
-      program: "Xero", companyId, org: l.orgId, sendOn: l.sendOn, readPaid: l.readPaid, connectedAt: l.connectedAt, listsAt: l.listsAt, lookedAt: l.lookedAt, broken: !!l.brokenAt,
-      page: (i) => `https://go.xero.com/organisationlogin/default.aspx?${l.shortCode ? `shortcode=${encodeURIComponent(l.shortCode)}&` : ""}redirecturl=/AccountsPayable/${i.kind === "CREDIT_NOTE" ? "ViewCreditNote.aspx?creditNoteID" : "Edit.aspx?InvoiceID"}=${i.booksId}`,
+      program: "Xero", companyId, org: l.orgId, sendOn: l.sendOn, readPaid: l.readPaid, connectedAt: l.connectedAt, listsAt: l.listsAt, lookedAt: l.lookedAt, broken: !!l.brokenAt, invoices: moduleOn(l.tenant, "invoices"), expenses: moduleOn(l.tenant, "expenses"),
+      page: (i) => `https://go.xero.com/organisationlogin/default.aspx?${l.shortCode ? `shortcode=${encodeURIComponent(l.shortCode)}&` : ""}redirecturl=/${i.kind === "CARD" ? "Bank/ViewTransaction.aspx?bankTransactionID" : i.kind === "CREDIT_NOTE" ? "AccountsPayable/ViewCreditNote.aspx?creditNoteID" : "AccountsPayable/Edit.aspx?InvoiceID"}=${i.booksId}`,
     };
   },
   companies: async () => (xeroReady() ? (await db.xeroLink.findMany({ where: { brokenAt: null, ...USED }, select: { companyId: true } })).map((l) => l.companyId) : []),

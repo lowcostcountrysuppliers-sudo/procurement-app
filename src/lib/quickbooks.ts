@@ -1,5 +1,5 @@
 import "server-only";
-import { BooksError, forgetSent, QB, send as sendTo, tokenBox } from "@/lib/books";
+import { BooksError, forgetExpenseAccounts, forgetSent, QB, send as sendTo, tokenBox } from "@/lib/books";
 import { db } from "@/lib/db";
 import { APP_URL, sendMail } from "@/lib/email";
 import type { QuickbooksLink } from "@/generated/prisma/client";
@@ -107,18 +107,20 @@ export async function qbQuery<T>(companyId: string, entity: string, where: strin
 // ---------- Connecting ----------
 
 export type QbAccount = { id: string; number: string | null; name: string; kind: string };
-export type QbLists = { accounts?: QbAccount[] };
+export type BankAccount = { id: string; name: string; card: boolean; currency: string | null };
+export type QbLists = { accounts?: QbAccount[]; banks?: BankAccount[] };
 export const qbListsOf = (l: { lists: unknown }) => l.lists as QbLists;
 
 type Preferences = { Preferences: { CurrencyPrefs?: { MultiCurrencyEnabled?: boolean; HomeCurrency?: { value?: string } } } };
 const money = (p: Preferences) => ({ currency: p.Preferences.CurrencyPrefs?.HomeCurrency?.value ?? "USD", multiCurrency: !!p.Preferences.CurrencyPrefs?.MultiCurrencyEnabled });
 
 export async function readQbLists(companyId: string) {
-  const found = await qbQuery<{ Id: string; AcctNum?: string; Name: string; FullyQualifiedName?: string; Classification?: string; AccountType: string }>(companyId, "Account", "Active = true");
+  const found = await qbQuery<{ Id: string; AcctNum?: string; Name: string; FullyQualifiedName?: string; Classification?: string; AccountType: string; CurrencyRef?: { value: string } }>(companyId, "Account", "Active = true");
   const NOT = ["Bank", "Accounts Payable", "Accounts Receivable", "Credit Card"];
   const accounts = found.filter((a) => ["Expense", "Asset", "Liability"].includes(a.Classification ?? "") && !NOT.includes(a.AccountType)).map((a) => ({ id: a.Id, number: a.AcctNum || null, name: a.FullyQualifiedName ?? a.Name, kind: a.Classification! }))
     .sort((a, b) => (a.number ?? "").localeCompare(b.number ?? "", "en", { numeric: true }) || a.name.localeCompare(b.name, "en"));
-  await db.quickbooksLink.update({ where: { companyId }, data: { lists: { accounts }, listsAt: new Date(), ...money(await qb<Preferences>(companyId, "preferences")) } });
+  const banks: BankAccount[] = found.filter((a) => ["Bank", "Credit Card"].includes(a.AccountType)).map((a) => ({ id: a.Id, name: a.FullyQualifiedName ?? a.Name, card: a.AccountType === "Credit Card", currency: a.CurrencyRef?.value ?? null })).sort((a, b) => Number(b.card) - Number(a.card) || a.name.localeCompare(b.name, "en"));
+  await db.quickbooksLink.update({ where: { companyId }, data: { lists: { accounts, banks }, listsAt: new Date(), ...money(await qb<Preferences>(companyId, "preferences")) } });
 }
 
 const revoke = (token: string) => send(REVOKE, { method: "POST", headers: { Authorization: basic(), Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify({ token }) });
@@ -155,8 +157,9 @@ export async function connectQuickbooks(company: { id: string; tenantId: string 
       update: { ...data, ...(same && qbConnected(old) ? {} : { connectedAt: new Date() }), ...(same ? {} : { accounts: {}, defaultAccount: null, taxAccount: null, lists: {} }) },
     }),
     ...(same ? [] : [db.quickbooksVendor.deleteMany({ where: { companyId: company.id } })]),
-    forgetSent(company.id, QB + realmId),
   ]);
+  await forgetSent(company.id, QB + realmId);
+  if (!same) await forgetExpenseAccounts(company.id);
   try { await readQbLists(company.id); } catch (e) { console.error("QuickBooks lists:", e instanceof Error ? e.message : e); /* the next run reads them again */ }
   return "connected";
 }

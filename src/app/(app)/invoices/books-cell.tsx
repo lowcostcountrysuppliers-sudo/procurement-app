@@ -6,12 +6,12 @@ import { booksAction } from "./actions";
 
 const pill = "inline-block whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium";
 
-// Where an invoice stands in the accounting program. Only Finance can send it. It also works inside the form of the payment list: the button has its own action.
-export function BooksCell({ id, x, from, may = true }: { id: string; x: BooksState | null; from?: "invoice"; may?: boolean }) {
+// Where an invoice or an expense claim stands in the accounting program. Only Finance can send it. It also works inside the form of the payment list: the button has its own action.
+export function BooksCell({ id, x, from, may = true, action = booksAction }: { id: string; x: BooksState | null; from?: "invoice" | "page"; may?: boolean; action?: (fd: FormData) => Promise<unknown> }) {
   const { pending } = useFormStatus();
   if (!x) return null;
   const send = (label: string) => may && (
-    <button formAction={(fd) => { fd.set("booksId", id); fd.set("from", from ?? ""); return booksAction(fd); }} formNoValidate disabled={pending} className="whitespace-nowrap font-semibold text-blue-700 hover:underline disabled:opacity-60">{label}</button>
+    <button formAction={async (fd) => { fd.set("booksId", id); fd.set("from", from ?? ""); await action(fd); }} formNoValidate disabled={pending} className="whitespace-nowrap font-semibold text-blue-700 hover:underline disabled:opacity-60">{label}</button>
   );
   const open = x.url && <a href={x.url} target="_blank" rel="noreferrer" className="whitespace-nowrap font-semibold text-blue-700 hover:underline">Open in {x.program}</a>;
   if (x.state === "in") return <span className="flex flex-wrap items-center gap-x-3 gap-y-1"><span className={`${pill} bg-green-50 text-green-700`}>{x.text}</span>{open}</span>;

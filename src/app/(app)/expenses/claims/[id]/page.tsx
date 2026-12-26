@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { DateInput } from "@/components/date-input";
+import { seenIn, shownLink } from "@/lib/books-sync";
+import { claimState } from "@/lib/claims-sync";
 import { db } from "@/lib/db";
 import { ApprovalStepper } from "@/components/approval-stepper";
 import { SubmitButton } from "@/components/submit-button";
@@ -9,7 +11,8 @@ import { today } from "@/lib/dates";
 import { canSeeDoc, canSend, checkExpenses, describe, EXPENSE_INCLUDE, requireExpenses, toPay } from "@/lib/expenses";
 import { fullDate, longDate, PAID_WITH, plural, policyText, readVat, sum, unitLabel, waitingText } from "@/lib/expense-rules";
 import { formatMoney } from "@/lib/po";
-import { claimAction, expenseAction, payAction, sendExpenses } from "../../actions";
+import { BooksCell } from "../../../invoices/books-cell";
+import { claimAction, claimBooksAction, expenseAction, payAction, sendExpenses } from "../../actions";
 import { card, field, Notice, primary, Problems, Receipt, secondary, Status } from "../../ui";
 
 export default async function ClaimPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ msg?: string; error?: string; show?: string }> }) {
@@ -22,6 +25,7 @@ export default async function ClaimPage({ params, searchParams }: { params: Prom
     latestRound("EXPENSE", id), c.status === "IN_APPROVAL" ? activeDeciders("EXPENSE", id, c.userId) : null,
     draft ? checkExpenses(c.expenses, settings, company.currencyCode) : null,
   ]);
+  const link = finance ? await shownLink(c.companyId) : null, books = link && claimState(link, settings, c);
   const task = c.status === "IN_APPROVAL" ? activeStep(tasks).find((t) => canDecide(user, t)) : undefined;
   const decides = !!task && (!mine || (await otherDeciders(task, user.id)) === 0);
   const names = Object.fromEntries((await db.user.findMany({ where: { id: { in: [...tasks.map((t) => t.decidedById), c.paidById].filter((x): x is string => !!x) } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
@@ -34,7 +38,7 @@ export default async function ClaimPage({ params, searchParams }: { params: Prom
   const stages = ["Sent", "Approval", "To be paid", "Paid"], at = { DRAFT: 0, IN_APPROVAL: 1, REJECTED: 1, APPROVED: 2, PAID: 4 }[c.status];
   const when = c.status === "IN_APPROVAL" ? (pay > 0 ? waitingText(settings, money(pay), today(), mine ? undefined : c.user.name) : Number(c.advance) > 0 ? "The money paid in advance covers this claim, so there is nothing more to pay." : "Nothing was paid with own money, so there is nothing to pay back.")
     : c.status === "APPROVED" ? `${mine ? "You get" : `${c.user.name} gets`} ${money(pay)} on ${longDate(c.dueOn!)}.`
-    : c.status === "PAID" ? (c.paidOn ? `${money(pay)} paid on ${fullDate(c.paidOn)}${c.paidById && names[c.paidById] ? ` by ${names[c.paidById]}` : ""}.` : Number(c.advance) > 0 ? "Approved. The money paid in advance covers it." : "Approved. There is nothing to pay back.")
+    : c.status === "PAID" ? (c.paidOn ? `${money(pay)} paid on ${fullDate(c.paidOn)}${c.paidById && names[c.paidById] ? ` by ${names[c.paidById]}` : !c.paidById ? seenIn(c) : ""}.` : Number(c.advance) > 0 ? "Approved. The money paid in advance covers it." : "Approved. There is nothing to pay back.")
     : c.status === "REJECTED" ? "Rejected. It will not be paid." : policyText(settings);
   const hidden = <input type="hidden" name="id" value={id} />;
 
@@ -128,6 +132,7 @@ export default async function ClaimPage({ params, searchParams }: { params: Prom
       {mine && c.status === "IN_APPROVAL" && (
         <form action={claimAction} className="flex flex-wrap gap-2">{hidden}<SubmitButton name="op" value="take_back" className={secondary}>Take back to change it</SubmitButton><SubmitButton name="op" value="remind" className={secondary}>Remind the approver</SubmitButton></form>
       )}
+      {books && <form className={`${card} flex flex-wrap items-center gap-4 text-sm`}><h2 className="font-semibold text-slate-900">Your accounts</h2><BooksCell id={id} x={books} from="page" action={claimBooksAction} /></form>}
       {finance && c.status === "APPROVED" && (
         <section className={`${card} grid gap-5 text-sm md:grid-cols-2`}>
           <form action={payAction} className="space-y-2">

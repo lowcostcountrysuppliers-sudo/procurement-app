@@ -1,3 +1,4 @@
+import { shownLink } from "@/lib/books-sync";
 import { db } from "@/lib/db";
 import { SubmitButton } from "@/components/submit-button";
 import { requireExpenses } from "@/lib/expenses";
@@ -5,15 +6,17 @@ import { LIMIT_PER } from "@/lib/expense-rules";
 import { receiptReader } from "@/lib/receipt-ai";
 import { saveSettings, saveType } from "../actions";
 import { card, ExpenseHeader, Notice } from "../ui";
+import { BooksSettings } from "./books-settings";
 import { SettingsForm } from "./settings-form";
 
 export default async function ExpenseSettingsPage({ searchParams }: { searchParams: Promise<{ msg?: string; error?: string }> }) {
   const sp = await searchParams;
   const { user, access, company, settings: s } = await requireExpenses("finance");
-  const [types, accounts, categories] = await Promise.all([
+  const [types, accounts, categories, link] = await Promise.all([
     db.expenseType.findMany({ where: { companyId: access.companyId }, orderBy: [{ isActive: "desc" }, { sortOrder: "asc" }] }),
     db.glAccount.findMany({ where: { companyId: access.companyId, isActive: true }, orderBy: { code: "asc" } }),
     db.category.findMany({ where: { tenantId: user.tenantId, isActive: true }, orderBy: { code: "asc" } }),
+    shownLink(access.companyId),
   ]);
   const cell = "rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm";
   const n = (v: unknown) => String(Number(v));
@@ -46,6 +49,7 @@ export default async function ExpenseSettingsPage({ searchParams }: { searchPara
         <p className="mt-1 text-sm text-slate-600">Limits are in {company.currencyCode}. The account goes into the export for your books{accounts.length ? "" : ". There are no GL accounts yet: your company admin adds them under Settings"}. Employees see only the types that are in use.</p>
         <div className="mt-3">{types.map(row)}{row(null)}</div>
       </section>
+      {link && <BooksSettings key={`${s.booksFrom?.getTime()}${s.booksReadPaid}${s.booksCards}${s.booksCardAccount}${s.booksAdvanceAccount}${link.listsAt?.getTime()}`} link={link} s={s} />}
       <p className="text-sm text-slate-500">Who approves which amount, and the own manager of each person, are set by your company admin under Settings.</p>
     </div>
   );
