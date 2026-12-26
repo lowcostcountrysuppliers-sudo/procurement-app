@@ -23,7 +23,7 @@ export default async function XeroPage({ searchParams }: { searchParams: Promise
   const sp = await searchParams, companies = adminCompanies(user), company = companies.find((c) => c.id === sp.company) ?? companies[0];
   if (!company) redirect("/settings");
   const tax = taxWord(company.countryCode), link = await db.xeroLink.findUnique({ where: { companyId: company.id } }), on = connected(link), lists = on ? listsOf(link) : {};
-  const [gls, keys, failed] = on ? await Promise.all([db.glAccount.findMany({ where: { companyId: company.id, isActive: true }, orderBy: { code: "asc" } }), rateKeys(company.id), db.invoice.count({ where: { companyId: company.id, booksError: { not: null } } })]) : [[], [], 0];
+  const [gls, keys, failed, cards] = on ? await Promise.all([db.glAccount.findMany({ where: { companyId: company.id, isActive: true }, orderBy: { code: "asc" } }), rateKeys(company.id), db.invoice.count({ where: { companyId: company.id, booksError: { not: null } } }), db.expenseSettings.count({ where: { companyId: company.id, booksFrom: { not: null }, booksCards: true } })]) : [[], [], 0, 0];
   const good = sp.xero === "connected" ? `Connected to ${link?.orgName}. Please check the accounts and the ${tax} below.` : sp.xero === "disconnected" ? "Disconnected. Nothing is sent any more. Your choices are kept." : sp.msg;
   const hidden = <input type="hidden" name="companyId" value={company.id} />;
   const tick = (name: string, text: string, note: string, checked: boolean) => <label className="flex items-start gap-2 text-sm text-slate-800"><input type="checkbox" name={name} defaultChecked={checked} className="mt-0.5 h-4 w-4" /><span>{text}<span className="block text-slate-500">{note}</span></span></label>;
@@ -46,6 +46,7 @@ export default async function XeroPage({ searchParams }: { searchParams: Promise
         {on && link.brokenAt && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">Xero no longer accepts the connection. Connect again, and waiting invoices are sent.</p>}
         {!xeroReady() ? <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">Xero is not set up on this server yet.</p>
           : (!on || link.brokenAt) && <><a href={`/auth/xero?company=${company.id}`} className={`${save} inline-block`}>Connect Xero</a>{!on && <p className="text-sm text-slate-500">Sign in to Xero and choose the organisation of {company.name}. You need the right to connect apps there. Only invoices that are ready from now on are sent by themselves.</p>}</>}
+        {on && !link.brokenAt && !link.cardRights && cards > 0 && xeroReady() && <div className="space-y-2 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800"><p>Finance wants to send company card payments to Xero. Xero asks for your permission once more.</p><a href={`/auth/xero?company=${company.id}`} className={`${save} inline-block`}>Connect again</a></div>}
       </section>
 
       {on && <form key={`${JSON.stringify([link.accounts, link.taxes, link.defaultAccount, link.sendOn, link.asDraft, link.readPaid])}${link.listsAt?.getTime()}${gls.length}`} action={xeroSettings} className="space-y-5">

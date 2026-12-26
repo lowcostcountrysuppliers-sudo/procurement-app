@@ -48,6 +48,7 @@ export async function xeroSettings(fd: FormData) {
   await db.xeroLink.update({ where: { companyId }, data: { ...data, ...(data.sendOn && !link.sendOn ? { connectedAt: new Date() } : {}) } });
   // A missing account may have been the reason why something was not sent.
   await db.invoice.updateMany({ where: { companyId, booksId: null, booksError: { not: null } }, data: { booksError: null, booksAsked: true } });
+  await db.expenseClaim.updateMany({ where: { companyId, booksDoneAt: null, booksError: { not: null } }, data: { booksError: null, booksAsked: true } });
   await log("settings", { sendOn: data.sendOn, asDraft: data.asDraft, readPaid: data.readPaid });
   after(() => syncBooks(companyId));
   back({ saved: "your choices" });

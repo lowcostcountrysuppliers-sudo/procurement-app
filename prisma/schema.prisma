@@ -206,6 +206,7 @@ model Company {
   quickbooksLink    QuickbooksLink?
   quickbooksVendors QuickbooksVendor[]
   deliveryAddresses DeliveryAddress[]
+  booksPeople BooksPerson[]
 
   @@index([tenantId])
 }
@@ -252,6 +253,7 @@ model User {
   ticketDesks     TicketDesk[] // departments whose new tickets this person gets
   ticketHelps     TicketHelper[]
   ticketEvents    TicketEvent[]
+  booksPeople BooksPerson[]
 
   @@unique([tenantId, msObjectId])
   @@index([tenantId])
@@ -325,6 +327,7 @@ model XeroLink {
   sendOn         Boolean   @default(true)
   asDraft        Boolean   @default(true)
   readPaid       Boolean   @default(true)
+  cardRights     Boolean   @default(false) // Xero allowed card payments when it was connected
   accounts       Json      @default("{}") // chosen by an admin: GL account id to Xero account code
   taxes          Json      @default("{}") // chosen by an admin: rate, for example "20" or "RC", to Xero tax type
   defaultAccount String? // for lines without a GL account
@@ -336,6 +339,21 @@ model XeroLink {
   company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   @@index([orgId])
+}
+
+// An employee as a contact in Xero or a vendor in QuickBooks. org: the organisation there.
+model BooksPerson {
+  id        String @id @default(cuid())
+  companyId String
+  userId    String
+  org       String
+  currency  String @db.Char(3)
+  contactId String
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, userId, org, currency])
 }
 
 model XeroContact {
@@ -1625,6 +1643,13 @@ model ExpenseSettings {
   nextClaimNumber   Int            @default(1)
   nextTripNumber    Int            @default(1)
 
+  // The accounting program, Xero or QuickBooks
+  booksFrom           DateTime? // claims approved from then on are sent by themselves; empty = off
+  booksReadPaid       Boolean   @default(true)
+  booksCards          Boolean   @default(false) // also send what was paid with a company card
+  booksCardAccount    String?
+  booksAdvanceAccount String? // money paid in advance
+
   company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 }
 
@@ -1707,6 +1732,7 @@ model Expense {
   companyVat    Decimal? @db.Decimal(18, 2)
   overLimit     Decimal? @db.Decimal(18, 2)
   warnings      String[] @default([])
+  booksId       String? // the card payment in the accounting program
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1769,6 +1795,13 @@ model ExpenseClaim {
   paidOn       DateTime?          @db.Date
   paidById     String?
   exportedAt   DateTime?
+  booksId      String? // the bill in the accounting program
+  booksOrg     String?
+  booksError   String?
+  booksAsked   Boolean            @default(false) // Finance clicked Send
+  booksDoneAt  DateTime? // everything of this claim is sent
+  booksNoFile  Boolean            @default(false) // the program did not take the receipts
+  updatedAt    DateTime           @default(now()) @updatedAt
   createdAt    DateTime           @default(now())
 
   tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)

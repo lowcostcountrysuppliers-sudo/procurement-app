@@ -15,8 +15,8 @@ export const MODULES = [
 // Links to other programs, switched per customer in the same way.
 export const INTEGRATIONS = [
   { key: "microsoft", name: "Microsoft 365", text: "Sign in with the work account, notices in Teams" },
-  { key: "xero", name: "Xero", text: "Checked invoices go to Xero, paid ones come back. Needs Goods receipt and invoices" },
-  { key: "quickbooks", name: "QuickBooks", text: "For companies in the USA: checked invoices go to QuickBooks, paid ones come back. Needs Goods receipt and invoices" },
+  { key: "xero", name: "Xero", text: "Checked invoices and approved expenses go to Xero, paid ones come back. Needs Goods receipt and invoices, or Expense management" },
+  { key: "quickbooks", name: "QuickBooks", text: "For companies in the USA: checked invoices and approved expenses go to QuickBooks, paid ones come back. Needs Goods receipt and invoices, or Expense management" },
 ] as const;
 // Off for a new customer until the owner switches them on: Xero has few free places, and Intuit must first allow QuickBooks for real customers.
 export const STARTS_OFF: string[] = ["xero", "quickbooks"];

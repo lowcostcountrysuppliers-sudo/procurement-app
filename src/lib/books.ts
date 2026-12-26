@@ -38,4 +38,31 @@ export async function send(program: Program, url: string, init: RequestInit) {
 }
 
 // Another program or organisation than before: invoices sent to the old one count as not sent. Only new ones go by themselves.
-export const forgetSent = (companyId: string, org: string) => db.invoice.updateMany({ where: { companyId, OR: [{ booksOrg: null }, { booksOrg: { not: org } }] }, data: { booksId: null, booksOrg: null, booksFor: null, booksFound: false, booksAsked: false, booksError: null } });
+export async function forgetSent(companyId: string, org: string) {
+  const other = { companyId, OR: [{ booksOrg: null }, { booksOrg: { not: org } }] };
+  await db.invoice.updateMany({ where: other, data: { booksId: null, booksOrg: null, booksFor: null, booksFound: false, booksAsked: false, booksError: null } });
+  await db.expense.updateMany({ where: { booksId: { not: null }, claim: other }, data: { booksId: null } });
+  await db.expenseClaim.updateMany({ where: other, data: { booksId: null, booksOrg: null, booksDoneAt: null, booksAsked: false, booksError: null } });
+}
+// The accounts that Finance chose for expenses belong to one organisation.
+export const forgetExpenseAccounts = (companyId: string) => db.expenseSettings.updateMany({ where: { companyId }, data: { booksCards: false, booksCardAccount: null, booksAdvanceAccount: null } });
+
+// ---------- Employees ----------
+
+export type Person = { id: string; name: string; email: string; employeeNumber: string | null };
+// Who gets the money of a claim. "(employee)" keeps the name apart from customers and suppliers, because names are unique in QuickBooks. Never the bank account.
+// add: null when the name is already used by somebody else there.
+export async function personIn(companyId: string, org: string, currency: string, p: Person, suffix: string, find: (name: string) => Promise<string | null>, add: (name: string) => Promise<string | null>): Promise<string> {
+  const key = { companyId, userId: p.id, org, currency }, saved = await db.booksPerson.findUnique({ where: { companyId_userId_org_currency: key } });
+  if (saved) return saved.contactId;
+  const n = p.name.trim().replace(/[:\t\n\r]+/g, " ").slice(0, 45), clean = (s: string) => s.replace(/[:\s]+/g, "").slice(0, 40);
+  for (const name of [`${n} (employee)`, ...(p.employeeNumber ? [`${n} (employee ${clean(p.employeeNumber)})`] : []), `${n} (${clean(p.email)})`].map((x) => x + suffix)) {
+    let id = await find(name);
+    // Two colleagues with the same name must not share one contact.
+    if (id && (await db.booksPerson.count({ where: { companyId, org, contactId: id, userId: { not: p.id } } }))) continue;
+    id ??= await add(name);
+    if (id) { await db.booksPerson.create({ data: { ...key, contactId: id } }); return id; }
+  }
+  return no(`${p.name} could not be added in ${programOf(org)}, because the name is already used there.`);
+}
+export const forgetPerson = (companyId: string, userId: string, org: string) => db.booksPerson.deleteMany({ where: { companyId, userId, org } });

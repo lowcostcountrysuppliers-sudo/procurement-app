@@ -1,5 +1,5 @@
 import "server-only";
-import { BooksError, forgetSent, send as sendTo, tokenBox } from "@/lib/books";
+import { BooksError, forgetExpenseAccounts, forgetSent, send as sendTo, tokenBox } from "@/lib/books";
 import { db } from "@/lib/db";
 import { APP_URL, sendMail } from "@/lib/email";
 import type { XeroLink } from "@/generated/prisma/client";
@@ -12,6 +12,8 @@ const IDENTITY = TEST ? `${TEST}/connect` : "https://identity.xero.com/connect";
 const CONNECTIONS = TEST ? `${TEST}/connections` : "https://api.xero.com/connections";
 const API = TEST ? `${TEST}/api` : "https://api.xero.com/api.xro/2.0";
 const SCOPES = "offline_access accounting.invoices accounting.contacts accounting.attachments accounting.settings.read";
+// Only asked for when Finance wants card payments in Xero: this right can add money that was spent.
+const CARD_SCOPE = "accounting.banktransactions";
 export const XERO_REDIRECT = `${APP_URL}/auth/xero/callback`;
 export const XERO_COOKIE = "xero_flow";
 
@@ -20,11 +22,11 @@ export const xeroPlaces = () => Number(process.env.XERO_PLACES) || 5;
 export const xeroPlacesUsed = () => db.xeroLink.count({ where: { connectionId: { not: null } } });
 export const connected = (l: XeroLink | null): l is XeroLink => !!l?.refreshToken;
 
-export const authorizeUrl = (state: string) => `${AUTHORIZE}?${new URLSearchParams({ response_type: "code", client_id: process.env.XERO_CLIENT_ID!, redirect_uri: XERO_REDIRECT, scope: SCOPES, state })}`;
+export const authorizeUrl = (state: string, cards: boolean) => `${AUTHORIZE}?${new URLSearchParams({ response_type: "code", client_id: process.env.XERO_CLIENT_ID!, redirect_uri: XERO_REDIRECT, scope: cards ? `${SCOPES} ${CARD_SCOPE}` : SCOPES, state })}`;
 
 const { seal, open } = tokenBox(() => process.env.XERO_CLIENT_SECRET!, "xero-tokens"), send = (url: string, init: RequestInit) => sendTo("Xero", url, init);
 
-type Tokens = { access_token: string; refresh_token: string; expires_in: number };
+type Tokens = { access_token: string; refresh_token: string; expires_in: number; scope?: string };
 async function tokenCall(body: Record<string, string>): Promise<Tokens> {
   const res = await send(`${IDENTITY}/token`, { method: "POST", headers: { Authorization: `Basic ${Buffer.from(`${process.env.XERO_CLIENT_ID}:${process.env.XERO_CLIENT_SECRET}`).toString("base64")}` }, body: new URLSearchParams(body) });
   const b = (await res.json().catch(() => ({}))) as Partial<Tokens> & { error?: string };
@@ -103,14 +105,16 @@ export function xeroDate(v: unknown) {
 
 export type XeroAccount = { code: string; name: string; kind: string };
 export type XeroTax = { type: string; name: string; rate: number };
-export type XeroLists = { accounts?: XeroAccount[]; taxes?: XeroTax[] };
+export type BankAccount = { id: string; name: string; card: boolean; currency: string | null };
+export type XeroLists = { accounts?: XeroAccount[]; taxes?: XeroTax[]; banks?: BankAccount[] };
 export const listsOf = (l: { lists: unknown }) => l.lists as XeroLists;
 
 export async function readLists(companyId: string) {
-  const { Accounts } = await xero<{ Accounts: { Code?: string; Name: string; Type: string; Status: string; Class: string; SystemAccount?: string }[] }>(companyId, "Accounts");
+  const { Accounts } = await xero<{ Accounts: { AccountID: string; Code?: string; Name: string; Type: string; Status: string; Class: string; SystemAccount?: string; BankAccountType?: string; CurrencyCode?: string }[] }>(companyId, "Accounts");
   const { TaxRates } = await xero<{ TaxRates: { Name: string; TaxType: string; Status: string; EffectiveRate: number; CanApplyToExpenses?: boolean }[] }>(companyId, "TaxRates");
   const lists: XeroLists = {
     accounts: Accounts.filter((a) => a.Status === "ACTIVE" && a.Code && a.Type !== "BANK" && !a.SystemAccount && ["EXPENSE", "ASSET", "LIABILITY"].includes(a.Class)).map((a) => ({ code: a.Code!, name: a.Name, kind: a.Class })).sort((a, b) => a.code.localeCompare(b.code, "en", { numeric: true })),
+    banks: Accounts.filter((a) => a.Status === "ACTIVE" && a.Type === "BANK").map((a) => ({ id: a.AccountID, name: a.Name, card: a.BankAccountType === "CREDITCARD", currency: a.CurrencyCode ?? null })).sort((a, b) => Number(b.card) - Number(a.card) || a.name.localeCompare(b.name, "en")),
     taxes: TaxRates.filter((t) => t.Status === "ACTIVE" && t.CanApplyToExpenses !== false && !t.TaxType.includes("OUTPUT")).map((t) => ({ type: t.TaxType, name: t.Name, rate: Number(t.EffectiveRate) })),
   };
   await db.xeroLink.update({ where: { companyId }, data: { lists, listsAt: new Date() } });
@@ -150,7 +154,7 @@ export async function connectXero(company: { id: string; tenantId: string }, cod
   const old = await db.xeroLink.findUnique({ where: { companyId: company.id } }), same = old?.orgId === org.tenantId;
   if (!old?.connectionId && (await xeroPlacesUsed()) >= xeroPlaces()) { await dropConnection(t.access_token, org.id).catch(() => {}); return "full"; }
   if (old?.connectionId && !same) await disconnectXero(company.id);
-  const data = { tenantId: company.tenantId, orgId: org.tenantId, orgName: org.tenantName, connectionId: org.id, brokenAt: null, lookedAt: null, ...stored(t) };
+  const data = { tenantId: company.tenantId, orgId: org.tenantId, orgName: org.tenantName, connectionId: org.id, brokenAt: null, lookedAt: null, cardRights: (t.scope ?? "").split(" ").includes(CARD_SCOPE), ...stored(t) };
   await db.$transaction([
     db.xeroLink.upsert({
       where: { companyId: company.id }, create: { companyId: company.id, ...data },
@@ -160,8 +164,11 @@ export async function connectXero(company: { id: string; tenantId: string }, cod
     ...(same ? [] : [
       db.xeroContact.deleteMany({ where: { companyId: company.id } }),
     ]),
-    forgetSent(company.id, org.tenantId),
   ]);
+  await forgetSent(company.id, org.tenantId);
+  if (!same) await forgetExpenseAccounts(company.id);
+  // Card payments may have waited for the new right.
+  await db.expenseClaim.updateMany({ where: { companyId: company.id, booksDoneAt: null, booksError: { not: null } }, data: { booksError: null } });
   try {
     const { Organisations } = await xero<{ Organisations: { Name: string; ShortCode?: string }[] }>(company.id, "Organisation");
     await db.xeroLink.update({ where: { companyId: company.id }, data: { orgName: Organisations[0].Name, shortCode: Organisations[0].ShortCode ?? null } });

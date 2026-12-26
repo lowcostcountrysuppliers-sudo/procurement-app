@@ -11,7 +11,7 @@ import { invoiceReader } from "@/lib/invoice-ai";
 import { whyText } from "@/lib/invoice-mail";
 import { canDecideLine, checkOf, decidersOf, doubleOf, forMeWhere, groupsOf, INVOICE_INCLUDE, invoiceSettings, invoiceWhere, otherAccount, requireInvoices, signed, statusText, withWhom } from "@/lib/invoices";
 import { formatDate, formatMoney, round2 } from "@/lib/po";
-import { taxWord, usesSalesTax } from "@/lib/tax";
+import { percent, rateOf, taxWord, usesSalesTax } from "@/lib/tax";
 import { canReceivePo } from "@/lib/receipts";
 import { getCategoryOptions } from "@/lib/suppliers";
 import { booksState, seenIn, shownLink } from "@/lib/books-sync";
@@ -115,7 +115,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
               <tbody className="divide-y divide-slate-100">{inv.lines.map((l) => <tr key={l.id}><td className="py-2.5 pr-4 font-medium text-slate-900">{l.description}</td><td className="py-2.5 pr-4">{Number(l.quantity).toLocaleString("en-GB")} {l.uom}</td><td className="py-2.5 pr-4 text-right tabular-nums">{m(l.lineTotal)}</td></tr>)}</tbody>
             </table></section>
           )}
-          {!draft && <div className="grid gap-4 sm:grid-cols-3">{([[`Without ${tax}`, inv.net], [usa ? "Sales tax" : Number(inv.net) ? `VAT ${(Math.round((Number(inv.vat) / Number(inv.net)) * 1000) / 10).toLocaleString("en-GB")}%` : "VAT", inv.vat], ["Total", inv.total]] as const).map(([l, v]) => <div key={l} className="rounded-2xl border border-slate-200 bg-white p-4"><p className="text-sm text-slate-500">{l}</p><p className="font-semibold tabular-nums text-slate-900">{m(v)}</p>{l === "Sales tax" && expectedTax !== null && <p className="text-xs text-slate-500">{moreTax || Math.abs(Number(inv.vat) - expectedTax) > slack ? `The order expects ${m(expectedTax)}` : "Matches the order"}</p>}</div>)}</div>}
+          {!draft && <div className="grid gap-4 sm:grid-cols-3">{([[`Without ${tax}`, inv.net], [usa ? "Sales tax" : Number(inv.net) ? `VAT ${percent(rateOf(Number(inv.net), Number(inv.vat)))}` : "VAT", inv.vat], ["Total", inv.total]] as const).map(([l, v]) => <div key={l} className="rounded-2xl border border-slate-200 bg-white p-4"><p className="text-sm text-slate-500">{l}</p><p className="font-semibold tabular-nums text-slate-900">{m(v)}</p>{l === "Sales tax" && expectedTax !== null && <p className="text-xs text-slate-500">{moreTax || Math.abs(Number(inv.vat) - expectedTax) > slack ? `The order expects ${m(expectedTax)}` : "Matches the order"}</p>}</div>)}</div>}
           {moreTax && <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-slate-800"><b>More sales tax than expected.</b> The supplier charges {m(inv.vat)}, the order expects {m(expectedTax)}. This does not stop the invoice. Please check the rate of the delivery address, or ask the supplier.</p>}
           {inv.credits.length > 0 && <p className="text-sm text-slate-600">Credit notes: {inv.credits.map((c, i) => <span key={c.id}>{i > 0 && ", "}<Link href={`/invoices/${c.id}`} className="text-blue-700 hover:underline">{c.number ?? "not checked yet"}</Link>{c.net !== null && ` (${formatMoney(c.net, inv.currencyCode)} without ${tax})`}</span>)}</p>}
 
