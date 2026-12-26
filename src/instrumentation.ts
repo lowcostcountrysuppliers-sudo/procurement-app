@@ -48,6 +48,21 @@ export async function register() {
   };
   setTimeout(tickets, 20_000);
   setInterval(tickets, 5 * 60_000);
+  // Xero: day and night, so that a payment is seen within the hour.
+  const { runXero } = await import("@/lib/xero-sync");
+  let busy = false;
+  const xero = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      const { sent, paid } = await runXero();
+      if (sent || paid) console.log(`Xero: ${sent} sent, ${paid} paid`);
+    } catch (e) {
+      console.error("Xero failed:", e instanceof Error ? e.message : e);
+    } finally { busy = false; }
+  };
+  setTimeout(xero, Number(process.env.REMINDERS_FIRST_RUN_MS) || 40_000);
+  setInterval(xero, 5 * 60_000);
   // Exchange rates are checked every hour, day and night; the check stops early when they are up to date.
   const { updateRates } = await import("@/lib/rates");
   const rates = async () => {

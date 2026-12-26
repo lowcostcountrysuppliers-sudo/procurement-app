@@ -16,7 +16,7 @@ const MS: Record<string, string> = { failed: "The connection to Microsoft did no
 
 export default async function MicrosoftPage({ searchParams }: { searchParams: Promise<{ ms?: string; edit?: string; add?: string; error?: string; saved?: string; tested?: string }> }) {
   const user = await requireUser();
-  if (!hasPermission(user, "admin.settings")) redirect("/dashboard");
+  if (!hasPermission(user, "admin.settings") || !moduleOn(user.tenant, "microsoft")) redirect("/dashboard");
   const sp = await searchParams, t = user.tenant, ready = microsoftReady();
   const companies = [...new Map(user.memberships.map((m) => [m.companyId, m.company])).values()];
   const channels = await db.teamsChannel.findMany({ where: { companyId: { in: companies.map((c) => c.id) } }, orderBy: { createdAt: "asc" }, include: { company: { select: { name: true } } } });

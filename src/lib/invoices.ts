@@ -8,7 +8,7 @@ import { compare, keepDecision, outcome, type Check, type Decision, type Judged,
 import { moduleOn } from "@/lib/modules";
 import { formatMoney, toCompanyCurrency } from "@/lib/po";
 import { loadConverter } from "@/lib/rates";
-import { arrivedOf, lineKey, needsReceipt } from "@/lib/receipts";
+import { arrivedOf, closeIfDone, lineKey, needsReceipt } from "@/lib/receipts";
 import { buyersOf } from "@/lib/requests";
 import type { ApprovalDocType, InvoiceApproval, InvoiceSettings, InvoiceStatus, Prisma } from "@/generated/prisma/client";
 
@@ -224,6 +224,16 @@ export const signed = (i: { kind: string }, v: unknown) => (i.kind === "CREDIT_N
 
 export async function log(user: { id: string; tenantId: string }, inv: { id: string; number: string | null }, action: string, details: Record<string, unknown> = {}) {
   await audit({ tenantId: user.tenantId, userId: user.id, action: `invoice.${action}`, entityType: "Invoice", entityId: inv.id, details: { number: inv.number ?? "", ...details } as never });
+}
+
+// Marks one ready invoice as paid. by: null when Xero says so. False when it was not ready any more.
+export async function markPaid(id: string, companyId: string, on: Date, by: string | null) {
+  const { count } = await db.invoice.updateMany({ where: { id, companyId, status: "READY" }, data: { status: "PAID", paidOn: on, paidById: by } });
+  if (!count) return false;
+  const inv = await db.invoice.findUniqueOrThrow({ where: { id }, include: { lines: true, creditFor: { include: { lines: true } } } });
+  await audit({ tenantId: inv.tenantId, userId: by, action: by ? "invoice.paid" : "invoice.xero_paid", entityType: "Invoice", entityId: id, details: { number: inv.number ?? "", on: on.toISOString().slice(0, 10) } });
+  for (const p of new Set([...inv.lines, ...(inv.creditFor?.lines ?? [])].flatMap((l) => l.poId ?? []))) await closeIfDone(p);
+  return true;
 }
 
 // ---------- What was paid, per month and year (Finance only) ----------

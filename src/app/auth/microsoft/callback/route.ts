@@ -4,6 +4,7 @@ import { createSession, getCurrentUser, hasPermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { APP_URL } from "@/lib/email";
 import { finishFlow, FLOW_COOKIE, microsoftReady, type Flow, type MsPerson } from "@/lib/microsoft";
+import { moduleOn } from "@/lib/modules";
 import { accessBlock } from "@/lib/subscription";
 
 const go = (path: string, p?: Record<string, string>) => new Response(null, { status: 303, headers: { Location: `${APP_URL}${path}${p ? `?${new URLSearchParams(p)}` : ""}`, "Cache-Control": "no-store" } });
@@ -23,6 +24,7 @@ export async function GET(req: Request) {
 
   const user = await getCurrentUser();
   if (!user) return go("/login", { ms: "failed" });
+  if (!moduleOn(user.tenant, "microsoft")) return go("/dashboard");
   if (flow.mode === "connect") {
     if (!hasPermission(user, "admin.settings")) return go("/dashboard");
     const other = user.tenant.msTenantId !== person.tid, domain = person.emails[0]?.split("@")[1] ?? null;
@@ -47,7 +49,7 @@ async function login(p: MsPerson, req: Request) {
   const ipAddress = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? null;
   // Known people are found by their id in the connected directory. The email is only used the first time, and only inside
   // the directory of the same customer: an email from another directory proves nothing.
-  const where = { tenant: { msTenantId: p.tid, msSignIn: true } };
+  const where = { tenant: { msTenantId: p.tid, msSignIn: true, NOT: { modulesOff: { has: "microsoft" } } } };
   let user = await db.user.findFirst({ where: { ...where, msObjectId: p.oid }, include: { tenant: true } });
   for (const email of p.emails) user ??= await db.user.findFirst({ where: { ...where, email, msObjectId: null }, include: { tenant: true } });
   if (!user) return go("/login", { ms: "unknown", ...(p.emails[0] ? { who: p.emails[0] } : {}) });

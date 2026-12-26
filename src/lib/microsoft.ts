@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash, randomBytes } from "node:crypto";
 import { APP_URL } from "@/lib/email";
+import { moduleOn } from "@/lib/modules";
 
 // "Sign in with Microsoft" (OpenID Connect, code flow with PKCE). One free app registration in Microsoft Entra
 // serves all customers; each customer connects its own directory under Settings, Microsoft 365.
@@ -53,4 +54,4 @@ export async function finishFlow(code: string, flow: Flow): Promise<MsPerson | n
 }
 
 // Passwords are only off while the Microsoft sign-in really works, so nobody is locked out by a missing setting.
-export const passwordsOff = (t: { msTenantId: string | null; msSignIn: boolean; msPasswordsOff: boolean }) => microsoftReady() && !!t.msTenantId && t.msSignIn && t.msPasswordsOff;
+export const passwordsOff = (t: { modulesOff: string[]; msTenantId: string | null; msSignIn: boolean; msPasswordsOff: boolean }) => microsoftReady() && moduleOn(t, "microsoft") && !!t.msTenantId && t.msSignIn && t.msPasswordsOff;

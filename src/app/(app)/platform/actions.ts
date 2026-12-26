@@ -7,7 +7,8 @@ import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { emailEnabled, nameCase, sendMail } from "@/lib/email";
 import { hashCode, newCode } from "@/lib/contract-sign";
-import { MODULES } from "@/lib/modules";
+import { SWITCHES } from "@/lib/modules";
+import { disconnectXero } from "@/lib/xero";
 import { requirePlatformAdmin, requirePlatformOwner } from "@/lib/platform";
 import { addMonths, platformEmails, today } from "@/lib/subscription";
 import { CURRENCIES } from "@/lib/reference-data";
@@ -68,13 +69,15 @@ export async function saveCustomer(fd: FormData) {
   const parsed = schema.safeParse(Object.fromEntries(keys.map((k) => [k, String(fd.get(k) ?? "").trim()])));
   if (!parsed.success) return to(page, { error: parsed.error.issues[0].message });
   // Switches of modules that are not listed here (added in a later version) stay as they are.
-  const known = MODULES.map((m) => m.key as string);
+  const known = SWITCHES.map((m) => m.key as string);
   const modulesOff = [...t.modulesOff.filter((k) => !known.includes(k)), ...known.filter((k) => fd.get(`module_${k}`) !== "on")];
   const data = { ...parsed.data, modulesOff };
   const changes = Object.entries(data)
     .map(([k, v]) => ({ field: k, from: plain(t[k as keyof typeof t]) || null, to: plain(v) || null }))
     .filter((c) => c.from !== c.to);
   await db.tenant.update({ where: { id }, data });
+  // Without this the connection would keep one of the few places. The choices of the customer stay saved.
+  if (modulesOff.includes("xero")) for (const l of await db.xeroLink.findMany({ where: { tenantId: id, connectionId: { not: null } } })) await disconnectXero(l.companyId);
   if (changes.length) await audit({ tenantId: id, userId: admin.id, action: "platform.customer_updated", entityType: "Tenant", entityId: id, details: { changes } as never });
   revalidatePath("/platform", "layout");
   to(page, { msg: "Saved." });

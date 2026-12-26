@@ -2,6 +2,7 @@ import "server-only";
 import { db } from "@/lib/db";
 import { Prisma } from "@/generated/prisma/client";
 import { addMonths, today } from "@/lib/subscription";
+import { xeroPlacesUsed } from "@/lib/xero";
 
 // Usage figures for the platform owner: counts only, never the content of a customer's documents.
 export const USAGE_METRICS = [
@@ -70,6 +71,18 @@ export async function storageByTenant() {
   return new Map(rows.map((r) => [r.tenantId, r.bytes]));
 }
 export const formatMb = (bytes: number) => (bytes ? `${Math.max(0.1, bytes / 1_048_576).toFixed(1)} MB` : "–");
+
+// The links to other programs: how many customers use them, and what does not work.
+export async function integrationUse() {
+  const [microsoft, teams, silent, xero, broken, notSent] = await Promise.all([
+    db.tenant.count({ where: { msTenantId: { not: null }, NOT: { modulesOff: { has: "microsoft" } } } }),
+    db.teamsChannel.groupBy({ by: ["tenantId"], where: { tenant: { NOT: { modulesOff: { has: "microsoft" } } } } }),
+    db.teamsChannel.count({ where: { failedAt: { not: null }, tenant: { NOT: { modulesOff: { has: "microsoft" } } } } }),
+    xeroPlacesUsed(), db.xeroLink.count({ where: { brokenAt: { not: null }, refreshToken: { not: null } } }),
+    db.invoice.count({ where: { xeroError: { not: null }, company: { xeroLink: { is: { refreshToken: { not: null } } } } } }),
+  ]);
+  return { microsoft, teams: teams.length, silent, xero, broken, notSent };
+}
 
 // How many customers used each module in the last 30 days.
 export async function moduleUse() {

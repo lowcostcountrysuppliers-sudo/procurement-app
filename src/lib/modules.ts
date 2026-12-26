@@ -12,7 +12,13 @@ export const MODULES = [
   { key: "expenses", name: "Expense management", text: "Receipts, own car, trips, approval, payment dates, export for the accounts" },
   { key: "tickets", name: "Tickets", text: "Employees ask any department for help, daily follow-up by email, weekly and monthly report" },
 ] as const;
-export type ModuleKey = (typeof MODULES)[number]["key"];
+// Links to other programs, switched per customer in the same way.
+export const INTEGRATIONS = [
+  { key: "microsoft", name: "Microsoft 365", text: "Sign in with the work account, notices in Teams" },
+  { key: "xero", name: "Xero", text: "Checked invoices go to Xero, paid ones come back. Needs Goods receipt and invoices" },
+] as const;
+export const SWITCHES = [...MODULES, ...INTEGRATIONS];
+export type ModuleKey = (typeof SWITCHES)[number]["key"];
 
 export const moduleOn = (t: { modulesOff: string[] }, key: ModuleKey) => !t.modulesOff.includes(key);
 

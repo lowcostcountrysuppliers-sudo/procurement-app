@@ -4,7 +4,8 @@ import { MODULES, moduleOn } from "@/lib/modules";
 import { requirePlatformAdmin } from "@/lib/platform";
 import { formatDate, formatMoney } from "@/lib/po";
 import { addMonths, platformEmails, subscriptionState, today, type SubState } from "@/lib/subscription";
-import { formatMb, moduleUse, recentUserIds, storageByTenant } from "@/lib/usage";
+import { xeroPlaces } from "@/lib/xero";
+import { formatMb, integrationUse, moduleUse, recentUserIds, storageByTenant } from "@/lib/usage";
 import { UsageTable } from "./usage-table";
 import { STATE_LABEL, StateBadge } from "./state-badge";
 
@@ -15,14 +16,14 @@ const needsAttention = (r: { soon: boolean; sub: { state: SubState } }) => r.soo
 export default async function PlatformPage({ searchParams }: { searchParams: Promise<{ q?: string; state?: string }> }) {
   await requirePlatformAdmin();
   const { q = "", state = "" } = await searchParams;
-  const own = platformEmails();
-  const [tenants, allUsers, recent, storage, modules] = await Promise.all([
+  const own = platformEmails(), places = xeroPlaces();
+  const [tenants, allUsers, recent, storage, modules, links] = await Promise.all([
     db.tenant.findMany({
       orderBy: { createdAt: "desc" },
       include: { companies: { select: { countryCode: true }, take: 1, orderBy: { createdAt: "asc" } }, users: { where: { email: { in: own } }, select: { id: true } }, _count: { select: { purchaseOrders: true, contracts: true, suppliers: true } } },
     }),
     db.user.findMany({ select: { id: true, tenantId: true, isActive: true, lastLoginAt: true, memberships: { select: { role: { select: { key: true, name: true } } } } } }),
-    recentUserIds(), storageByTenant(), moduleUse(),
+    recentUserIds(), storageByTenant(), moduleUse(), integrationUse(),
   ]);
   const people = Map.groupBy(allUsers, (u) => u.tenantId);
   // Active = used the app in the last 30 days. Inactive = can sign in but did not. Off = switched off by their company.
@@ -108,6 +109,24 @@ export default async function PlatformPage({ searchParams }: { searchParams: Pro
       <p className="text-sm text-slate-600">
         Used in the last 30 days: {MODULES.map((m) => `${m.name} by ${modules[m.key]} of ${rows.filter((r) => moduleOn(r.t, m.key)).length} companies`).join(" · ")}. All figures include your own company.
       </p>
+
+      <section className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+        <h2 className="px-4 pt-4 font-semibold text-slate-900">Integrations</h2>
+        <p className="px-4 pb-3 text-xs text-slate-500">You switch them on or off on the page of a customer.</p>
+        <table className="w-full text-left text-sm">
+          <thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr>{["Link", "Connected", "Places", "Problems"].map((h) => <th key={h} className="px-4 py-2 font-medium">{h}</th>)}</tr></thead>
+          <tbody className="divide-y divide-slate-100">
+            {([
+              ["Microsoft 365 sign-in", links.microsoft, null, []],
+              ["Teams messages", links.teams, null, [links.silent && `${links.silent} channel${links.silent === 1 ? " does" : "s do"} not answer`]],
+              ["Xero", links.xero, places, [links.broken && `${links.broken} must connect again`, links.notSent && `${links.notSent} invoice${links.notSent === 1 ? "" : "s"} not sent`]],
+            ] as [string, number, number | null, (string | 0)[]][]).map(([name, n, all, bad]) => (
+              <tr key={name}><td className="px-4 py-2 font-medium text-slate-900">{name}</td><td className="px-4 py-2 tabular-nums">{n}</td><td className="px-4 py-2">{all === null ? <span className="text-slate-500">No limit</span> : <span className={n >= all - 1 ? "font-medium text-amber-700" : ""}>{n} of {all} used</span>}</td><td className="px-4 py-2 text-red-700">{bad.filter(Boolean).join(", ") || <span className="text-slate-400">–</span>}</td></tr>
+            ))}
+          </tbody>
+        </table>
+        {links.xero >= places - 1 && <p className="m-4 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">{links.xero >= places ? "All Xero places are used. The next customer cannot connect until you choose a larger plan at developer.xero.com or a place is free." : "One Xero place is left. After that you need a larger plan at developer.xero.com."}</p>}
+      </section>
 
       <form className="flex flex-wrap items-center gap-2 text-sm">
         <input name="q" defaultValue={q} placeholder="Search company" aria-label="Search company" className="rounded-md border border-slate-300 bg-white px-3 py-2" />

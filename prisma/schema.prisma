@@ -24,7 +24,7 @@ model Tenant {
   pricePerUser  Decimal?  @db.Decimal(10, 2) // per user per month
   priceCurrency String    @default("EUR") @db.Char(3)
   suspendedAt   DateTime? // set = nobody of this customer can sign in
-  modulesOff    String[]  @default([]) // keys from src/lib/modules.ts
+  modulesOff    String[]  @default(["xero"]) // keys from src/lib/modules.ts; Xero has few free places, so it starts switched off
   platformNotes String?
 
   companies         Company[]
@@ -53,6 +53,7 @@ model Tenant {
   msSignIn       Boolean        @default(true)
   msPasswordsOff Boolean        @default(false) // only company admins may still use a password
   teamsChannels  TeamsChannel[]
+  xeroLinks      XeroLink[]
 
   // Vendor evaluation settings
   evalGreenFrom     Decimal @default(7.5) @db.Decimal(3, 1) // total score from which a supplier is green
@@ -197,6 +198,8 @@ model Company {
   expenseTrips    ExpenseTrip[]
 
   teamsChannels TeamsChannel[]
+  xeroLink      XeroLink?
+  xeroContacts  XeroContact[]
 
   @@index([tenantId])
 }
@@ -298,6 +301,46 @@ model TeamsChannel {
   company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   @@index([companyId])
+}
+
+// The Xero organisation of a company. The row stays when it is disconnected, so the choices are still there later.
+model XeroLink {
+  companyId      String    @id
+  tenantId       String
+  orgId          String // Xero calls this the tenant id
+  orgName        String
+  shortCode      String? // for links to pages in Xero
+  connectionId   String?
+  accessToken    String? // both tokens are encrypted; no refresh token = disconnected
+  refreshToken   String?
+  accessUntil    DateTime?
+  connectedAt    DateTime  @default(now()) // only invoices that are ready after this are sent by themselves
+  brokenAt       DateTime? // Xero no longer accepts the connection; an admin connects again
+  sendOn         Boolean   @default(true)
+  asDraft        Boolean   @default(true)
+  readPaid       Boolean   @default(true)
+  accounts       Json      @default("{}") // chosen by an admin: GL account id to Xero account code
+  taxes          Json      @default("{}") // chosen by an admin: rate, for example "20" or "RC", to Xero tax type
+  defaultAccount String? // for lines without a GL account
+  lists          Json      @default("{}") // accounts and tax rates of the Xero organisation
+  listsAt        DateTime?
+  lookedAt       DateTime? // the last time the app looked what is paid
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([orgId])
+}
+
+model XeroContact {
+  companyId  String
+  supplierId String
+  contactId  String
+
+  company  Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  supplier Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+
+  @@id([companyId, supplierId])
 }
 
 model Session {
@@ -563,6 +606,7 @@ model Supplier {
   catalogItems          CatalogItem[]
   catalogImports        CatalogImport[]
   savings               Saving[]
+  xeroContacts          XeroContact[]
 
   @@unique([tenantId, number])
   @@index([tenantId, name])
@@ -2044,6 +2088,14 @@ model Invoice {
   paidById    String?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
+
+  // The bill or credit note in Xero
+  xeroId    String?
+  xeroOrg   String? // the organisation it was sent to
+  xeroFound Boolean   @default(false) // somebody typed it in Xero; the app never deletes it there
+  xeroFor   DateTime? // checkedAt of the version that was sent; checked again = sent again
+  xeroAsked Boolean   @default(false) // send it even if it was ready before Xero was connected
+  xeroError String? // why it was not sent; nothing is tried again until somebody asks
 
   tenant     Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   company    Company          @relation(fields: [companyId], references: [id])

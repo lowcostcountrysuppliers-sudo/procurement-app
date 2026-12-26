@@ -3,7 +3,7 @@ import { SubmitButton } from "@/components/submit-button";
 import { db } from "@/lib/db";
 import { APP_URL } from "@/lib/email";
 import { invitationStatus, INVITE_VALID_DAYS, TRIAL_LENGTHS } from "@/lib/invitations";
-import { MODULES, moduleOn } from "@/lib/modules";
+import { moduleOn, SWITCHES } from "@/lib/modules";
 import { requirePlatformAdmin } from "@/lib/platform";
 import { formatDate } from "@/lib/po";
 import { CopyButton } from "../../purchase-orders/[id]/copy-button";
@@ -37,7 +37,7 @@ export default async function InvitePage({ searchParams }: { searchParams: Promi
                 <tr key={i.id}>
                   <td className="px-4 py-3">{i.tenantId ? <Link href={`/platform/${i.tenantId}`} className="font-medium text-blue-700 hover:underline">{i.companyName}</Link> : <span className="font-medium text-slate-900">{i.companyName}</span>}<span className="block text-xs text-slate-500">{i.email}</span></td>
                   <td className="whitespace-nowrap px-4 py-3">{i.trialDays} days</td>
-                  <td className="px-4 py-3">{MODULES.filter((m) => moduleOn(i, m.key)).map((m) => m.name).join(", ")}</td>
+                  <td className="px-4 py-3">{SWITCHES.filter((m) => moduleOn(i, m.key)).map((m) => m.name).join(", ")}</td>
                   <td className="px-4 py-3"><span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ${STYLE[status]}`}>{status}</span></td>
                   <td className="whitespace-nowrap px-4 py-3">{formatDate(i.createdAt)}</td>
                   <td className="px-4 py-3">
