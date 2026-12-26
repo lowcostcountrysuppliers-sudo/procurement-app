@@ -3,17 +3,20 @@ import { db } from "@/lib/db";
 import { activeDeciders, latestRound } from "@/lib/approvals";
 import { APP_URL, nameCase, sendMail } from "@/lib/email";
 import { formatMoney } from "@/lib/po";
+import { tellTeams } from "@/lib/teams";
 
 async function info(id: string) {
   return db.contract.findUniqueOrThrow({
     where: { id },
     select: {
-      id: true, number: true, name: true, totalValue: true, currencyCode: true, createdById: true,
+      id: true, number: true, name: true, totalValue: true, currencyCode: true, createdById: true, companyId: true,
       company: { select: { name: true } }, supplier: { select: { name: true } },
       owner: { select: { name: true, email: true } }, businessOwner: { select: { name: true, email: true } },
     },
   });
 }
+// The name of a contract can say too much for a whole channel (an employment contract, for example), so it is left out.
+const value = (c: Awaited<ReturnType<typeof info>>): [string, string][] => (c.totalValue != null ? [["Total value", formatMoney(c.totalValue, c.currencyCode)]] : []);
 const open = (id: string) => ({ label: "Open the contract", url: `${APP_URL}/contracts/${id}` });
 
 export async function emailContractApprovers(id: string) {
@@ -23,16 +26,23 @@ export async function emailContractApprovers(id: string) {
   const done = (await latestRound("CONTRACT", id)).filter((t) => t.status === "APPROVED" && t.decidedById);
   const deciders = new Map((await db.user.findMany({ where: { id: { in: done.map((t) => t.decidedById!) } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
   const already = done.map((t) => `${nameCase(deciders.get(t.decidedById!) ?? "?")} (${t.label.replace(/^Any /, "")})`);
-  await Promise.all(users.map((u) => sendMail({
+  await Promise.all([tellTeams(c.companyId, "approval", {
+    title: "A contract waits for approval", path: `/contracts/${c.id}`,
+    facts: [["Contract", c.number], ["Supplier", c.supplier.name], ["From", by ? nameCase(by.name) : "A colleague"], ["Waiting for", users.map((u) => nameCase(u.name)).join(", ") || "Nobody yet"]], amounts: value(c),
+  }), ...users.map((u) => sendMail({
     to: u.email, subject: `Approval needed: contract ${c.number} · ${c.supplier.name}`,
     lines: [`Hello ${nameCase(u.name)},`, `${by ? nameCase(by.name) : "A colleague"} asks for your approval of contract ${c.number} "${c.name}" with ${c.supplier.name}${c.totalValue != null ? `, total value ${formatMoney(c.totalValue, c.currencyCode)}` : ""}.`, ...(already.length ? [`Already approved by: ${already.join(", ")}.`] : []), "Open it to read the latest version and approve or reject."],
     button: open(c.id), closing: `${c.company.name} purchasing`,
-  })));
+  }))]);
 }
 
 export async function emailContractDecision(id: string, approved: boolean, decidedBy: string, reason: string | null) {
   const c = await info(id);
   const to = [c.owner.email];
+  const teams = tellTeams(c.companyId, "decided", {
+    title: `A contract is ${approved ? "approved" : "rejected"}`, path: `/contracts/${c.id}`,
+    facts: [["Contract", c.number], ["Supplier", c.supplier.name], [approved ? "Last approver" : "Rejected by", nameCase(decidedBy)], ["Owner", nameCase(c.owner.name)]], amounts: value(c),
+  });
   await sendMail({
     to, subject: `Contract ${c.number} ${approved ? "approved" : "rejected"}`,
     lines: approved
@@ -40,6 +50,7 @@ export async function emailContractDecision(id: string, approved: boolean, decid
       : [`Hello ${nameCase(c.owner.name)},`, `${nameCase(decidedBy)} rejected contract ${c.number} "${c.name}".`, `Reason: ${reason ?? "-"}`, "You can change it and submit it again."],
     button: open(c.id), closing: `${c.company.name} purchasing`,
   });
+  await teams;
 }
 
 export async function emailShareLink(id: string, share: { token: string; role: string; mode: string; recipientName: string | null; recipientEmail: string }, sender: { name: string; email: string }, message: string | null) {

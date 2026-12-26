@@ -4,6 +4,7 @@ import { APP_URL, emailEnabled, nameCase, sendMail } from "@/lib/email";
 import { formatDate } from "@/lib/po";
 import { receiptsOn } from "@/lib/receipts";
 import { blockedTenantIds } from "@/lib/subscription";
+import { tellTeams } from "@/lib/teams";
 
 const DAY = 86_400_000;
 const OVERDUE_LOOKBACK_DAYS = 30; // older late lines are not emailed about any more
@@ -22,7 +23,7 @@ export async function runDeliveryReminders(now = new Date()) {
       lines: { some: { deliveredOn: null, dueDate: { gte: new Date(today - OVERDUE_LOOKBACK_DAYS * DAY), lte: new Date(today + 60 * DAY) } } },
     },
     select: {
-      id: true, number: true, ackToken: true,
+      id: true, number: true, ackToken: true, companyId: true,
       tenant: { select: { modulesOff: true } }, company: { select: { name: true, deliveryReminderDays: true } },
       supplier: { select: { name: true, email: true, contacts: { select: { name: true, email: true }, orderBy: { isPrimary: "desc" }, take: 1 } } },
       buyer: { select: { name: true, email: true } },
@@ -43,6 +44,10 @@ export async function runDeliveryReminders(now = new Date()) {
       } catch {
         continue; // already recorded by another run
       }
+      if (kind === "overdue") await tellTeams(po.companyId, "delivery_late", {
+        title: "A delivery is late", path: `/purchase-orders/${po.id}`,
+        facts: [["Order", po.number], ["Supplier", po.supplier.name], ["Due", `${formatDate(new Date(date))}, ${-daysLeft} day${daysLeft === -1 ? "" : "s"} ago`], ["Buyer", nameCase(po.buyer.name)]],
+      });
       await emailReminder(po, kind, new Date(date), daysLeft, lines);
       sent++;
     }
@@ -105,6 +110,7 @@ export async function runContractReminders(now = new Date()) {
     const end = c.endDate!.getTime();
     const to = [c.owner.email, ...(c.businessOwner ? [c.businessOwner.email] : [])];
     const lines = (extra: string[]) => [`Hello,`, ...extra, `Contract: ${c.number} "${c.name}" with ${c.supplier.name}.`];
+    const teams = (title: string, when: [string, string]) => tellTeams(c.companyId, "contract_ending", { title, path: `/contracts/${c.id}`, facts: [["Contract", c.number], ["Supplier", c.supplier.name], when, ["Owner", nameCase(c.owner.name)]] });
     const once = async (kind: string, forDate: number) => {
       if (c.reminders.some((r) => r.kind === kind && r.forDate.getTime() === forDate)) return false;
       try { await db.contractReminder.create({ data: { contractId: c.id, kind, forDate: new Date(forDate) } }); return true; } catch { return false; }
@@ -126,6 +132,7 @@ export async function runContractReminders(now = new Date()) {
       const deadline = end - c.noticeDays * DAY;
       const left = Math.round((deadline - today) / DAY);
       if (left >= 0 && left <= 30 && (await once("notice", deadline))) {
+        await teams("A contract needs a decision", ["Decide by", `${formatDate(new Date(deadline))}, then it ${c.autoRenew ? "renews" : "ends"} on ${formatDate(c.endDate)}`]);
         await sendMail({
           to, subject: `Decide by ${formatDate(new Date(deadline))}: contract ${c.number} ${c.autoRenew ? "renews" : "ends"} on ${formatDate(c.endDate)}`,
           lines: lines([`The last day to give notice is ${formatDate(new Date(deadline))} (${left} days left, ${c.noticeDays} days' notice).`, c.autoRenew ? "If nobody cancels by then, it renews automatically for one more year." : "Decide whether to renew, renegotiate or let it end.", "Please answer a few short questions on the renewal page."]),
@@ -136,6 +143,7 @@ export async function runContractReminders(now = new Date()) {
     }
     const left = Math.round((end - today) / DAY);
     if (left <= 60 && (await once("end", end))) {
+      await teams(`A contract ${c.autoRenew ? "renews" : "ends"} soon`, [c.autoRenew ? "Renews on" : "Ends on", `${formatDate(c.endDate)}, in ${left} days`]);
       await sendMail({
         to, subject: `Contract ${c.number} ${c.autoRenew ? "renews" : "ends"} on ${formatDate(c.endDate)}`,
         lines: lines([`The contract ${c.autoRenew ? "renews automatically" : "ends"} in ${left} days, on ${formatDate(c.endDate)}.`]),

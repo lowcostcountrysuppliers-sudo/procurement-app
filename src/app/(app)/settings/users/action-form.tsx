@@ -13,6 +13,7 @@ export function ActionForm({ action, className, children }: {
     <form action={formAction} className={className} aria-busy={pending}>
       {children}
       {state.error && <p className="basis-full rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 sm:col-span-3">{state.error}</p>}
+      {state.message && !state.password && <p className="basis-full rounded-md bg-green-50 px-3 py-2 text-sm text-green-800 sm:col-span-3">{state.message}</p>}
       {state.password && (
         <div className="basis-full rounded-md bg-green-50 px-3 py-2 text-sm text-green-800 sm:col-span-3">
           {state.message}{" "}

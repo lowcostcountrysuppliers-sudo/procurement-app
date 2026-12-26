@@ -7,6 +7,7 @@ import { sendTestEmail } from "./actions";
 
 const ITEMS: { href: string; title: string; text: string; module?: ModuleKey | ModuleKey[] }[] = [
   { href: "/settings/users", title: "Users", text: "Add colleagues and give them roles: buyer, manager, director, legal, finance, admin. Set who their own manager is." },
+  { href: "/settings/microsoft", title: "Microsoft 365", text: "Sign in with the work account, and notices in Teams channels." },
   { href: "/settings/approvals", title: "Approval workflows", text: "Who approves purchase orders, contracts, expenses and trips, by amount, category and department." },
   { href: "/settings/company", title: "Company details", text: "Legal details, logo and address printed on POs, PO numbering and the no-approval limit." },
   { href: "/settings/terms", title: "Terms & Conditions", text: "T&C templates printed on purchase orders." },

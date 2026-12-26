@@ -47,6 +47,13 @@ model Tenant {
   notices           SubscriptionNotice[]
   invitation        CustomerInvitation?
 
+  // Microsoft 365: the customer's directory, set when a company admin connects it
+  msTenantId     String?
+  msDomain       String? // shown in Settings, e.g. vega.com
+  msSignIn       Boolean        @default(true)
+  msPasswordsOff Boolean        @default(false) // only company admins may still use a password
+  teamsChannels  TeamsChannel[]
+
   // Vendor evaluation settings
   evalGreenFrom     Decimal @default(7.5) @db.Decimal(3, 1) // total score from which a supplier is green
   evalAmberFrom     Decimal @default(5) @db.Decimal(3, 1) // below this a supplier is red
@@ -189,6 +196,8 @@ model Company {
   expenseClaims   ExpenseClaim[]
   expenseTrips    ExpenseTrip[]
 
+  teamsChannels TeamsChannel[]
+
   @@index([tenantId])
 }
 
@@ -202,6 +211,7 @@ model User {
   isActive     Boolean   @default(true)
   lastLoginAt  DateTime?
   createdAt    DateTime  @default(now())
+  msObjectId   String? // this person in the customer's Microsoft directory, set at the first Microsoft sign-in
 
   managerId      String? // approves this person's expenses when a rule says "own manager"
   employeeNumber String? // for the accounting export
@@ -234,6 +244,7 @@ model User {
   ticketHelps     TicketHelper[]
   ticketEvents    TicketEvent[]
 
+  @@unique([tenantId, msObjectId])
   @@index([tenantId])
 }
 
@@ -269,6 +280,24 @@ model Membership {
 
   @@unique([userId, companyId, roleId])
   @@index([tenantId])
+}
+
+// A Teams channel that gets notices. The address comes from Workflows in Teams and works like a password.
+model TeamsChannel {
+  id          String    @id @default(cuid())
+  tenantId    String
+  companyId   String
+  name        String
+  url         String
+  events      String[] // keys from src/lib/teams-events.ts
+  showAmounts Boolean   @default(false)
+  failedAt    DateTime? // the last message did not arrive
+  createdAt   DateTime  @default(now())
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
 }
 
 model Session {

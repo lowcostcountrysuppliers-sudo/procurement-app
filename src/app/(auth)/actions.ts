@@ -8,6 +8,7 @@ import { audit } from "@/lib/audit";
 import { createSession, destroySession, getCurrentUser, hashPassword, verifyPassword } from "@/lib/auth";
 import { findInvitation } from "@/lib/invitations";
 import { accessBlock, addMonths, today } from "@/lib/subscription";
+import { passwordsOff } from "@/lib/microsoft";
 import { BUILT_IN_ROLES } from "@/lib/permissions";
 import { COUNTRIES, CURRENCIES, DEFAULT_TAX_CODES } from "@/lib/reference-data";
 
@@ -91,12 +92,14 @@ export async function login(_prev: FormState, formData: FormData): Promise<FormS
   if (!parsed.success) return { error: "Please enter your email and password.", values };
   const { email, password } = parsed.data;
 
-  const user = await db.user.findUnique({ where: { email }, include: { tenant: true } });
+  const user = await db.user.findUnique({ where: { email }, include: { tenant: true, memberships: { select: { role: { select: { permissions: true } } } } } });
   const ok = user?.passwordHash && user.isActive && (await verifyPassword(user.passwordHash, password));
   if (!user || !ok) {
     if (user) await audit({ tenantId: user.tenantId, userId: user.id, action: "user.login_failed", ipAddress: await clientIp() });
     return { error: "Email or password is incorrect.", values };
   }
+
+  if (passwordsOff(user.tenant) && !user.memberships.some((m) => m.role.permissions.includes("admin.settings"))) return { error: "Your company uses Microsoft to sign in. Please click \"Sign in with Microsoft\".", values };
 
   const blocked = await accessBlock(user.tenant);
   if (blocked === "locked") return { error: "Your company's trial or subscription has ended, so the account is locked. Please contact us to continue. Your data is safe.", values };

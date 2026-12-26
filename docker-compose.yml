@@ -49,6 +49,8 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
       MAIL_FROM: ${MAIL_FROM:-noreply@bideg.com}
+      MS_CLIENT_ID: ${MS_CLIENT_ID:-}
+      MS_CLIENT_SECRET: ${MS_CLIENT_SECRET:-}
       AZURE_DI_ENDPOINT: ${AZURE_DI_ENDPOINT:-}
       AZURE_DI_KEY: ${AZURE_DI_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}

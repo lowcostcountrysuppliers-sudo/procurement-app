@@ -6,6 +6,7 @@ import { moduleOn } from "@/lib/modules";
 import { blockedTenantIds } from "@/lib/subscription";
 import { addDays, daysBetween, daysText, duration, isWeekend, local, mayStart, monthName, periodAt, periodName, shortDay, TICKET_STATUS, tickets, tookMs } from "@/lib/ticket-rules";
 import { TICKET_INCLUDE, ticketReport, type TicketRow } from "@/lib/tickets";
+import { tellTeams } from "@/lib/teams";
 import type { TicketSettings } from "@/generated/prisma/client";
 
 const load = (id: string) => db.ticket.findUnique({ where: { id }, include: { ...TICKET_INCLUDE, company: { select: { name: true } } } });
@@ -87,6 +88,11 @@ async function lateNotices(s: TicketSettings, company: string, day: Date, open: 
   let sent = 0;
   for (const t of open) {
     const lead = t.department.ticketDesk?.responsible, late = daysBetween(t.neededBy, day);
+    // Teams hears about every late ticket once, also when the responsible person has it. Never about private ones.
+    if (late >= s.lateNoticeDays && !t.isPrivate && (await first("late-teams", t.id, t.neededBy))) await tellTeams(s.companyId, "ticket_late", {
+      title: "A ticket is late", path: `/tickets/${t.id}`,
+      facts: [["Ticket", `${t.number} ${t.title}`], ["Department", t.department.name], ["Who has it", nameCase(t.assignee.name)], ["Needed by", `${formatDate(t.neededBy)}, ${daysText(late)} late`]],
+    });
     if (late < s.lateNoticeDays || !lead?.isActive || holder(t)?.id === lead.id || !(await first("late", t.id, t.neededBy))) continue;
     if (await sendMail({ to: lead.email, subject: `${daysText(late)} late: ${head(t)}`, lines: [`Hello ${nameCase(lead.name)},`, `${nameCase(t.assignee.name)} has ${name(t)} from ${nameCase(t.createdBy.name)}. It was needed by ${formatDate(t.neededBy)} and is ${TICKET_STATUS[t.status].toLowerCase()}.`, "Please ask if help is needed, or give the ticket to a colleague."], button: { label: "Open the ticket", url: link(t.id) }, closing: company })) sent++;
   }
